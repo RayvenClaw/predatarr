@@ -185,6 +185,7 @@ async fn entries_show_what_was_seen() {
             note: Some("no_improvement".into()),
             arr_block: Some("not_upgrade".into()),
             arr_message: Some("Not a Custom Format upgrade for existing episode file(s).".into()),
+            judged_at: None,
         }],
     )
     .await
@@ -224,6 +225,7 @@ async fn entries_filter_by_class_and_progress() {
         note: None,
         arr_block: None,
         arr_message: None,
+        judged_at: None,
     };
     // 3 has made no progress for a day: past the default warning time.
     let rows = [
@@ -290,6 +292,7 @@ fn seen_row(queue_id: i64, key: &str, class: &str) -> SeenRow {
         note: Some("language_unverified".into()),
         arr_block: None,
         arr_message: None,
+        judged_at: None,
     }
 }
 

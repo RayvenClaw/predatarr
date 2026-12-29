@@ -10,7 +10,7 @@ pub mod channel;
 pub mod deliver;
 pub mod smtp;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -437,6 +437,7 @@ pub fn start(sender: Sender) {
 async fn run(sender: Sender, mut rx: mpsc::Receiver<Event>) {
     let mut gathered: HashMap<Event, Gathered> = HashMap::new();
     let mut last_sent: HashMap<Event, i64> = HashMap::new();
+    let mut outbox = Outbox::default();
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -460,9 +461,12 @@ async fn run(sender: Sender, mut rx: mpsc::Receiver<Event>) {
                 for e in due {
                     let Some(g) = gathered.remove(&e) else { continue };
                     last_sent.insert(e, now);
-                    if let Err(err) = flush(&sender, &e, g.count, now).await {
+                    if let Err(err) = outbox.send(&sender, &e, g.count, now).await {
                         tracing::warn!(error = %err, "sending notifications failed");
                     }
+                }
+                if let Err(err) = outbox.resend(&sender, now).await {
+                    tracing::warn!(error = %err, "sending notifications again failed");
                 }
                 last_sent.retain(|_, at| now - *at < GAP);
             }
@@ -475,20 +479,93 @@ pub fn wants(row: &db::ChannelRow, kind: Kind) -> bool {
     row.enabled && serde_json::from_str::<Vec<Kind>>(&row.events).is_ok_and(|k| k.contains(&kind))
 }
 
-async fn flush(sender: &Sender, e: &Event, count: u32, now: i64) -> Result<(), sqlx::Error> {
-    let channels: Vec<_> = db::list(&sender.db).await?.into_iter().filter(|r| wants(r, e.kind)).collect();
-    if channels.is_empty() {
-        return Ok(());
+/// Seconds until a message a channel could not take is sent again, after its first, second… failure.
+const RETRY_AFTER: [i64; 4] = [60, 300, 1800, 7200];
+/// Messages kept for another try, all channels together; the oldest go first.
+const MAX_WAITING: usize = 100;
+
+/// Failures that pass by themselves: the network, the receiver or a VPN was away. Anything else
+/// (a refused login, a wrong address) needs a person, and the channel's card says so.
+fn passes(code: &str) -> bool {
+    matches!(code, "timeout" | "unreachable" | "busy" | "server_error")
+}
+
+struct Waiting {
+    channel: i64,
+    event: Event,
+    msg: Message,
+    failures: usize,
+    due: i64,
+}
+
+/// Sends messages, and keeps those a channel could not take for a few more tries. What tells of an
+/// outage is often raised while the way out is down too, and was lost for good after one try.
+#[derive(Default)]
+pub struct Outbox {
+    waiting: Vec<Waiting>,
+}
+
+impl Outbox {
+    /// Send `count` gathered events as one message to every channel that wants them.
+    pub async fn send(&mut self, sender: &Sender, e: &Event, count: u32, now: i64) -> Result<(), sqlx::Error> {
+        if e.kind == Kind::InstanceBack {
+            // Told after this, "does not answer" would be wrong.
+            self.waiting.retain(|w| !(w.event.kind == Kind::InstancePaused && w.event.instance_id == e.instance_id));
+        }
+        let channels: Vec<_> = db::list(&sender.db).await?.into_iter().filter(|r| wants(r, e.kind)).collect();
+        if channels.is_empty() {
+            return Ok(());
+        }
+        let instance = match e.instance_id {
+            Some(id) => crate::db::library::get_instance(&sender.db, id).await?.map(|r| r.name),
+            None => None,
+        };
+        let msg = message(e, count, instance.as_deref(), sender.origin.as_deref(), now);
+        for row in &channels {
+            if sender.send(row, &msg).await.is_err_and(passes) {
+                self.keep(Waiting { channel: row.id, event: *e, msg: msg.clone(), failures: 1, due: 0 }, now);
+            }
+        }
+        Ok(())
     }
-    let instance = match e.instance_id {
-        Some(id) => crate::db::library::get_instance(&sender.db, id).await?.map(|r| r.name),
-        None => None,
-    };
-    let msg = message(e, count, instance.as_deref(), sender.origin.as_deref(), now);
-    for row in &channels {
-        let _ = sender.send(row, &msg).await;
+
+    /// Try the messages again whose time has come. A channel that fails once more is left alone for
+    /// this round, and one that is gone, switched off or no longer wants the kind loses its messages.
+    pub async fn resend(&mut self, sender: &Sender, now: i64) -> Result<(), sqlx::Error> {
+        if self.waiting.iter().all(|w| w.due > now) {
+            return Ok(());
+        }
+        let channels: HashMap<i64, db::ChannelRow> =
+            db::list(&sender.db).await?.into_iter().map(|r| (r.id, r)).collect();
+        let mut down: HashSet<i64> = HashSet::new();
+        for mut w in std::mem::take(&mut self.waiting) {
+            let Some(row) = channels.get(&w.channel).filter(|r| wants(r, w.event.kind)) else { continue };
+            if w.due > now || down.contains(&w.channel) {
+                self.waiting.push(w);
+                continue;
+            }
+            if sender.send(row, &w.msg).await.is_err_and(passes) {
+                down.insert(w.channel);
+                w.failures += 1;
+                self.keep(w, now);
+            }
+        }
+        Ok(())
     }
-    Ok(())
+
+    /// Messages waiting for another try.
+    pub fn waiting(&self) -> usize {
+        self.waiting.len()
+    }
+
+    fn keep(&mut self, mut w: Waiting, now: i64) {
+        let Some(after) = RETRY_AFTER.get(w.failures - 1) else { return };
+        w.due = now + after;
+        self.waiting.push(w);
+        if self.waiting.len() > MAX_WAITING {
+            self.waiting.remove(0);
+        }
+    }
 }
 
 #[cfg(test)]

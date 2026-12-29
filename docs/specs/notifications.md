@@ -45,6 +45,13 @@ with a count, and sends the same kind and instance at most every 10 minutes; wha
 waits and is counted into the next message. A restart loses what is gathered (at most ten minutes'
 worth): notifications are a nudge, the GUI stays the record.
 
+A message a channel could not take because something was away (`timeout`, `unreachable`, `busy`,
+`server_error`) is sent again 1 min, 5 min, 30 min and 2 h after the failure before it, then dropped. The
+network that fails an instance often fails the notification too. Other failures need a person and are not
+repeated. At most 100 messages wait, in memory. One whose channel was deleted, switched off or no longer wants
+the kind goes, and so does an `instance_paused` once `instance_back` of the same instance is sent. A receiver
+that took a message but did not say so in time gets it twice.
+
 ## 3. Channels
 
 `notify_channel` (migration 0071). The kind-specific settings are one sealed JSON
@@ -54,7 +61,7 @@ worth): notifications are a nudge, the GUI stays the record.
 | Kind | Settings | Sent as |
 |---|---|---|
 | `ntfy` | `url` (`https://ntfy.sh/<topic>` or your own server), optional `token` | `POST` of the text; `Title`, `Priority` (high for paused/failed/locked), `Tags`, `Click` (the link) |
-| `webhook` | `url`, optional `secret` | `POST` of `{event, title, body, count, instance, urgent, link, at}`; with a secret, `X-Predatarr-Signature: sha256=<hex HMAC-SHA256 of "<X-Predatarr-Timestamp>.<body>">` |
+| `webhook` | `url`, optional `secret` | `POST` of `{event, title, body, count, instance, urgent, link, at}`; with a secret, `X-Predatarr-Signature: sha256=<hex HMAC-SHA256 of "<X-Predatarr-Timestamp>.<body>">`; the timestamp is that of the try, `at` that of the message |
 | `email` | `host`, `port`, `security` (`tls` or `starttls`), optional `username` + `password`, `from`, 1–10 `to` | One plain-text mail, body base64 |
 
 - **Transport:** https only, unless the channel sets `allow_http` (a server on your own network);

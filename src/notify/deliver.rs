@@ -50,12 +50,14 @@ pub async fn send(sender: &Sender, row: &ChannelRow, msg: &Message) -> Result<()
         }
         Config::Webhook { url, secret } => {
             let body = serde_json::to_vec(msg).map_err(|_| "failed")?;
+            // The time of this try, not of the message: a receiver refuses an old one as a replay.
+            let at = crate::now();
             let mut req = client(sender, proxy.as_ref())?
                 .post(&url)
                 .header(CONTENT_TYPE, "application/json")
-                .header("X-Predatarr-Timestamp", msg.at.to_string());
+                .header("X-Predatarr-Timestamp", at.to_string());
             if let Some(secret) = secret {
-                req = req.header("X-Predatarr-Signature", signature(&secret, msg.at, &body));
+                req = req.header("X-Predatarr-Signature", signature(&secret, at, &body));
             }
             answer(req.body(body).send().await)
         }

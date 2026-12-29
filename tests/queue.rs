@@ -376,6 +376,44 @@ async fn approved_actions_run_up_to_the_per_scan_setting() {
 }
 
 #[tokio::test]
+async fn approved_actions_that_wait_for_their_turn_use_up_the_daily_limit() {
+    let q = Q::new().await;
+    q.arr.set(|s| s.queue = (1..=6).map(|n| failed_entry(20 + n, &format!("F{n}"), 1)).collect());
+    let s = on(json!({ "queue_mode_failed": "auto", "queue_daily_actions": 3, "queue_actions_per_scan": 1 }));
+    for n in 0..6 {
+        q.scan(s.clone(), n * 60).await;
+    }
+    let states: Vec<String> = q.actions().await.into_iter().map(|a| a.state).collect();
+    let count = |s: &str| states.iter().filter(|x| *x == s).count();
+    assert_eq!((count("done"), count("proposed")), (3, 3), "{states:?}");
+    assert_eq!(q.arr.deleted().len(), 3, "never more than the day allows");
+}
+
+#[tokio::test]
+async fn a_long_queue_is_judged_in_turn() {
+    let q = Q::new().await;
+    // Twenty-five downloads that are no better and stay, and behind them one that is.
+    let mut entries: Vec<_> =
+        (1..=25).map(|n| release(100 + n, 9, &format!("S{n}"), json!([{ "id": 3, "name": "Spanish" }]), 0)).collect();
+    entries.push(german_release(200, 8, "LAST"));
+    q.offer(entries);
+    let s = on(json!({ "queue_remove_not_upgrade": false, "queue_remove_unimportable": false }));
+    q.scan(s.clone(), 0).await;
+    assert!(notes(&q).await.values().all(|n| n.as_deref() == Some("waiting")));
+    q.scan(s.clone(), 2 * HOUR).await;
+    let first = notes(&q).await;
+    assert_eq!(first.values().filter(|n| n.as_deref() == Some("waiting")).count(), 6, "twenty per scan: {first:?}");
+    assert!(!q.actions().await.iter().any(|a| a.group_key.contains("LAST")));
+
+    q.scan(s, 2 * HOUR + 60).await;
+    let actions = q.actions().await;
+    assert!(actions.iter().any(|a| a.group_key.contains("LAST")), "its turn has come: {actions:?}");
+    let second = notes(&q).await;
+    assert!(!second.values().any(|n| n.as_deref() == Some("waiting")), "every one was judged: {second:?}");
+    assert_eq!(second[&115], first[&115], "one not judged this time keeps what was said about it");
+}
+
+#[tokio::test]
 async fn a_download_that_is_not_better_is_never_imported() {
     let q = Q::new().await;
     let mut spanish = release(11, 8, "DL1", json!([{ "id": 3, "name": "Spanish" }]), 0);

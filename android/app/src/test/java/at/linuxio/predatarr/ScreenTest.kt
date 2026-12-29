@@ -30,6 +30,7 @@ import at.linuxio.predatarr.ui.Kind
 import at.linuxio.predatarr.ui.Nav
 import at.linuxio.predatarr.ui.Page
 import at.linuxio.predatarr.ui.Shell
+import at.linuxio.predatarr.ui.Start
 import at.linuxio.predatarr.ui.first
 import at.linuxio.predatarr.ui.menu
 import at.linuxio.predatarr.ui.sections
@@ -39,6 +40,10 @@ import com.github.takahirom.roborazzi.captureScreenRoboImage
 import java.io.File
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -563,6 +568,25 @@ class ScreenTest {
         assertNull("the key must not go along", asked.headers["X-Api-Key"])
         go(Page.About)
         ordered("POST /auth/logout")
+    }
+
+    @Test fun `a stream that ended is started again, and the app is not busy for ever`() {
+        fun stream(phase: String) = Example.json(Sample.answer("POST", "/nzb-library/5/stream", true)!!.second!!.let { text ->
+            JsonObject(Json.parseToJsonElement(text).jsonObject + mapOf("id" to JsonPrimitive("s9"), "phase" to JsonPrimitive(phase))).toString()
+        })
+        example.other["POST /nzb-library/5/stream"] = Example.fault(502, "indexer_unreachable", "The indexer is away.")
+        example.other["GET /stream/s9"] = Example.fault(404, "not_found", "No such stream.")
+        open()
+        go(Page.Watch(Start.Entry(5)))
+        see("The indexer is away.")
+        example.other["POST /nzb-library/5/stream"] = stream("opening")
+        tap("Try again")
+        see("This stream has ended")
+        example.other["GET /stream/s9"] = stream("opening")
+        tap("Start it again")
+        see("Preparing the stream")
+        settle()
+        assertFalse("following the stream is no work that others wait for", shell.busy)
     }
 
     @Test fun `problems lead to where they can be solved`() {

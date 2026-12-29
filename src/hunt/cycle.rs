@@ -313,6 +313,9 @@ pub async fn track(
             _ => true,
         };
         if ev.is_grab() {
+            // Newer than the failure read before it: the *arr has already replaced that download, and
+            // the item follows the new one.
+            failed.remove(&item_id);
             let indexer = ev.indexer().unwrap_or_else(|| "unknown".into());
             let (release, group) = (ev.release(), ev.release_group());
             let grab = outcomes::GrabEvent {

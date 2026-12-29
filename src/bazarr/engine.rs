@@ -379,7 +379,9 @@ pub async fn settle(
 }
 
 /// Make the *arr look at the folder, re-read the items, re-evaluate them, and
-/// resolve or count a failed attempt for each. Returns (fixed, still violating).
+/// resolve or count a failed attempt for each. An item absent from `downloaded` is one Bazarr did not
+/// answer for: that says nothing about its subtitles, so no attempt is counted. Returns (fixed, still
+/// violating).
 async fn conclude(
     deps: &Deps,
     inst: &InstanceRow,
@@ -419,10 +421,13 @@ async fn conclude(
             resolved.push(item);
             fixed += 1;
         } else {
-            let had_it = downloaded.get(&item) == Some(&true);
-            hdb::end_attempt(&deps.db, item, true, false, cooldown, max_attempts, now).await?;
-            hdb::set_note(&deps.db, item, Some(if had_it { note::NOT_VISIBLE } else { note::NO_SUBTITLE }), now)
-                .await?;
+            let (counts, why) = match downloaded.get(&item) {
+                Some(true) => (true, note::NOT_VISIBLE),
+                Some(false) => (true, note::NO_SUBTITLE),
+                None => (false, note::UNREACHABLE),
+            };
+            hdb::end_attempt(&deps.db, item, counts, false, cooldown, max_attempts, now).await?;
+            hdb::set_note(&deps.db, item, Some(why), now).await?;
             still += 1;
         }
     }

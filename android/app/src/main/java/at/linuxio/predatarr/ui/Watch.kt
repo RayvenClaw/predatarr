@@ -60,11 +60,16 @@ private class Show(val shell: Shell, val start: Start) {
     private val api get() = shell.api
 
     suspend fun begin() {
+        // a stream that ended goes on where somebody was, which the server knows, not where it once began
+        val on = gone
         trouble = null
         gone = false
+        info = null
+        from = null
+        jumping = start is Start.Moment
         try {
             when (start) {
-                is Start.Entry -> { from = start.at; info = api.make("POST", "nzb-library/${start.id}/stream") }
+                is Start.Entry -> { from = start.at.takeIf { !on }; info = api.make("POST", "nzb-library/${start.id}/stream") }
                 is Start.Kept -> info = api.make("POST", "kept-nzbs/${start.key}/stream")
                 is Start.Result -> info = api.send("POST", "stream", StartIn(start.others.map { StartCopy(it.indexer, it.token) }, start.indexer, start.token))
                 is Start.Running -> info = api.get("stream/${start.id}")
@@ -90,9 +95,9 @@ private class Show(val shell: Shell, val start: Start) {
         jumping = false
     }
 
-    /** Looks how it is, for as long as somebody watches. That also tells the server that somebody does. */
+    /** Looks how it is, for as long as somebody watches and it is there. That also tells the server that somebody does. */
     suspend fun follow() {
-        while (true) {
+        while (!gone) {
             val now = info ?: return
             delay(when (now.phase) { "ready", "browse", "failed" -> 5000L; else -> if (now.progress.elapsedMs < 5000) 250L else 600L })
             if (now.phase == "failed" && !now.unlockable) continue
@@ -122,7 +127,9 @@ private class Show(val shell: Shell, val start: Start) {
 fun WatchPage(start: Start) {
     val shell = shell
     val show = remember(start) { Show(shell, start) }
-    LaunchedEffect(show) { show.begin(); show.follow() }
+    // It follows the stream until somebody leaves, so it must not be a [Shell.run]: the app would count as busy all the while.
+    var tries by remember(start) { mutableIntStateOf(0) }
+    LaunchedEffect(show, tries) { show.begin(); show.follow() }
     DisposableEffect(show) { onDispose { show.stop(); shell.full = false } }
     val info = show.info
     val ready = info?.ready
@@ -130,8 +137,8 @@ fun WatchPage(start: Start) {
     else Column(Modifier.fillMaxSize()) {
         TopBar(info?.fileName ?: "Watch", { shell.back() })
         when {
-            show.gone -> Empty(Icons.Screen, "This stream has ended", "Streams stop after a few minutes without a viewer.", if (start is Start.Running) null else "Start it again") { shell.run { show.info = null; show.begin(); show.follow() } }
-            show.trouble != null -> Empty(Icons.Server, "It could not be started", show.trouble!!, "Try again") { shell.run { show.begin(); show.follow() } }
+            show.gone -> Empty(Icons.Screen, "This stream has ended", "Streams stop after a few minutes without a viewer.", if (start is Start.Running) null else "Start it again") { tries++ }
+            show.trouble != null -> Empty(Icons.Server, "It could not be started", show.trouble!!, "Try again") { tries++ }
             info == null -> Muted("Starting the stream…", Modifier.padding(24.dp))
             info.phase == "browse" -> Files(show, info)
             else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Sizes.pad, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {

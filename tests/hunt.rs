@@ -768,6 +768,37 @@ async fn failed_downloads_count_until_exhausted() {
     assert!(!h.arr.posts().iter().skip(1).any(|p| movie_ids(p).contains(&9)));
 }
 
+#[tokio::test]
+async fn a_failed_download_the_arr_has_already_replaced_is_no_failed_attempt() {
+    let mut h = Hunt::new(json!({})).await;
+    h.tick(true).await;
+    plain_french(&h).await;
+    let at = |n: i64| rfc3339(predatarr::now() + n);
+    let grab = |n: i64, id: &str| json!({ "eventType": "grabbed", "date": at(n), "movieId": 8, "downloadId": id, "data": { "indexer": id } });
+    h.arr.set(|s| {
+        s.status = "completed";
+        s.history = vec![
+            grab(1, "AAA"),
+            json!({ "eventType": "downloadFailed", "date": at(2), "movieId": 8, "downloadId": "AAA" }),
+            grab(3, "BBB"),
+        ];
+    });
+    // The reads overlap, so the second tick sees the same events again.
+    for _ in 0..2 {
+        h.tick(false).await;
+        let (state, attempts, _) = h.hunt_state("French").await;
+        assert_eq!((state.as_str(), attempts), ("grabbed", 0));
+        assert_eq!(pending_download(&h).await, Some(Some("BBB".to_owned())), "the new download is followed");
+    }
+    // Its own failure counts.
+    h.arr.set(|s| {
+        s.history.push(json!({ "eventType": "downloadFailed", "date": at(4), "movieId": 8, "downloadId": "BBB" }))
+    });
+    h.tick(false).await;
+    let (state, attempts, _) = h.hunt_state("French").await;
+    assert_eq!((state.as_str(), attempts), ("cooldown", 1));
+}
+
 /// Search "French" again, and let Radarr grab and import a release that still has only French audio.
 async fn import_without_a_fix(h: &mut Hunt, n: i64) {
     sqlx::query("UPDATE item_hunt SET cooldown_until = NULL WHERE item_id = ?")
@@ -2229,6 +2260,24 @@ async fn bazarr_that_finds_nothing_is_an_attempt_with_a_reason() {
     assert_eq!((state.as_str(), attempts), ("cooldown", 1));
     assert!(until.unwrap() > predatarr::now() + 6 * 86_400);
     assert_eq!(b.note("Eng Only").await.as_deref(), Some("bazarr_no_subtitle"));
+}
+
+#[tokio::test]
+async fn a_bazarr_that_stops_answering_is_no_failed_attempt() {
+    let mut b = BzHunt::new(json!({ "bazarr_wait": 120, "max_attempts": 1 })).await;
+    b.h.tick(true).await;
+    assert_eq!(b.bz.patches().len(), 2);
+    b.bz_server.reset().await;
+    b.h.arr.set(|s| s.status = "completed");
+    b.age_hunts(60).await;
+    b.h.tick(false).await;
+    assert_eq!(b.bazarr_hunts().await[0].state, "dispatched", "it may come back");
+    b.age_hunts(120).await;
+    b.h.tick(false).await;
+    assert_eq!(b.bazarr_hunts().await[0].state, "completed");
+    let (state, attempts, _) = b.h.hunt_state("Eng Only").await;
+    assert_eq!((state.as_str(), attempts), ("cooldown", 0), "nobody knows whether it found one");
+    assert_eq!(b.note("Eng Only").await.as_deref(), Some("bazarr_unreachable"));
 }
 
 #[tokio::test]

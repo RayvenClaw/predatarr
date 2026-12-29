@@ -210,7 +210,8 @@ demand (approval, "scan now").
    that only when the *arr itself says "No files found are eligible for import": a
    `matched_by_id` download predatarr has just imported lists no files while it is still queued
    (note `no_files`).
-   At most 20 finished downloads are judged per scan; failures to list are noted and skipped.
+   At most 20 finished downloads are judged per scan, those never judged first, then the ones judged longest
+   ago (`queue_seen.judged_at`), so a long queue is judged in turn; the others keep their note. Failures to list are noted and skipped.
    A judged download without a proposal keeps a note saying why: the verdict's own reason
    (`no_improvement`, `not_matched`, `language_unverified`…), or, where that would hide it,
    `import_off` (a better file, importing switched off), `arr_would_upgrade` (no better for
@@ -218,7 +219,8 @@ demand (approval, "scan now").
    predatarr neither imports nor removes it) or `dismissed` (the proposal
    was dismissed before and is not made again).
 5. **Run** (`approved` rows, ≤ `queue_actions_per_scan` per scan). New actions of a kind in `auto`
-   mode (§3.1) are created approved while the daily budget lasts, else proposed. Before running, the action must still apply
+   mode (§3.1) are created approved while the daily budget lasts, else proposed; one approved by itself
+   that still waits for its turn has used its share of the budget. Before running, the action must still apply
    (still in the queue, same class, setting still on, for `not_upgrade` the *arr still says so). An *import* is judged against the stored
    library, the touched items are refetched, it is judged again, `ManualImport` (mode `auto`,
    quality/languages/flags exactly as the *arr listed them) is sent, the command is polled
@@ -325,8 +327,8 @@ Tested against a mock SABnzbd and recorded answers shaped as the clients' API do
 ## 6. Storage (migration 0007)
 
 - `queue_seen(instance_id, queue_id, group_key, title, status, first_seen_at, last_seen_at,
-  last_progress_at, sizeleft, blocked_since, active_since, class, note, arr_block, arr_message)`:
-  replaced wholesale each scan (`arr_*` since migration 0017, `active_since` since 0138).
+  last_progress_at, sizeleft, blocked_since, active_since, class, note, arr_block, arr_message, judged_at)`:
+  replaced wholesale each scan (`arr_*` since migration 0017, `active_since` since 0138, `judged_at` since 0144).
 - `queue_action(id, instance_id, group_key, queue_ids_json, title, action import|remove,
   reason better_download|arr_upgrade|failed|stalled|unimportable|not_upgrade|pending_not_upgrade|no_progress|manual_import|manual_remove, item_ids_json, detail_json, state, trigger
   auto|manual, error, created_at, updated_at, finished_at)`. States: `proposed → approved →

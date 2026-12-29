@@ -31,12 +31,14 @@ pub struct SeenRow {
     pub note: Option<String>,
     pub arr_block: Option<String>,
     pub arr_message: Option<String>,
+    /// When the finished download was last judged.
+    pub judged_at: Option<i64>,
 }
 
 pub async fn load_seen(db: &SqlitePool, instance_id: i64) -> Result<Vec<SeenRow>, sqlx::Error> {
     sqlx::query_as(
         "SELECT queue_id, group_key, title, status, first_seen_at, last_seen_at, last_progress_at, sizeleft,
-                blocked_since, active_since, class, note, arr_block, arr_message
+                blocked_since, active_since, class, note, arr_block, arr_message, judged_at
          FROM queue_seen WHERE instance_id = ? ORDER BY queue_id",
     )
     .bind(instance_id)
@@ -52,8 +54,8 @@ pub async fn replace_seen(db: &SqlitePool, instance_id: i64, rows: &[SeenRow]) -
         sqlx::query(
             "INSERT INTO queue_seen (instance_id, queue_id, group_key, title, status, first_seen_at, last_seen_at,
                                      last_progress_at, sizeleft, blocked_since, active_since, class, note,
-                                     arr_block, arr_message)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                     arr_block, arr_message, judged_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(instance_id)
         .bind(r.queue_id)
@@ -70,6 +72,7 @@ pub async fn replace_seen(db: &SqlitePool, instance_id: i64, rows: &[SeenRow]) -
         .bind(&r.note)
         .bind(&r.arr_block)
         .bind(&r.arr_message)
+        .bind(r.judged_at)
         .execute(&mut *tx)
         .await?;
     }
@@ -289,11 +292,13 @@ pub async fn withdraw(
     Ok(res.rows_affected())
 }
 
-/// Automatic actions started since `since` (the daily limit).
+/// Automatic actions started since `since`, and those approved that still wait for their turn: what
+/// the daily limit counts.
 pub async fn auto_actions_since(db: &SqlitePool, instance_id: i64, since: i64) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT COUNT(*) FROM queue_action
-         WHERE instance_id = ? AND trigger = 'auto' AND updated_at > ? AND state IN ('executing', 'done', 'failed')",
+         WHERE instance_id = ? AND trigger = 'auto'
+           AND (state = 'approved' OR (updated_at > ? AND state IN ('executing', 'done', 'failed')))",
     )
     .bind(instance_id)
     .bind(since)
@@ -726,7 +731,7 @@ pub async fn forget_left(
 pub async fn seen_group(db: &SqlitePool, instance_id: i64, queue_id: i64) -> Result<Option<SeenRow>, sqlx::Error> {
     sqlx::query_as(
         "SELECT queue_id, group_key, title, status, first_seen_at, last_seen_at, last_progress_at, sizeleft,
-                blocked_since, active_since, class, note, arr_block, arr_message
+                blocked_since, active_since, class, note, arr_block, arr_message, judged_at
          FROM queue_seen WHERE instance_id = ? AND queue_id = ?",
     )
     .bind(instance_id)
