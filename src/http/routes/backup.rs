@@ -219,6 +219,10 @@ pub struct BackupIndexer {
     #[schema(value_type = Option<Vec<String>>)]
     pub multi_languages: Option<Vec<crate::rules::LangRef>>,
     pub links: Vec<BackupLink>,
+    /// A setting of 6.0.0 to 6.7.0 that is gone: read, so that their backups still restore, and dropped.
+    #[serde(default, rename = "identify_as_sonarr", skip_serializing)]
+    #[schema(ignore)]
+    pub retired_as_sonarr: serde::de::IgnoredAny,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -459,6 +463,7 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
             account_ends_on: ix.account_ends_on.and_then(crate::accounts::format),
             multi_languages: Some(crate::indexers::multi::parse(&ix.multi_languages_json)),
             links,
+            retired_as_sonarr: serde::de::IgnoredAny,
         });
     }
 
