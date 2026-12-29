@@ -657,7 +657,7 @@ row.
 Interactive search (`GET /release`) plus a push-grab would let predatarr pick a German release the
 profile doesn't rate. The *arr then rejects the import as "not an upgrade", and the download sits
 in the queue. Fixing the profile (§6.2) is the only path that holds. Release availability is shown by
-a read-only release check (§6.4).
+a release check (§6.4), from which a person may take a release the *arr accepts.
 
 **Exception, opt-in and off by default (2026-11-04).** predatarr still never picks a release for the
 hunt. But a person who found a release in the manual search, or saved it in the NZB library, may now send
@@ -673,8 +673,8 @@ the *arr's own decision (approved, or why not) is shown, never hidden.
 
 The read-only indicator §6.3 left open. From an item's details a person can ask the *arr which
 releases it finds for the item (`GET /api/v3/release?movieId=` or `?episodeId=`, the interactive
-search) and have predatarr judge them against the item's target. Nothing is grabbed or sent
-back; the *arr's own automatic search stays the only thing that grabs.
+search) and have predatarr judge them against the item's target. The check grabs nothing; of what it found, the person
+may take the best release (below).
 
 - **Cost.** The *arr queries its indexers for it just as for a search. A check therefore counts as
   one search unit toward the hourly and daily caps (stored as a finished hunt of command
@@ -692,6 +692,19 @@ back; the *arr's own automatic search stays the only thing that grabs.
   (an interactive search can outlast the 30 s request limit); the item's `release_check` field
   reports `running`, the last `error` code and the last result. One check runs per instance.
   409: `nothing_to_fix`, `no_target`, `instance_paused`, `check_running`.
+- **Taking it.** When the best fixing release is one the *arr itself accepts, a person can have it grabbed:
+  `POST /items/{id}/release-check/take` sends the *arr the release's `guid` and `indexerId`
+  (`POST /api/v3/release`), which is what its own interactive search does. That keeps the rule of §6.3: the
+  profile rates the release, so its import holds, and predatarr never takes one by itself. A release the *arr
+  rejects is not offered. It costs no search unit, where a search for the same item would cost one more and
+  may bring another release. The *arr remembers what it found for 30 minutes, so the offer
+  (`release_check.takeable_until`) ends after 29; it is kept in memory only and the guid is never shown, as it
+  can be an indexer's link. The grab is stored as a finished hunt of command `ReleaseGrab`, and the item then
+  goes through §5.4 like after a search. 409: `release_gone`, `already_downloading`, `instance_busy`,
+  `instance_paused`, `nothing_to_fix`; 502 `release_refused` when the indexer or the download client refused.
+  Probed with Radarr 5.0.3 and 7.1.2 and Sonarr 4.0.0 and 4.0.20
+  ([output](specs/release-check-probe/probe-output.txt)): both fields are enough, a release it does not know
+  is 404, one the indexer lost 409, no download client 500, and the grab is in the history before the answer.
 - **In the hunt.** With `use_release_checks` (on by default), a result that is recent
   (`release_check_valid_for`, default 3 days) and made on the item's current file steers the
   cycle: items whose verdict is `rejected`, `nothing_better` or `no_releases` are skipped, and
@@ -856,6 +869,7 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET /items/facets` | counts for the same filters; `blocked_reasons` counts the blocked items per reason, whatever the `blocked` filters say |
 | `GET /items/{id}` | Item, file evidence, trace, fixability, hunt history, last release check |
 | `POST /items/{id}/release-check` | Start a release check (§6.4). 202; 404, 409, 429 |
+| `POST /items/{id}/release-check/take` | Have the *arr grab the best release the check found (§6.4). 404, 409, 502 |
 | `GET /items/{id}/poster` | Proxied *arr poster. `image/{jpeg,png,webp}` only, ≤ 5 MiB, `Cache-Control: private, max-age=86400`. |
 | `POST /items/actions` | `{action: hunt\|ignore\|unignore\|reset\|rescan, item_ids: [≤1000], until?, reason? (≤200)}`. Manual `hunt` still obeys the search caps. An action that changed an item sends `item.updated` for its instance; so does the instance's worker when an `until` passes. Neither an ignore, an unignore nor an `until` passing sends anything to the *arr or brings the worker's next tick forward. |
 | `GET /hunts` | Filters: `instance`, `item`, `state`, `trigger` (`auto`\|`manual`), `command` (≤ 8 *arr command names), `since` (Unix s), `grabbed` (`true`: grabbed a release; `false`: recorded grabbing none). Keyset `before`, `limit` ≤ 200. |

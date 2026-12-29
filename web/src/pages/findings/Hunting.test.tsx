@@ -362,6 +362,44 @@ describe("item drawer release check", () => {
     expect(within(dialog).getByText(/Hunts use this result while it is recent/)).toBeTruthy();
   });
 
+  it("takes the release on offer, and says when it is gone", async () => {
+    const until = Math.floor(Date.now() / 1000) + 600;
+    let gone = true;
+    const api = server([item(1)], {
+      "GET /items/{id}": () =>
+        detail({ running: false, error: null, takeable_until: until, last: last({}) }),
+      "POST /items/{id}/release-check/take": () =>
+        gone
+          ? { status: 409, body: apiError("release_gone", "This release is no longer on offer.") }
+          : { status: 200, body: { item_id: 1, hunt_id: 7 } },
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    const take = await within(dialog).findByRole("button", { name: "Take this release" });
+    fireEvent.click(take);
+    expect(await within(dialog).findByText("This release is no longer on offer.")).toBeTruthy();
+    gone = false;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Take this release" }));
+    expect(await within(dialog).findByText(/Radarr has taken it/)).toBeTruthy();
+    expect(api.find("POST", "/items/1/release-check/take")).toHaveLength(2);
+    expect(within(dialog).queryByRole("button", { name: "Take this release" })).toBeNull();
+  });
+
+  it("offers nothing to take once the *arr has forgotten what it found", async () => {
+    server([item(1)], {
+      "GET /items/{id}": detail({
+        running: false,
+        error: null,
+        takeable_until: Math.floor(Date.now() / 1000) - 1,
+        last: last({}),
+      }),
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    await within(dialog).findByText("A fix is out there.");
+    expect(within(dialog).queryByRole("button", { name: "Take this release" })).toBeNull();
+  });
+
   it("follows a running check by polling only while the live stream is down", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     installEventSource();

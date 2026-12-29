@@ -10,7 +10,8 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use serde_json::Value;
+use reqwest::Method;
+use serde_json::{Value, json};
 
 use super::sync::{self, Meta, SyncError};
 use super::{Deps, Resolved, Resolver, SeriesType};
@@ -27,6 +28,8 @@ use crate::settings::InstanceSettings;
 
 /// Releases examined per check; the rest are counted but not judged.
 pub const MAX_JUDGED: usize = 1000;
+/// Longest guid sent back to the *arr.
+const MAX_GUID: usize = 2000;
 /// Most common rejection reasons kept.
 const TOP_REJECTIONS: usize = 3;
 
@@ -104,9 +107,23 @@ pub struct Analysis {
     pub unverifiable: i64,
     /// The best fixing release: one the *arr would grab if there is any.
     pub best: Option<ReleaseBrief>,
+    /// How the *arr names `best`, when it would grab it.
+    pub offer: Option<Offer>,
     /// Why the *arr rejects the fixing releases, most common first.
     pub rejections: Vec<RejectionCount>,
 }
+
+/// What the *arr needs to grab a release it listed. It forgets the list after [`OFFER_SECS`], so
+/// this is kept in memory only; a guid may be an indexer's own link and is never shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub guid: String,
+    pub indexer_id: i64,
+}
+
+/// Radarr and Sonarr remember what an interactive search found for 30 minutes. A minute less, so
+/// that what is offered is still there.
+pub const OFFER_SECS: i64 = 29 * 60;
 
 /// What is stored with a check besides its counts.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -163,14 +180,14 @@ pub fn analyse(subject: &Subject<'_>, current: Option<&FileEvidence>, releases: 
     rejections.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.reason.cmp(&b.reason)));
     rejections.truncate(TOP_REJECTIONS);
 
-    let pick = |want_rejected: bool| {
-        better
-            .iter()
-            .filter(|(r, _)| r.rejected == want_rejected)
-            .max_by_key(|(r, _)| rank(r))
-            .map(|(r, v)| brief(r, v))
-    };
-    let best = pick(false).or_else(|| pick(true));
+    let pick =
+        |want_rejected: bool| better.iter().filter(|(r, _)| r.rejected == want_rejected).max_by_key(|(r, _)| rank(r));
+    let (good, refused) = (pick(false), pick(true));
+    let offer = good.and_then(|(r, _)| {
+        let guid = r.guid.clone().filter(|g| !g.is_empty() && g.len() <= MAX_GUID)?;
+        (r.indexer_id > 0).then_some(Offer { guid, indexer_id: r.indexer_id })
+    });
+    let best = good.or(refused).map(|(r, v)| brief(r, v));
 
     let verdict = if total == 0 {
         CheckVerdict::NoReleases
@@ -190,6 +207,7 @@ pub fn analyse(subject: &Subject<'_>, current: Option<&FileEvidence>, releases: 
         grabbable,
         unverifiable,
         best,
+        offer,
         rejections: if grabbable > 0 { vec![] } else { rejections },
     }
 }
@@ -254,13 +272,13 @@ pub async fn room(deps: &Deps, inst: &InstanceRow, now: i64) -> Result<i64, sqlx
 
 /// Ask the *arr for the item's releases, judge them, and store the result. The
 /// check costs about one search at the indexers, so it counts against the caps
-/// and is never retried.
+/// and is never retried. Returns how to take the best release, when the *arr would grab one.
 pub async fn check_item(
     deps: &Deps,
     inst: &InstanceRow,
     item: &ItemRow,
     now: i64,
-) -> Result<checks::CheckRow, CheckError> {
+) -> Result<Option<Offer>, CheckError> {
     precheck(deps, inst, item, now).await?;
     let tags: Vec<i64> = serde_json::from_str(&item.tags_json).unwrap_or_default();
     let resolver = Resolver::load(&deps.db, inst.id).await?;
@@ -310,8 +328,50 @@ pub async fn check_item(
         detail_json: serde_json::to_string(&Detail { best: a.best, rejections: a.rejections }).unwrap_or_default(),
     };
     checks::put(&deps.db, &row).await?;
-    Ok(row)
+    Ok(a.offer)
 }
+
+#[derive(Debug, thiserror::Error)]
+pub enum TakeError {
+    /// No check found one, it is too long ago, or the *arr has forgotten it.
+    #[error("the release is no longer on offer")]
+    Gone,
+    /// The item is being searched, or a download for it is on its way.
+    #[error("the item is already being fetched")]
+    Busy,
+    /// A sync or scan holds the instance.
+    #[error("the instance is busy")]
+    InstanceBusy,
+    /// The *arr knows the release but could not grab it: the indexer or the download client refused.
+    #[error("the *arr could not grab the release")]
+    Refused,
+    #[error(transparent)]
+    Sync(#[from] SyncError),
+    #[error("database: {0}")]
+    Db(#[from] sqlx::Error),
+}
+
+/// Have the *arr grab the release a check of the item found (`POST /api/v3/release`), and follow the
+/// download like that of a search. The caller holds the instance's lock, so no history is read between
+/// the grab and its record. Never retried.
+pub async fn take(deps: &Deps, inst: &InstanceRow, item: i64, offer: &Offer, now: i64) -> Result<i64, TakeError> {
+    if hunts::is_tracked(&deps.db, item).await? {
+        return Err(TakeError::Busy);
+    }
+    let client = sync::client_for(deps, inst)?;
+    let body = json!({ "guid": offer.guid, "indexerId": offer.indexer_id });
+    let sent = client.write(Method::POST, "/api/v3/release", &body).await;
+    match sent {
+        Ok((200..300, _)) => {}
+        Ok((404, _)) => return Err(TakeError::Gone),
+        // A gateway in front of the *arr gave up on it: whether it grabbed is not known.
+        Err(e @ ArrError::Status(502..=504)) => return Err(TakeError::Sync(e.into())),
+        Ok(_) | Err(ArrError::Status(_)) => return Err(TakeError::Refused),
+        Err(e) => return Err(TakeError::Sync(e.into())),
+    }
+    Ok(hunts::record_taken(&deps.db, inst.id, item, now, crate::now()).await?)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

@@ -1406,10 +1406,15 @@ impl ManualImportFile {
 }
 
 /// A release the *arr found for an item (`GET /api/v3/release`). Only what
-/// predatarr judges is read; nothing here is ever sent back to the *arr.
+/// predatarr judges is read, and how the *arr names it (`guid`, `indexer_id`), which goes back only
+/// when a person takes the release (SPEC §6.4).
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Release {
+    #[serde(default)]
+    pub guid: Option<String>,
+    #[serde(default)]
+    pub indexer_id: i64,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]

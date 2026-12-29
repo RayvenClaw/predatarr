@@ -1805,7 +1805,10 @@ async fn a_release_check_judges_the_releases_and_counts_as_a_search() {
     )
     .await;
     let before = h.app.send(common::get(&format!("/api/v1/items/{french}")).cookie(&cookie)).await.body;
-    assert_eq!(before["release_check"], json!({ "running": false, "queued": false, "error": null, "last": null }));
+    assert_eq!(
+        before["release_check"],
+        json!({ "running": false, "queued": false, "error": null, "takeable_until": null, "last": null })
+    );
 
     let c = run_check(&h, &cookie, french).await;
     let last = &c["last"];
@@ -1825,6 +1828,113 @@ async fn a_release_check_judges_the_releases_and_counts_as_a_search() {
     assert!(h.arr.posts().is_empty());
     // Nothing was touched on the item's hunt state.
     assert_eq!(h.hunt_state_opt("French").await, None);
+}
+
+/// `POST /api/v3/release`: grabs, and writes the grab into the history before it answers, as the real ones
+/// do (docs/specs/release-check-probe).
+struct Grab(Arr, u16);
+impl Respond for Grab {
+    fn respond(&self, req: &Request) -> ResponseTemplate {
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        assert_eq!(body, json!({ "guid": "indexer/best", "indexerId": 3 }));
+        if self.1 == 200 {
+            let at = rfc3339(predatarr::now());
+            let grab = json!({ "eventType": "grabbed", "date": at, "movieId": 8, "downloadId": "took", "data": { "indexer": "NZBdemo" } });
+            self.0.set(|s| s.history.push(grab));
+        }
+        ResponseTemplate::new(self.1).set_body_json(json!({}))
+    }
+}
+
+async fn mount_grab(h: &Hunt, status: u16) {
+    Mock::given(method("POST"))
+        .and(path("/api/v3/release"))
+        .respond_with(Grab(h.arr.clone(), status))
+        .with_priority(1)
+        .up_to_n_times(1)
+        .mount(&h.server)
+        .await;
+}
+
+fn named(mut release: Value, guid: &str) -> Value {
+    release["guid"] = json!(guid);
+    release["indexerId"] = json!(3);
+    release
+}
+
+#[tokio::test]
+async fn the_release_a_check_found_can_be_taken_once_and_is_followed() {
+    let mut h = Hunt::new(json!({})).await;
+    let cookie = h.app.login().await;
+    let french = h.item("French").await;
+    plain_french(&h).await;
+    h.tick(false).await; // sets the history checkpoint
+    let take = || common::post(&format!("/api/v1/items/{french}/release-check/take"), json!({}));
+    let r = h.app.send(take().cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "release_gone"), "nothing was checked");
+    mount_releases(
+        &h,
+        8,
+        200,
+        json!([
+            named(release("French.2020.GERMAN.2160p", &["German"], true, &["Not wanted"]), "indexer/refused"),
+            named(release("French.2020.GERMAN.DL.1080p", &["German"], false, &[]), "indexer/best"),
+        ]),
+    )
+    .await;
+    let c = run_check(&h, &cookie, french).await;
+    let left = c["takeable_until"].as_i64().unwrap() - predatarr::now();
+    assert!((28 * 60..=29 * 60).contains(&left), "{left}");
+    assert!(!c.to_string().contains("indexer/best"), "the guid may be a link of the indexer");
+    let units = hdb::units_since(&h.app.state.db, h.id, 0).await.unwrap();
+
+    // The indexer had lost it: it may be tried again.
+    mount_grab(&h, 409).await;
+    let r = h.app.send(take().cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::BAD_GATEWAY, "release_refused"));
+    assert_eq!(h.hunt_state_opt("French").await, None);
+
+    mount_grab(&h, 200).await;
+    assert_eq!(h.app.send(take()).await.status, StatusCode::UNAUTHORIZED);
+    let r = h.app.send(take().cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let hunt = &h.hunts().await[0];
+    assert_eq!((hunt.command.as_str(), hunt.trigger.as_str(), hunt.search_units), ("ReleaseGrab", "manual", 0));
+    assert_eq!(hdb::units_since(&h.app.state.db, h.id, 0).await.unwrap(), units, "taking it costs no search");
+    let r = h.app.send(take().cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "release_gone"), "a second press takes nothing");
+
+    h.tick(false).await;
+    assert_eq!(h.hunt_state("French").await.0, "grabbed");
+    // Another check may find one, but not while this download is on its way.
+    let c = run_check(&h, &cookie, french).await;
+    assert!(c["takeable_until"].is_i64());
+    let r = h.app.send(take().cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "already_downloading"));
+}
+
+#[tokio::test]
+async fn a_release_the_arr_rejects_or_has_forgotten_is_not_taken() {
+    let h = Hunt::new(json!({})).await;
+    let cookie = h.app.login().await;
+    let (french, missing) = (h.item("French").await, h.item("Missing").await);
+    let take = |item: i64| common::post(&format!("/api/v1/items/{item}/release-check/take"), json!({}));
+    let rejected = named(release("French.2020.GERMAN.1080p", &["German"], true, &["Not wanted"]), "indexer/best");
+    mount_releases(&h, 8, 200, json!([rejected])).await;
+    let c = run_check(&h, &cookie, french).await;
+    assert_eq!((&c["last"]["verdict"], &c["takeable_until"]), (&json!("rejected"), &json!(null)));
+    let r = h.app.send(take(french).cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "release_gone"));
+
+    // The *arr restarted since and has forgotten the list: the offer goes with it.
+    let good = named(release("Missing.2020.GERMAN.1080p", &["German"], false, &[]), "indexer/best");
+    mount_releases(&h, 9, 200, json!([good])).await;
+    assert!(run_check(&h, &cookie, missing).await["takeable_until"].is_i64());
+    mount_grab(&h, 404).await;
+    let r = h.app.send(take(missing).cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "release_gone"));
+    let d = h.app.send(common::get(&format!("/api/v1/items/{missing}")).cookie(&cookie)).await.body;
+    assert_eq!(d["release_check"]["takeable_until"], json!(null));
 }
 
 /// Wait until no item of the instance is running or waiting for a check.

@@ -25,7 +25,7 @@ use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::hunt::loops::{self, LoopImport, UpgradeLoop, Wanted};
 use crate::hunt::preflight::{BLOCKED_REASONS, fix_text};
-use crate::hunt::probe::{self, CheckError, CheckVerdict, Detail, RejectionCount, ReleaseBrief};
+use crate::hunt::probe::{self, CheckError, CheckVerdict, Detail, RejectionCount, ReleaseBrief, TakeError};
 use crate::hunt::{Control, Event, Resolved, Resolver, SeriesType};
 use crate::lang::Lang;
 use crate::media::images::image_type;
@@ -409,6 +409,8 @@ pub struct ReleaseCheckState {
     pub queued: bool,
     /// Error code of the last check, if it failed.
     pub error: Option<String>,
+    /// Until when the best release of the last check can be taken; `None` when it cannot.
+    pub takeable_until: Option<i64>,
     pub last: Option<ReleaseCheckOut>,
 }
 
@@ -543,6 +545,7 @@ pub async fn get_item(
                 running: st.hunt.is_checking(row.instance_id, row.id),
                 queued: st.hunt.is_check_queued(row.id),
                 error: st.hunt.check_error(row.id).map(str::to_owned),
+                takeable_until: st.hunt.offered_until(row.id, now).filter(|_| row.kinds != 0),
                 last: probes::get(&st.db, row.id)
                     .await?
                     .and_then(|r| check_out(&r, valid_for, file_id, changed_at, now)),
@@ -663,6 +666,80 @@ pub async fn release_check(
     let item_id = row.id;
     st.hunt.spawn_check(inst, row, slot);
     Ok((StatusCode::ACCEPTED, Json(CheckStarted { item_id })))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ReleaseTaken {
+    pub item_id: i64,
+    pub hunt_id: i64,
+}
+
+/// Have the *arr grab the best release the item's last release check found: one that fixes the item
+/// and that the *arr itself accepts. Works for half an hour after the check (`takeable_until`), and
+/// costs no search.
+#[utoipa::path(
+    post, path = "/api/v1/items/{id}/release-check/take", tag = "items", params(("id" = i64, Path)),
+    responses(
+        (status = 200, body = ReleaseTaken), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody),
+        (status = 502, body = ErrorBody),
+    ),
+)]
+pub async fn take_release(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<ReleaseTaken>, ApiError> {
+    let now = crate::now();
+    let row = item_db::get(&st.db, valid_id(id)?, now).await?.ok_or(ApiError::NOT_FOUND)?;
+    let inst = db::get_instance(&st.db, row.instance_id).await?.ok_or(ApiError::NOT_FOUND)?;
+    if !inst.enabled || inst.paused_reason.is_some() {
+        return Err(ApiError::new(StatusCode::CONFLICT, "instance_paused", "The instance is paused."));
+    }
+    if row.kinds == 0 {
+        return Err(ApiError::new(StatusCode::CONFLICT, "nothing_to_fix", "This item has nothing to fix."));
+    }
+    let taken = st.hunt.take_release(inst, row.id).await;
+    let code = taken.as_ref().err().map(|e| match e {
+        TakeError::Gone => "release_gone",
+        TakeError::Busy => "already_downloading",
+        TakeError::InstanceBusy => "instance_busy",
+        TakeError::Refused => "release_refused",
+        TakeError::Sync(e) => e.code(),
+        TakeError::Db(_) => "internal",
+    });
+    crate::db::auth::audit(
+        &st.db,
+        now,
+        &principal.actor(),
+        "release_taken",
+        None,
+        json!({ "item": row.id, "ok": code.is_none(), "code": code }),
+    )
+    .await?;
+    let conflict = |code, text| ApiError::new(StatusCode::CONFLICT, code, text);
+    match taken {
+        Ok(hunt_id) => Ok(Json(ReleaseTaken { item_id: row.id, hunt_id })),
+        Err(TakeError::Gone) => {
+            Err(conflict("release_gone", "This release is no longer on offer. Check again to look for it."))
+        }
+        Err(TakeError::Busy) => {
+            Err(conflict("already_downloading", "This item is being searched, or a download for it is on its way."))
+        }
+        Err(TakeError::InstanceBusy) => {
+            Err(conflict("instance_busy", "The instance is busy with a sync or scan. Try again in a moment."))
+        }
+        Err(TakeError::Refused) => Err(ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "release_refused",
+            "The *arr could not grab this release. Its log says whether the indexer or the download client refused.",
+        )),
+        Err(TakeError::Sync(e)) => Err(ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            e.code(),
+            "The instance gave no usable answer. It may still have taken the release: look at Downloads.",
+        )),
+        Err(TakeError::Db(e)) => Err(e.into()),
+    }
 }
 
 /// Items a bulk release check takes at once. Each is an interactive search at the indexers, run one

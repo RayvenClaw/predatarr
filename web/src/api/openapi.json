@@ -7430,6 +7430,64 @@
         }
       }
     },
+    "/api/v1/items/{id}/release-check/take": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Have the *arr grab the best release the item's last release check found: one that fixes the item\nand that the *arr itself accepts. Works for half an hour after the check (`takeable_until`), and\ncosts no search.",
+        "operationId": "take_release",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseTaken"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/items/{id}/waiver": {
       "put": {
         "tags": [
@@ -27211,6 +27269,7 @@
         "description": "What can be notified about. Each channel picks its own.",
         "enum": [
           "items_exhausted",
+          "items_fixed",
           "queue_action",
           "usenet_paused",
           "usenet_back",
@@ -32672,6 +32731,14 @@
           "running": {
             "type": "boolean",
             "description": "A check of this item is running; it can take a minute."
+          },
+          "takeable_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Until when the best release of the last check can be taken; `None` when it cannot."
           }
         }
       },
@@ -32883,6 +32950,23 @@
               "type": "string"
             },
             "description": "The words of which the title must hold one."
+          }
+        }
+      },
+      "ReleaseTaken": {
+        "type": "object",
+        "required": [
+          "item_id",
+          "hunt_id"
+        ],
+        "properties": {
+          "hunt_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

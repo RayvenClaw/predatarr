@@ -1658,6 +1658,7 @@ data class ReleaseCheckOut(
 @Serializable
 data class ReleaseCheckState(
     val error: String? = null, val last: ReleaseCheckOut? = null, val queued: Boolean = false, val running: Boolean = false,
+    val takeableUntil: Long? = null,
 )
 
 @Serializable

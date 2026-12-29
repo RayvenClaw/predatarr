@@ -95,7 +95,7 @@ data class Trace(
 @Serializable data class Wanted(val want: String = "", val result: String = "", val via: String? = null)
 @Serializable data class QualityTrace(val result: String = "", val resolution: Int = 0, val minResolution: Int? = null, val cfScore: Int? = null, val minCfScore: Int? = null, val cutoffNotMet: Boolean = false)
 
-@Serializable data class CheckState(val running: Boolean = false, val queued: Boolean = false, val error: String? = null, val last: Check? = null)
+@Serializable data class CheckState(val running: Boolean = false, val queued: Boolean = false, val error: String? = null, val takeableUntil: Long? = null, val last: Check? = null)
 @Serializable
 data class Check(
     val verdict: String = "", val total: Int = 0, val better: Int = 0, val grabbable: Int = 0, val checkedAt: Long = 0, val current: Boolean = false,

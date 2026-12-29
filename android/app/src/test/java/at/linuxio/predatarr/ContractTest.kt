@@ -122,7 +122,7 @@ class ContractTest {
 
         for (what in listOf("approve", "dismiss", "undismiss")) operation("queue/actions/{id}/$what", "post")
         for (what in listOf("sync", "hunt", "pause", "resume")) operation("instances/{id}/$what", "post")
-        operation("items/{id}/release-check", "post"); operation("events", "get")
+        operation("items/{id}/release-check", "post"); operation("items/{id}/release-check/take", "post"); operation("events", "get")
         operation("items/{id}/poster", "get"); operation("library/{id}/images/{cover}", "get"); operation("discovery/candidates/{id}/cover", "get")
 
         reads<Shelf>("library"); asks("library", "media", "files", "instance", "q", "sort", "offset", "limit")

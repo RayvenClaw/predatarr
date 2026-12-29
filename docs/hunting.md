@@ -54,15 +54,18 @@ city, and the window keeps its hours when the clocks change. Without one it goes
 ## Is a fix out there?
 
 An item's details have a **Check for releases** button. It asks Radarr or Sonarr which releases they find
-(their interactive search) and judges them against the item's target. Nothing is downloaded. The answer is
+(their interactive search) and judges them against the item's target. The check downloads nothing. The answer is
 one of these:
 
 | Answer | Meaning |
 |---|---|
-| A fix is out there | A search can bring it. The best release is shown, with its indexer. |
+| A fix is out there | The best release is shown, with its indexer. **Take this release** downloads it, or a search can bring it. |
 | Radarr rejects every release that would fix this | The reasons are listed. They usually name the profile setting to change. |
 | Nothing better is out there, No releases found | Nothing to gain at the moment. |
 | Cannot tell | The release names do not say which languages they carry. |
+
+**Take this release** has Radarr or Sonarr download the release shown, without another search. It is there for
+half an hour after the check, as long as they remember what they found, and only for a release they accept.
 
 A check asks your indexers like a search does, so it counts as one and runs only when you ask. Hunts use a
 result for three days: they skip items where nothing usable was found and take those with a fix first.

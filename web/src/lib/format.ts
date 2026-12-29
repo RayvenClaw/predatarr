@@ -193,6 +193,7 @@ export const COMMAND_LABEL: Record<string, string> = {
   EpisodeSearch: "Episode search",
   BazarrSearch: "Subtitle search (Bazarr)",
   ReleaseCheck: "Release check",
+  ReleaseGrab: "Release taken from a check",
   SeasonSearch: "Season search",
   RescanMovie: "Rescan movie",
   RescanSeries: "Rescan series",

@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap } from "../../api/client";
 import { keys, type ItemDetail } from "../../api/queries";
 import { Alert, Button, ErrorText, RelTime, Spinner, ui } from "../../components/ui";
+import { useClock } from "../../lib/clock";
 import { formatBytes, formatCount, plural, SYNC_ERROR_LABEL } from "../../lib/format";
 import s from "./Findings.module.css";
 
@@ -95,7 +96,44 @@ function Result({ last, arr }: { last: Last; arr: string }) {
   }
 }
 
-/** "Is a fix out there?": a read-only look at the releases the *arr finds. */
+/** Has the *arr grab the release shown as the best fix, while it still remembers what it found. */
+function Take({ itemId, until, arr }: { itemId: number; until: number | null; arr: string }) {
+  const qc = useQueryClient();
+  const now = useClock();
+  const take = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.POST("/api/v1/items/{id}/release-check/take", { params: { path: { id: itemId } } }),
+      ),
+    // Also after a refusal: the release may be off the offer now.
+    onSettled: () => void qc.invalidateQueries({ queryKey: keys.item(itemId) }),
+  });
+  const offered = until != null && until * 1000 > now;
+  return (
+    <>
+      {offered && !take.isSuccess && (
+        <div className={ui.actions}>
+          <Button
+            size="sm"
+            variant="primary"
+            busy={take.isPending}
+            disabled={take.isPending}
+            onClick={() => take.mutate()}
+          >
+            Take this release
+          </Button>
+          <span className={ui.hint}>{arr} downloads it now. No further search is needed.</span>
+        </div>
+      )}
+      <span className={ui.hint} role="status">
+        {take.isSuccess && `${arr} has taken it. The timeline below follows the download.`}
+      </span>
+      <ErrorText error={take.error} />
+    </>
+  );
+}
+
+/** "Is a fix out there?": a look at the releases the *arr finds. */
 export function ReleaseCheck({
   itemId,
   check,
@@ -132,7 +170,7 @@ export function ReleaseCheck({
         )}
       </div>
       <p className={ui.hint}>
-        Counts as one search toward your limits. Nothing is grabbed or downloaded.
+        Counts as one search toward your limits. The check itself downloads nothing.
       </p>
       <ErrorText error={start.error} />
       {!running && check.error && (
@@ -144,6 +182,13 @@ export function ReleaseCheck({
         <>
           <Result last={check.last} arr={arr} />
           <Best last={check.last} />
+          {/* Keyed: what was said about one check's release is not about the next one's. */}
+          <Take
+            key={check.last.checked_at}
+            itemId={itemId}
+            until={check.takeable_until ?? null}
+            arr={arr}
+          />
           {episode && (
             <p className={ui.hint}>
               This looked for this episode alone. A season pack is not covered, so a verdict of

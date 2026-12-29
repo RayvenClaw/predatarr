@@ -48,7 +48,7 @@ val COMMAND = mapOf(
     "MoviesSearch" to "Movie search",
     "EpisodeSearch" to "Episode search",
     "BazarrSearch" to "Subtitle search (Bazarr)",
-    "ReleaseCheck" to "Release check",
+    "ReleaseCheck" to "Release check", "ReleaseGrab" to "Release taken from a check",
     "SeasonSearch" to "Season search",
     "RescanMovie" to "Rescan movie",
     "RescanSeries" to "Rescan series",
