@@ -133,7 +133,7 @@ fun StoragePage() = Column(Modifier.fillMaxSize()) {
 }
 
 @Composable
-private fun Groups(g: StorageGroup, most: Long, on: Boolean, onClick: () -> Unit) = Column(Modifier.fillMaxWidth().tap(Shapes.small, if (on) look.accentSoft else null, onTap = onClick).padding(8.dp), Arrangement.spacedBy(6.dp)) {
+private fun Groups(g: StorageGroup, most: Long, on: Boolean, onClick: () -> Unit) = Column(Modifier.reach(8.dp).fillMaxWidth().tap(Shapes.small, if (on) look.accentSoft else null, onTap = onClick).padding(8.dp), Arrangement.spacedBy(6.dp)) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(g.name, Modifier.weight(1f), if (on) look.accentText else look.text)
         Text(size(g.bytes), color = look.muted, style = Type.muted)

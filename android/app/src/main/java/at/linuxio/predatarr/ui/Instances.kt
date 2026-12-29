@@ -289,12 +289,12 @@ private fun LeftAlone(one: Instance) {
     Card(spacing = 4.dp, title = "Left alone") {
         for (b in groups.items) Row(verticalAlignment = Alignment.CenterVertically) {
             Lines("${b.releaseGroup} for ${b.title ?: "a title that is gone"}", "Left out after ${count(b.imports, "import")} without a fix, until ${ago(b.expiresAt, now, true)}")
-            TextButton("Allow") { shell.run { shell.api.delete("group-blocks/${b.id}"); shell.app.live.bump(Topic.ITEMS) } }
+            TextButton("Allow", ends = true) { shell.run { shell.api.delete("group-blocks/${b.id}"); shell.app.live.bump(Topic.ITEMS) } }
         }
         if (groups.total > groups.items.size) TextButton("Show more of ${number(groups.total)}") { most = minOf(most + 20, 100) }
         for (s in mine) Row(verticalAlignment = Alignment.CenterVertically) {
             Lines(s.title ?: "Series ${s.seriesArrId}", parts("Ignored ${s.until?.let { "until ${ago(it, now, true)}" } ?: "for good"}", count(s.episodes, "episode"), s.reason))
-            TextButton("Hunt again") { shell.run { shell.api.delete("instances/${one.id}/series/${s.seriesArrId}/ignore"); shell.app.live.bump(Topic.ITEMS) } }
+            TextButton("Hunt again", ends = true) { shell.run { shell.api.delete("instances/${one.id}/series/${s.seriesArrId}/ignore"); shell.app.live.bump(Topic.ITEMS) } }
         }
     }
 }
@@ -405,7 +405,7 @@ fun InstanceTargetsPage(id: Long) {
             }
         }
         CardTitle("By tag")
-        Muted("The first tag an item carries wins${if (sonarr) ", over the types above" else ""}.")
+        Note("The first tag an item carries wins${if (sonarr) ", over the types above" else ""}.")
         set.overrides.forEachIndexed { at, rule ->
             Card(title = "Rule ${at + 1}") {
                 Pick("Tag", labels.filter { it.id == rule.tagId || (it.id to rule.seriesType) !in taken }.map { it.id to it.label } + if (labels.none { it.id == rule.tagId }) listOf(rule.tagId to label(rule.tagId)) else emptyList(), rule.tagId) { put(at, rule.copy(tagId = it)) }

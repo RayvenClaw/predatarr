@@ -164,7 +164,7 @@ export function ReleaseCheck({
           {check.last ? "Check again" : "Check for releases"}
         </Button>
         {running && (
-          <span className={ui.hint} role="status">
+          <span className={ui.loadingInline} role="status">
             <Spinner /> Asking {arr} to search its indexers. This can take a minute.
           </span>
         )}

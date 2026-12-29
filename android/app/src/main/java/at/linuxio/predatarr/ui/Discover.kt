@@ -74,7 +74,7 @@ fun UpcomingPage() = Column(Modifier.fillMaxSize()) {
         }, Modifier.weight(1f),
         head = {
             if (status != null) item("state") {
-                Row(Modifier.padding(horizontal = Sizes.pad).padding(bottom = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                Row(Modifier.padding(start = Sizes.edge + 6.dp, end = Sizes.edge).padding(bottom = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                     val last = status.lastRun
                     Muted(
                         parts(
@@ -379,7 +379,7 @@ private fun ColumnScope.RuleForm(rule: RuleOut?) {
         Toggle("Switched on", def.enabled != false) { def = def.copy(enabled = it) }
         NumberField(position, "Place", hint = "Lower ones go first. The first rule that matches owns a title.", most = 1000) { position = it }
         Choice("What it finds", listOf(("anime" to false) to "Anime shows", ("anime" to true) to "Anime films", ("series" to false) to "Series", ("movies" to true) to "Movies"), (def.catalog ?: "anime") to movie) { choose(it.first, it.second) }
-        Muted(when { anime -> "From AniList, added to ${if (movie) "Radarr" else "Sonarr"}."; movie -> "From Wikidata, added to Radarr."; else -> "From TVmaze, added to Sonarr." })
+        Note(when { anime -> "From AniList, added to ${if (movie) "Radarr" else "Sonarr"}."; movie -> "From Wikidata, added to Radarr."; else -> "From TVmaze, added to Sonarr." })
         Choice("When a title matches", listOf("propose" to "List it for me", "add" to "Add it by itself"), def.action ?: "propose") { def = def.copy(action = it) }
         if (def.action == "add") Muted("Only with a confirmed ${if (movie) "TMDB" else "TVDB"} id, and within the changes allowed for a day.")
         Card(title = "Where it goes") {

@@ -208,3 +208,52 @@ test.describe("touch", () => {
     expect(Math.abs(words - (await middle(time)))).toBeLessThanOrEqual(2);
   });
 });
+
+/** Where the first words in an element begin and end, without the padding around them. */
+const words = (l: Locator) =>
+  l.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const r = range.getBoundingClientRect();
+    return { left: r.left, right: r.right, middle: r.top + r.height / 2 };
+  });
+
+for (const route of ["/settings/access", "/settings/connections"])
+  test(`${route}: a card's table starts where the card's title does`, async ({ page }) => {
+    await open(page, route);
+    const card = page
+      .locator("main section")
+      .filter({ has: page.locator("table") })
+      .first();
+    const title = await words(card.getByRole("heading").first());
+    const cell = await words(card.locator("th").first());
+    expect(Math.abs(cell.left - title.left)).toBeLessThanOrEqual(1);
+  });
+
+test("findings drawer: the title's first line is level with ✕", async ({ page }) => {
+  await open(page, "/findings?item=1");
+  const drawer = page.getByRole("dialog");
+  const close = drawer.getByRole("button", { name: "Close details" });
+  await expect(close).toBeVisible();
+  const line = await drawer
+    .getByRole("heading")
+    .first()
+    .evaluate((h) => {
+      const range = document.createRange();
+      range.selectNodeContents(h);
+      const r = range.getClientRects()[0]!;
+      return r.top + r.height / 2;
+    });
+  expect(Math.abs((await middle(close)) - line)).toBeLessThanOrEqual(2);
+});
+
+test("nzb library: a row's box is level with its buttons", async ({ page }) => {
+  await open(page, "/nzb-library");
+  const row = page
+    .locator("main tbody tr")
+    .filter({ has: page.getByRole("checkbox") })
+    .first();
+  await expect(row).toBeVisible();
+  const box = await middle(row.getByRole("checkbox"));
+  expect(Math.abs(box - (await middle(row.getByRole("button").last())))).toBeLessThanOrEqual(1);
+});

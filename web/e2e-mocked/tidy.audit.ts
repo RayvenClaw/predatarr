@@ -28,7 +28,7 @@ for (const [name, size] of [
     const button = page.getByRole("button", { name: "Use this browser's time zone" });
     await expect(button).toBeVisible();
     expect(await spill(button)).toBeLessThanOrEqual(0);
-    const field = page.getByRole("textbox", { name: "Your time zone" });
+    const field = page.getByRole("combobox", { name: "Your time zone" });
     const [b, f] = [(await button.boundingBox())!, (await field.boundingBox())!];
     const apart = b.x >= f.x + f.width || b.y >= f.y + f.height;
     expect(apart, "button beside or under the field").toBe(true);

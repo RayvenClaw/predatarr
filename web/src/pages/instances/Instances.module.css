@@ -119,6 +119,11 @@
   z-index: 5;
 }
 
+/* Under a card: its words and buttons end where the card's do. */
+.stickyBarWide {
+  padding-inline: var(--pad-x);
+}
+
 /* A failed save takes a line of its own above the status and buttons. */
 .stickyBar > [role="alert"] {
   flex-basis: 100%;
@@ -218,6 +223,11 @@
   align-items: center;
   gap: var(--sp-1);
   cursor: pointer;
+}
+
+/* The boxes start under the label, not the browser's margin in. */
+.day input {
+  margin: 0;
 }
 
 /* The links under a card's status line. */

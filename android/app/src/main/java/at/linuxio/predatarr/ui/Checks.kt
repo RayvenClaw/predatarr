@@ -40,7 +40,7 @@ private fun ProfileCheck(one: Instance, app: String) {
     Await(loaded) { report ->
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!report.loaded) { Muted("The checks run with every sync. Sync the instance once to see them."); return@Await }
-            Muted("A search only helps if $app downloads the release and takes it as an upgrade. Each row is a quality profile and a language that your targets want.")
+            Note("A search only helps if $app downloads the release and takes it as an upgrade. Each row is a quality profile and a language that your targets want.")
             for (w in report.warnings) Card {
                 Notice(
                     WARNING.of(w).replace("the *arr", app).replace("The *arr", app) + if (w == "propers_preferred") " ${count(report.heldByRevision, "item")} with the wrong audio ${if (report.heldByRevision == 1L) "waits" else "wait"} behind such a file now." else "",

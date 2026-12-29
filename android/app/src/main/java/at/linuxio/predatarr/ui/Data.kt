@@ -135,7 +135,7 @@ internal fun ColumnScope.SnapshotSettings() {
     val loaded = rememberLoaded<SnapshotSchedule>("snapshots", Topic.SETUP) { get("backup/schedule") }
     val writing = loaded.value?.running == true
     LaunchedEffect(writing) { while (writing) { delay(2000); loaded.again() } }
-    Muted("Copies of the database, written to the data volume. They sit on the same disk as the database: mount another volume at their folder to survive losing that disk.")
+    Note("Copies of the database, written to the data volume. They sit on the same disk as the database: mount another volume at their folder to survive losing that disk.")
     Await(loaded) { data ->
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val was = data.settings
@@ -223,7 +223,7 @@ private val kept = listOf(
 internal fun ColumnScope.RetentionSettings() {
     val shell = shell
     val loaded = rememberLoaded<JsonObject>("retention", Topic.SETUP) { get("retention") }
-    Muted("Records older than this are deleted, every few minutes and at once when you save. An empty field keeps that kind for ever.")
+    Note("Records older than this are deleted, every few minutes and at once when you save. An empty field keeps that kind for ever.")
     Await(loaded) { was ->
         fun JsonObject.days(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
         var set by rememberDraft(was) { kept.associate { it.key to was.days(it.key) } }

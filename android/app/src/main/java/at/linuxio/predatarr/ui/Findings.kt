@@ -131,7 +131,7 @@ fun FindingsPage() = Column(Modifier.fillMaxSize()) {
         }, Modifier.weight(1f),
         head = {
             item("total") {
-                Column(Modifier.padding(horizontal = Sizes.pad).padding(bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = Sizes.edge + 6.dp).padding(bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
                     if (facets != null) Muted(count(facets.total, "item"))
                     if (!view.unclear && facets != null && facets.subsUnclear > 0) TextButton("${count(facets.subsUnclear, "item")} decided only by unclear subtitle data. Show") { shell.findings = view.copy(unclear = true) }
                 }

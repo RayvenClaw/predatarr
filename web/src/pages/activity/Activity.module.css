@@ -22,6 +22,16 @@
   gap: var(--sp-2);
 }
 
+/* The instance and its time wrap as one, so they stay level. */
+.origin {
+  flex: 1 0 auto;
+  max-width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
 .when {
   margin-left: auto;
   color: var(--text-muted);

@@ -78,7 +78,7 @@ fun StuckPage(instance: Long?) = Column(Modifier.fillMaxSize()) {
 private fun Causes(head: StuckOut, chosen: String?, onChoose: (String?) -> Unit) {
     Card(spacing = 0.dp, title = "${count(head.total, "open finding")}, each under the one reason it is still open") {
         val most = head.causes.maxOfOrNull { it.items } ?: 1
-        for (one in head.causes) if (chosen == null || chosen == one.cause) Column(Modifier.tap(ground = if (chosen == one.cause) look.accentSoft else null) { onChoose(if (chosen == one.cause) null else one.cause) }.padding(8.dp), Arrangement.spacedBy(6.dp)) {
+        for (one in head.causes) if (chosen == null || chosen == one.cause) Column(Modifier.reach(8.dp).tap(ground = if (chosen == one.cause) look.accentSoft else null) { onChoose(if (chosen == one.cause) null else one.cause) }.padding(8.dp), Arrangement.spacedBy(6.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Lines(causeOf(one.cause).label, parts(count(one.titles, "title"), if (one.searches > 0) "${count(one.searches, "search", "searches")} spent" else null, if (one.blocked) "blocked" else null))
                 Bubble(number(one.items), style = Type.small)

@@ -335,7 +335,7 @@ fun IndexerImportPage() {
     var found by remember { mutableStateOf<Inventory?>(null) }
     val taken = rememberLoaded<List<IndexerOut>>("indexers", Topic.SETUP) { get("indexers") }.value.orEmpty().map { it.name.lowercase() }
     SubPage("From Prowlarr") {
-        Muted("This shows which indexers of a Prowlarr can move here. Prowlarr keeps their keys to itself, so you enter each key when you add one.")
+        Note("This shows which indexers of a Prowlarr can move here. Prowlarr keeps their keys to itself, so you enter each key when you add one.")
         Field(url, { url = it }, "Address of Prowlarr", placeholder = "http://prowlarr:9696", typed = Typed.ADDRESS)
         Field(key, { key = it }, "Its API key", hint = "Used this once and not stored.", typed = Typed.SECRET, last = true)
         Toggle("Allow plain HTTP", http, hint = "It sends the key unencrypted. Only for a network you trust.") { http = it }
@@ -368,7 +368,7 @@ fun ClientsPage() {
     var editing by remember { mutableStateOf<ClientOut?>(null) }
     var made by remember { mutableStateOf<ClientCreated?>(null) }
     SubPage("Client keys", { IconButton(Icons.Plus, "Add a client") { editing = ClientOut(enabled = true, requestsPerMinute = 60) } }) {
-        Muted("For tools other than Radarr and Sonarr, such as cross-seed or autobrr. Each key opens only the indexers chosen for it, with its own limits.")
+        Note("For tools other than Radarr and Sonarr, such as cross-seed or autobrr. Each key opens only the indexers chosen for it, with its own limits.")
         Await(list) { all ->
             if (all.isEmpty()) Empty(Icons.Key, "No clients yet", "Add one to give a tool its own key and address.", "Add a client") { editing = ClientOut(enabled = true, requestsPerMinute = 60) }
             else Card(spacing = 0.dp) {

@@ -53,7 +53,7 @@ import at.linuxio.predatarr.data.Topic
 import at.linuxio.predatarr.notify.watch
 import java.io.IOException
 
-private val side = Modifier.padding(horizontal = Sizes.pad)
+private val side = Modifier.padding(horizontal = Sizes.edge)
 
 /** What the start page shows, loaded in one go so that it does not grow piece by piece. */
 class Overview(val instances: List<Instance>, val stats: Map<Long, Stats>, val problems: List<Problem>, val pending: Pending, val upcoming: Int, val latest: List<Title>, val version: String, val views: List<Pair<SavedView, Long>>, val watching: List<ContinueItem>, val steps: List<GuideStep>)
@@ -104,7 +104,7 @@ fun StartPage() = Column(Modifier.fillMaxSize()) {
             Latest(all.latest)
             Row(side, verticalAlignment = Alignment.CenterVertically) {
                 Muted("Version ${all.version} on ${shell.api.server.host}", Modifier.weight(1f).padding(horizontal = 6.dp))
-                TextButton("Edit this page") { shell.go(Page.HomeParts) }
+                TextButton("Edit this page", ends = true) { shell.go(Page.HomeParts) }
             }
         }
     }

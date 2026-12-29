@@ -44,7 +44,7 @@ fun ReleaseFilterPage() = SubPage("Release filter") {
     var days by rememberDraft { 30 }
     val shell = shell
     val instances = rememberInstances()
-    Muted("Releases an instance would refuse anyway are removed before they reach it. Only those Predatarr is sure about are.")
+    Note("Releases an instance would refuse anyway are removed before they reach it. Only those Predatarr is sure about are.")
     if (instances.isEmpty()) Empty(Icons.Filter, "No instances yet", "Add a Radarr or Sonarr first.", "To the instances") { shell.go(Page.Instances) }
     else Segments(listOf("7 days", "30 days", "90 days"), listOf(7, 30, 90).indexOf(days)) { days = listOf(7, 30, 90)[it] }
     for (one in instances) FilterCard(one, days)
