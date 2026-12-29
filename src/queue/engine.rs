@@ -18,7 +18,7 @@ use crate::db::library::{self as lib, InstanceRow};
 use crate::db::queue::{self as qdb, ActionRow, NewAction, Numbering, SeenRow, state};
 use crate::filter::{facts, language};
 use crate::hunt::sync::{Meta, SyncError, parse_each};
-use crate::hunt::{Deps, Event, Resolved, Resolver, SeriesType, cycle, evaluate};
+use crate::hunt::{Deps, Event, Resolved, Resolver, SeriesType, cycle};
 use crate::lang::Lang;
 use crate::rules::FileEvidence;
 use crate::settings::{InstanceSettings, QueueMode};
@@ -1406,7 +1406,7 @@ async fn refresh(
         }
     }
     cycle::refetch(deps, inst, client, settings, &movies, &series, crate::now()).await?;
-    evaluate::instance(deps, inst.id).await.map_err(|e| SyncError::Db(sqlx::Error::Protocol(e.to_string())))?;
+    cycle::reevaluate(deps, inst, &movies, &series).await?;
     Ok(())
 }
 

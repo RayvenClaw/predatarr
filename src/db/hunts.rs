@@ -372,8 +372,8 @@ pub async fn chance_rows(
     .await
 }
 
-/// An item the hunt engine may search for.
-#[derive(Debug, Clone, sqlx::FromRow)]
+/// An item the hunt engine may search for. Read by position ([`CANDIDATE_FIELDS`]).
+#[derive(Debug, Clone, serde::Deserialize)]
 pub struct Candidate {
     pub item_id: i64,
     pub kind: String,
@@ -385,7 +385,12 @@ pub struct Candidate {
     pub last_searched_at: Option<i64>,
     pub hunt_state: String,
     pub quality_profile_id: Option<i64>,
-    pub file_json: Option<String>,
+    /// What ranking needs of the item's file, `None` without one: its id at the *arr, its lines of
+    /// resolution and its custom-format score. A cycle weighs every open finding of the library, and
+    /// to hand over and read each one's whole file evidence took most of its time.
+    pub file_id: Option<i64>,
+    pub file_resolution: Option<i64>,
+    pub file_score: Option<i64>,
     /// The target the finding was judged against (its hunt policy applies, SPEC §5.7).
     pub target_id: Option<i64>,
     /// `season` on a queued item: its season is searched as a whole (Findings group hunt).
@@ -393,11 +398,28 @@ pub struct Candidate {
     pub original_lang: Option<String>,
 }
 
-const CANDIDATE_SELECT: &str = "SELECT i.id AS item_id, i.kind, i.arr_id, i.series_arr_id, i.season, f.kinds, \
-    i.added_at, h.last_searched_at, COALESCE(h.state, 'idle') AS hunt_state, i.quality_profile_id, i.file_json, f.target_id, \
-    h.queued_scope, i.original_lang \
-    FROM item i JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id \
-    WHERE i.instance_id = ";
+/// The candidates as one JSON list, each an array in the order of `Candidate`'s fields. sqlx copies
+/// every value of every row between two threads: for the 100 000 open findings of a large library
+/// that took ten times as long as the query.
+const CANDIDATE_FIELDS: &str = "json_array(i.id, i.kind, i.arr_id, i.series_arr_id, i.season, \
+    f.kinds, i.added_at, h.last_searched_at, COALESCE(h.state, 'idle'), i.quality_profile_id, \
+    json_extract(i.file_json, '$.file_id'), json_extract(i.file_json, '$.quality.resolution'), \
+    json_extract(i.file_json, '$.cf_score'), f.target_id, h.queued_scope, i.original_lang)";
+
+/// The start of a query for an instance's candidates, listed in `order` (an ORDER BY clause or "").
+fn candidate_query(instance_id: i64, order: &str) -> QueryBuilder<Sqlite> {
+    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(format!(
+        "SELECT json_group_array({CANDIDATE_FIELDS} {order}) FROM item i JOIN finding f ON f.item_id = i.id \
+         LEFT JOIN item_hunt h ON h.item_id = i.id WHERE i.instance_id = "
+    ));
+    q.push_bind(instance_id);
+    q
+}
+
+async fn read_candidates(db: &SqlitePool, mut q: QueryBuilder<Sqlite>) -> Result<Vec<Candidate>, sqlx::Error> {
+    let list: String = q.build_query_scalar().fetch_one(db).await?;
+    serde_json::from_str(&list).map_err(|e| sqlx::Error::Decode(e.into()))
+}
 
 /// Automatic candidates (SPEC §5.2): violation or missing, not blocked, not
 /// ignored, not in cooldown, not exhausted or looping, not already being hunted.
@@ -414,8 +436,7 @@ pub async fn candidates_with(
     now: i64,
     include_blocked: bool,
 ) -> Result<Vec<Candidate>, sqlx::Error> {
-    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(CANDIDATE_SELECT);
-    q.push_bind(instance_id);
+    let mut q = candidate_query(instance_id, "");
     q.push(" AND f.status IN ('violation', 'missing')");
     if !include_blocked {
         q.push(" AND f.blocked_reason IS NULL");
@@ -434,7 +455,7 @@ pub async fn candidates_with(
         .push_bind(now - DOWNLOADING_FRESH)
         .push(")");
     }
-    q.build_query_as().fetch_all(db).await
+    read_candidates(db, q).await
 }
 
 /// A read of the *arr's queue older than this no longer keeps its items out of a search.
@@ -465,11 +486,10 @@ pub async fn replace_downloading(
 /// Items a user asked to hunt (`queued`), in request order. An ignored item is
 /// never hunted, even when it was asked for.
 pub async fn queued(db: &SqlitePool, instance_id: i64, now: i64) -> Result<Vec<Candidate>, sqlx::Error> {
-    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(CANDIDATE_SELECT);
-    q.push_bind(instance_id);
+    let mut q = candidate_query(instance_id, "ORDER BY h.updated_at, i.id");
     q.push(" AND (h.ignored_until IS NULL OR h.ignored_until <= ").push_bind(now).push(")");
-    q.push(" AND h.state = 'queued' ORDER BY h.updated_at, i.id");
-    q.build_query_as().fetch_all(db).await
+    q.push(" AND h.state = 'queued'");
+    read_candidates(db, q).await
 }
 
 /// `(item id, *arr id)` of those of a planned search's items it may still cover:

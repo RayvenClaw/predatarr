@@ -925,6 +925,17 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | Frontend initial JS | ≤ 200 KB gzip |
 | Findings table, 100 000 rows | virtualized, no dropped frames when scrolling |
 
+Not budgeted, but measured by the same benchmark (`one_import_costs_the_same_on_a_large_library` in `tests/bench.rs`;
+200 000 items with 113 333 open findings, 4 cores, two runs of each version on 2026-12-29):
+
+| What a hunt cycle does | Before | Since | Why |
+|---|---|---|---|
+| Plan the cycle, p95 | 4.4 – 4.5 s | 1.0 – 1.2 s | The candidates are read as one JSON value with only the fields ranking needs, not as rows with their whole file evidence |
+| Judge one import, p95 | 485 – 523 ms | 174 – 177 ms | Outcomes are compared for the judged items only, and written only where they differ |
+
+About 150 ms of judging an import is counting the library for the history charts. After an import, a queue action or a
+Bazarr search, only the items that were read again are judged, not the whole instance.
+
 ### 7.9 History
 
 Findings exist only as their current state, so their trend is recorded as it happens:
