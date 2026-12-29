@@ -179,7 +179,7 @@ fun FindReleasePage(q: String, kind: String) = Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().tap(label = "What each indexer did") { progress = true }.padding(horizontal = Sizes.pad, vertical = 6.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 Lines(if (s.state == "running") "Searching ${if (s.cacheOnly) "the cache of " else ""}${count(asked, "indexer")}" else "${count(s.total, "release")} from ${if (s.cacheOnly) "the cache of " else ""}${count(asked, "indexer")}",
                     parts(if (s.state == "running") "${count(s.total, "release")} so far" else null, matched?.takeIf { it != s.total }?.let { "${number(it)} shown" }, if (failed > 0) "$failed failed" else null))
-                if (s.state == "running") TextButton("Stop") { shell.run { status = shell.api.make("POST", "search/${find.id}/stop") } } else Pic(Icons.Down, look.muted, 18.dp)
+                if (s.state == "running") TextButton("Stop", ends = true) { shell.run { status = shell.api.make("POST", "search/${find.id}/stop") } } else Pic(Icons.Down, look.muted, 18.dp)
             }
         }
         trouble?.let { Notice(it, danger = true) }

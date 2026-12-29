@@ -141,7 +141,7 @@ fun WatchPage(start: Start) {
             show.trouble != null -> Empty(Icons.Server, "It could not be started", show.trouble!!, "Try again") { tries++ }
             info == null -> Muted("Starting the stream…", Modifier.padding(24.dp))
             info.phase == "browse" -> Files(show, info)
-            else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Sizes.pad, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
+            else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Sizes.edge, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
                 if (info.phase == "failed") Failed(show, info) else Muted("Preparing the stream…")
                 Steps(info, false)
                 Details(info)
@@ -205,7 +205,7 @@ private fun Playing(show: Show, info: StreamInfo, ready: StreamReady) {
     if (from != null && (able || anyway)) Stage(show, info, ready, sounds, from)
     else Column(Modifier.fillMaxSize()) {
         TopBar(ready.releaseName, { shell.back() })
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Sizes.pad, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Sizes.edge, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
             if (!able && !anyway) {
                 Notice("The video is ${videoName(ready.videoCodec)}. It is sent as it is, and this phone says it has no decoder for it.", title = "This phone may not play this video")
                 Button("Try anyway", Modifier.fillMaxWidth(), Icons.Play, primary = true) { anyway = true }
@@ -305,7 +305,7 @@ private fun Stage(show: Show, info: StreamInfo, ready: StreamReady, sounds: Soun
             { fill(!large) }, { why -> keep(watching.shaded(ready.copyKey, null)); shell.say("The picture shader is off: $why.") },
             { shell.run { poster = eye.look() }; Unit }.takeIf { info.saveable || info.libraryId != null },
         )
-        if (!large) Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Sizes.pad, vertical = 12.dp), Arrangement.spacedBy(12.dp)) {
+        if (!large) Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Sizes.edge, vertical = 12.dp), Arrangement.spacedBy(12.dp)) {
             Banners(info, ready, sounds, reel)
             NextUp(show, info, reel, watching.goOn) { keep(watching.copy(goOn = it)) }
             More(show, info)

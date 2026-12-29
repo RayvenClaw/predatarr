@@ -159,7 +159,7 @@ private fun place(x: Float, width: Float, density: Float, n: Int): Int = ((x - L
 fun Shares(rows: List<Triple<String, Double, String>>, onClick: ((Int) -> Unit)? = null) = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
     val most = rows.maxOfOrNull { it.second }?.coerceAtLeast(0.0001) ?: 1.0
     rows.forEachIndexed { i, (name, part, text) ->
-        Column(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.tap { onClick(i) }.padding(horizontal = 6.dp, vertical = 4.dp) else Modifier).semantics(mergeDescendants = true) { }, Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.tap { onClick(i) }.padding(vertical = 4.dp) else Modifier).semantics(mergeDescendants = true) { }, Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                 Text(name, Modifier.weight(1f), style = Type.muted)
                 Text(text, color = look.muted, style = Type.muted)

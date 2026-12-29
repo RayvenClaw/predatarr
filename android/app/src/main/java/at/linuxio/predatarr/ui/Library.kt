@@ -207,7 +207,7 @@ private fun TitleCards(title: TitleDetail) {
             }
         }
         if (title.ratings.isNotEmpty()) Muted(parts(*title.ratings.map { "${ratings.of(it.source)} ${if (it.source == "metacritic") "%.0f".format(it.value) else if (it.source == "rottenTomatoes") "%.0f%%".format(it.value) else "%.1f".format(it.value)}" }.toTypedArray()))
-        if (title.genres.isNotEmpty()) ChipLine { for (g in title.genres) Chip(g, false) { shell.place = 0; shell.shelf = ShelfView(genre = g); shell.go(Page.Library) } }
+        if (title.genres.isNotEmpty()) ChipLine(inset = 0.dp) { for (g in title.genres) Chip(g, false) { shell.place = 0; shell.shelf = ShelfView(genre = g); shell.go(Page.Library) } }
         if (!title.overview.isNullOrBlank()) Overview(title.overview)
     }
     Card(spacing = 0.dp) {
@@ -219,7 +219,7 @@ private fun TitleCards(title: TitleDetail) {
         if (title.collection != null) NavRow(title.collection, "The other films of its series", Icons.Film) { shell.go(Page.FilmSeries(title.collection)) }
     }
     if (movie) for (file in title.files) Card(spacing = 2.dp, title = "The file") { FileFacts(file) }
-    if (movie && title.files.isEmpty()) Muted(if (title.monitored) "Radarr has no file for this movie yet." else "There is no file, and Radarr does not look for one.", Modifier.padding(horizontal = Sizes.pad))
+    if (movie && title.files.isEmpty()) Muted(if (title.monitored) "Radarr has no file for this movie yet." else "There is no file, and Radarr does not look for one.", Modifier.padding(horizontal = 6.dp))
     if (!movie) Seasons(title)
     Dubs(title)
     Card(spacing = 2.dp, title = "In ${title.instanceName}") {
@@ -244,7 +244,7 @@ private fun TitleCards(title: TitleDetail) {
         title.imdbId?.let { "IMDb" to "https://www.imdb.com/title/$it/" }, title.tmdbId?.let { "TMDb" to "https://www.themoviedb.org/${if (movie) "movie" else "tv"}/$it" },
         title.tvdbId?.let { "TheTVDB" to "https://thetvdb.com/?tab=series&id=$it" }, title.youtubeTrailerId?.let { "Trailer" to "https://www.youtube.com/watch?v=$it" }, title.website?.takeIf { it.startsWith("http") }?.let { "Website" to it },
     )
-    if (links.isNotEmpty()) ChipLine { for ((name, to) in links) Chip(name, false, Icons.Outside) { shell.web(context, to) } }
+    if (links.isNotEmpty()) ChipLine(inset = 0.dp) { for ((name, to) in links) Chip(name, false, Icons.Outside) { shell.web(context, to) } }
 }
 
 @Composable
@@ -314,7 +314,7 @@ private fun Seasons(title: TitleDetail) {
     val now = now
     var open by rememberSaveable { mutableStateOf(title.seasons.maxOfOrNull { it.number }?.takeIf { title.seasons.size == 1 }) }
     val files = remember(title) { title.files.associateBy { it.id } }
-    if (title.seasons.isEmpty()) return Muted("Sonarr has listed no episodes for this series yet.", Modifier.padding(horizontal = Sizes.pad))
+    if (title.seasons.isEmpty()) return Muted("Sonarr has listed no episodes for this series yet.", Modifier.padding(horizontal = 6.dp))
     Card(spacing = 0.dp, title = "Seasons", action = "Hunt all".takeIf { title.episodes.any { it.wrong } }, onAction = { shell.huntSeason(title, null) }) {
         for (season in title.seasons.sortedByDescending { it.number }) {
             val episodes = title.episodes.filter { it.season == season.number }

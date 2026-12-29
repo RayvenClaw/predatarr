@@ -27,8 +27,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +47,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
@@ -62,7 +67,7 @@ import okhttp3.HttpUrl
 fun SubPage(title: String, actions: @Composable RowScope.() -> Unit = {}, foot: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxSize()) {
     val shell = shell
     TopBar(title, { shell.back() }, actions)
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Sizes.pad, vertical = 8.dp), Arrangement.spacedBy(12.dp), content = content)
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Sizes.edge, vertical = 8.dp), Arrangement.spacedBy(12.dp), content = content)
     foot?.invoke()
 }
 
@@ -98,15 +103,26 @@ fun MoodTag(text: String, mood: Mood) = when (mood) {
     Mood.BAD -> Tag(text, look.dangerBg, look.danger)
 }
 
+/** Where the words of a [CardRow] begin, which its [Lines] tell: the line below the row begins there too. */
+private class WordsAt {
+    var row: LayoutCoordinates? = null
+    var x by mutableFloatStateOf(0f)
+}
+
+private val LocalWordsAt = compositionLocalOf<WordsAt?> { null }
+
 /** One of many rows that make a card together. */
 @Composable
-fun CardRow(first: Boolean, last: Boolean, modifier: Modifier = Modifier, chosen: Boolean? = null, onHold: (() -> Unit)? = null, onClick: (() -> Unit)? = null, content: @Composable RowScope.() -> Unit) = Row(
-    modifier.fillMaxWidth().padding(horizontal = Sizes.edge).heightIn(min = 64.dp)
-        .then(if (onClick == null) Modifier.background(look.surface, Shapes.row(first, last)) else Modifier.tap(Shapes.row(first, last), if (chosen == true) look.accentSoft else look.surface, onHold = onHold, onTap = onClick))
-        .then(if (chosen != null) Modifier.semantics { selected = chosen } else Modifier)
-        .divided(!last, 68.dp).padding(horizontal = 14.dp, vertical = 10.dp),
-    Arrangement.spacedBy(14.dp), Alignment.CenterVertically, content,
-)
+fun CardRow(first: Boolean, last: Boolean, modifier: Modifier = Modifier, chosen: Boolean? = null, onHold: (() -> Unit)? = null, onClick: (() -> Unit)? = null, content: @Composable RowScope.() -> Unit) {
+    val words = remember { WordsAt() }
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = Sizes.edge).heightIn(min = 64.dp)
+            .then(if (onClick == null) Modifier.background(look.surface, Shapes.row(first, last)) else Modifier.tap(Shapes.row(first, last), if (chosen == true) look.accentSoft else look.surface, onHold = onHold, onTap = onClick))
+            .then(if (chosen != null) Modifier.semantics { selected = chosen } else Modifier)
+            .divided(!last) { words.x }.padding(horizontal = Sizes.pad, vertical = 10.dp).onPlaced { words.row = it },
+        Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+    ) { CompositionLocalProvider(LocalWordsAt provides words) { content() } }
+}
 
 /** The same where nothing stands beside it. */
 @Composable
@@ -114,7 +130,7 @@ fun ColumnScope.Lines(name: String, vararg lines: String?) = Row(Modifier.fillMa
 
 /** A name, and below it what there is to say about it. */
 @Composable
-fun RowScope.Lines(name: String, vararg lines: String?, content: @Composable () -> Unit = {}) = Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+fun RowScope.Lines(name: String, vararg lines: String?, content: @Composable () -> Unit = {}) = Column(LocalWordsAt.current.let { at -> Modifier.weight(1f).onPlaced { me -> at?.row?.let { at.x = it.localPositionOf(me).x } } }, Arrangement.spacedBy(2.dp)) {
     Text(name, color = look.text, style = Type.row, maxLines = 2, overflow = TextOverflow.Ellipsis)
     for (line in lines) if (!line.isNullOrBlank()) Text(line, color = look.muted, style = Type.small, maxLines = 2, overflow = TextOverflow.Ellipsis)
     content()

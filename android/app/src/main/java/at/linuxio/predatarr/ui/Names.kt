@@ -79,7 +79,7 @@ private fun AliasSheet(id: Long) = Column(Modifier.padding(horizontal = Sizes.pa
                 val (what, say) = if (a.blocked) "Unblock" to "It is used again." else if (a.source == "manual") "Delete" to "It is not used any more." else "Block" to "No release is matched by it for this title, whichever source has it."
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                     Lines(a.title, parts(aliasSources.of(a.source), if (a.role == "original") "original title" else null, a.region, if (a.blocked) "blocked" else null))
-                    TextButton(what) { shell.question = Question("$what “${a.title}”?", say, what, danger = !a.blocked) { shell.run { loaded.value = shell.api.make("DELETE", "titles/$id/aliases/${a.id}"); shell.app.live.bump(Topic.LIBRARY) } } }
+                    TextButton(what, ends = true) { shell.question = Question("$what “${a.title}”?", say, what, danger = !a.blocked) { shell.run { loaded.value = shell.api.make("DELETE", "titles/$id/aliases/${a.id}"); shell.app.live.bump(Topic.LIBRARY) } } }
                 }
             }
         }
@@ -100,7 +100,7 @@ private fun Sources() {
                 Fact("Titles in the library", number(d.items)); Fact("With a language title", number(d.resolved)); Fact("Used to recognise releases", number(d.indexed))
                 for (s in d.sources) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Lines(sources.of(s.source), parts(if (s.running) "being read" else if (s.status == "never") "not read yet" else s.lastOkAt?.let { "read ${ago(it, now)}" }, if (s.rowsKept > 0) count(s.rowsKept, "title") else null), s.lastError?.let { (sourceErrors[it] ?: "It answered with ${it.replace('_', ' ')}.") + " The titles from before are kept." })
-                    if (!s.running) TextButton("Update") { shell.run { shell.api.tell("titles/refresh", RefreshIn(s.source)); loaded.again() } }
+                    if (!s.running) TextButton("Update", ends = true) { shell.run { shell.api.tell("titles/refresh", RefreshIn(s.source)); loaded.again() } }
                 }
             }
         }

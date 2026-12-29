@@ -98,7 +98,7 @@ private fun rememberProviders() = rememberLoaded<List<ProviderOut>>("providers",
 internal fun ColumnScope.UsenetSettings() {
     val loaded = rememberProviders()
     val now = now
-    Muted("The servers a release is streamed from. Their passwords are stored encrypted.")
+    Note("The servers a release is streamed from. Their passwords are stored encrypted.")
     ServiceList("usenet", loaded, loaded.value.orEmpty().map { p ->
         val quota = if (p.quotaGb > 0) "${size(p.quotaUsedBytes)} of ${number(p.quotaGb)} GB used" else null
         Served(p.id, p.name, parts("${p.host}:${p.port}", count(p.maxConnections, "connection"), quota, p.accountEndsOn?.let { "account ends on $it" }), p.enabled, if (p.priority == 0L) "Primary" else "Backup", if (p.priority == 0L) Mood.GOOD else Mood.BUSY)
@@ -229,7 +229,7 @@ internal fun ColumnScope.ProxySettings() {
     val shell = shell
     val loaded = rememberLoaded<List<ProxyOut>>("proxies", Topic.SETUP) { get("proxies") }
     val all = loaded.value.orEmpty()
-    Muted("Save a proxy, or a WireGuard or OpenVPN connection, and choose it for an indexer, or for all Usenet traffic below.")
+    Note("Save a proxy, or a WireGuard or OpenVPN connection, and choose it for an indexer, or for all Usenet traffic below.")
     ServiceList("proxies", loaded, all.map { p ->
         val used = listOfNotNull(if (p.indexers > 0) count(p.indexers, "indexer") else null, if (p.downloadClients > 0) count(p.downloadClients, "download client") else null, if (p.notifyChannels > 0) count(p.notifyChannels, "channel") else null, if (p.usenet) "Usenet" else null, if (p.backupFor > 0) "as a backup" else null)
         val (said, mood) = when { p.onBackup -> "On its backup" to Mood.WARN; p.lastTestOk == true -> "Works" to Mood.GOOD; p.lastTestOk == false -> "Failed" to Mood.BAD; else -> "Not tested" to Mood.QUIET }
@@ -291,7 +291,7 @@ private fun ProxyForm(p: ProxyOut?) {
             Field(d.user, { d = d.copy(user = it) }, "User name", hint = "If it asks for one.", typed = Typed.ADDRESS)
             Field(d.password, { d = d.copy(password = it) }, "Password", hint = if (p?.hasPassword == true) "One is stored. Leave this empty to keep it." else null, error = shown(badPassword), typed = Typed.SECRET, last = true)
         }
-        Muted("The test asks www.cloudflare.com which address the request came from. Nothing else calls that site.")
+        Note("The test asks www.cloudflare.com which address the request came from. Nothing else calls that site.")
     }
 }
 
@@ -301,7 +301,7 @@ private fun ProxyForm(p: ProxyOut?) {
 internal fun ColumnScope.ClientSettings() {
     val now = now
     val loaded = rememberLoaded<List<DownloadClientOut>>("download clients", Topic.SETUP) { get("download-clients") }
-    Muted("SABnzbd or NZBGet, to send a saved NZB or a search result to. To send to Sonarr or Radarr instead, allow it in the settings of the instance.")
+    Note("SABnzbd or NZBGet, to send a saved NZB or a search result to. To send to Sonarr or Radarr instead, allow it in the settings of the instance.")
     ServiceList("download-clients", loaded, loaded.value.orEmpty().map { c ->
         val (said, mood) = last(c.lastError, c.lastErrorAt, c.lastSentAt, now, "Sent")
         Served(c.id, c.name, parts(if (c.kind == "sabnzbd") "SABnzbd" else "NZBGet", c.baseUrl, c.category, c.lastError.takeIf { mood == Mood.BAD }), c.enabled, said, mood)
@@ -355,7 +355,7 @@ private val channelKinds = listOf("ntfy" to "ntfy", "webhook" to "Webhook", "ema
 internal fun ColumnScope.ChannelSettings() {
     val now = now
     val loaded = rememberLoaded<List<ChannelOut>>("channels", Topic.SETUP) { get("notifications") }
-    Muted("Word of what needs a look, by ntfy, a webhook or email. A burst becomes one message, and the same news comes at most every ten minutes.")
+    Note("Word of what needs a look, by ntfy, a webhook or email. A burst becomes one message, and the same news comes at most every ten minutes.")
     ServiceList("notifications", loaded, loaded.value.orEmpty().map { c ->
         val (said, mood) = last(c.lastError, c.lastErrorAt, c.lastSentAt, now, "Sent")
         Served(c.id, c.name, parts(channelKinds.toMap()[c.kind], c.summary, "${c.events.size} of ${events.size} events", c.lastError.takeIf { mood == Mood.BAD }), c.enabled, said, mood)
@@ -406,7 +406,7 @@ private fun ChannelForm(c: ChannelOut?) {
         })
         body(*all.toList().toTypedArray())
     }, { tried = true }, test = if (c == null) null else ({ val r: NotifyTestResult = shell.api.make("POST", "notifications/${c.id}/test"); if (r.ok) "Sent. ${r.message}" else r.message })) {
-        Muted("Messages hold counts and the names of instances only, never a release, title, provider, user or address.")
+        Note("Messages hold counts and the names of instances only, never a release, title, provider, user or address.")
         if (c == null) Choice("What it is", channelKinds, d.kind) { d = d.copy(kind = it) }
         Field(d.name, { d = d.copy(name = it) }, "Name", placeholder = "My phone", error = shown(nameFault(d.name)))
         if (hidden != null) Muted(hidden)
@@ -444,7 +444,7 @@ private val serverErrors = mapOf(
 internal fun ColumnScope.MediaServerSettings() {
     val now = now
     val loaded = rememberLoaded<List<MediaServerOut>>("media servers", Topic.SETUP) { get("media-servers") }
-    Muted("After a hunt's import replaces a file, Jellyfin, Emby or Plex is told to look at the title again, so that it shows the audio and subtitles of the new file.")
+    Note("After a hunt's import replaces a file, Jellyfin, Emby or Plex is told to look at the title again, so that it shows the audio and subtitles of the new file.")
     ServiceList("media-servers", loaded, loaded.value.orEmpty().map { m ->
         val (said, mood) = last(m.lastError, m.lastErrorAt, m.lastOkAt, now, "Told")
         Served(m.id, m.name, parts(serverKinds.toMap()[m.kind], m.summary, "${number(m.refreshed)} titles told", if (m.notFound > 0) "${number(m.notFound)} not found" else null, if (mood == Mood.BAD) "it ${serverErrors.of(m.lastError)}" else null), m.enabled, said, mood)
