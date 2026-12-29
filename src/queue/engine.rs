@@ -28,7 +28,7 @@ use crate::titles::index::{MediaKind, release_names, release_names_dated};
 const MAX_ENTRIES: usize = 2000;
 /// An `executing` action older than this belongs to a crashed run.
 const STUCK_EXECUTING: i64 = 600;
-/// Finished downloads judged per scan.
+/// Finished downloads judged per scan, those that have waited longest for it first.
 const EVAL_PER_RUN: usize = 20;
 /// Files of one download considered (a season pack holds a few dozen).
 const MAX_FILES: usize = 200;
@@ -864,7 +864,10 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
     let mut daily_left =
         (i64::from(settings.queue_daily_actions) - qdb::auto_actions_since(&deps.db, inst.id, now - DAY).await?).max(0);
     let mut notes: HashMap<String, String> = HashMap::new();
-    let mut judged = 0;
+    let before = |g: &Group| g.records.first().and_then(|r| prev.get(&r.id));
+    let mut judged: HashMap<&str, i64> =
+        groups.iter().filter_map(|g| Some((g.key.as_str(), before(g)?.judged_at?))).collect();
+    let turn = judged_now(&groups, settings, &judged, now);
     for g in &groups {
         let offer = Offer { deps, inst, settings, g, now };
         // Told once, when a download that should be moving has stood still for the warning time.
@@ -917,16 +920,18 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
                 // The *arr's "not an upgrade" is final: it will never import the download, so
                 // there is nothing to give it time for.
                 let arr_final = trust_not_upgrade(settings, g);
-                let waited =
-                    arr_final || g.blocked_since.is_some_and(|b| now - b >= i64::from(settings.queue_blocked_after));
-                if !waited {
+                if !waited_enough(settings, g, now) {
                     notes.insert(g.key.clone(), "waiting".into());
                     continue;
                 }
-                if judged >= EVAL_PER_RUN {
+                if !turn.contains(g.key.as_str()) {
+                    // What the last look at it found still stands.
+                    if let Some(n) = before(g).and_then(|p| p.note.clone()) {
+                        notes.insert(g.key.clone(), n);
+                    }
                     continue;
                 }
-                judged += 1;
+                judged.insert(&g.key, now);
                 let eval = match evaluate_import(deps, inst, client, ctx, g, now).await {
                     Ok(e) => e,
                     Err(SyncError::Arr(e @ ArrError::Auth(_))) => return Err(e.into()),
@@ -983,6 +988,7 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
             let note = notes.get(&g.key).cloned();
             let arr_block = g.arr_block.map(|b| b.as_str().to_owned());
             let arr_message = Some(clip(&classify::arr_messages(&g.records).join("\n"), 600)).filter(|m| !m.is_empty());
+            let judged_at = judged.get(g.key.as_str()).copied().filter(|_| g.class == Class::ImportWait);
             let seen = &seen;
             g.records.iter().map(move |r| {
                 let s = &seen[&r.id];
@@ -1001,6 +1007,7 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
                     note: note.clone(),
                     arr_block: arr_block.clone(),
                     arr_message: arr_message.clone(),
+                    judged_at,
                 }
             })
         })
@@ -1013,16 +1020,14 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
     // too: `Offer::make` only decides for rows it creates. What a person approved needs no room.
     let mut open = qdb::open_actions(&deps.db, inst.id).await?;
     if settings.queue_auto_any() {
-        let queued = open.iter().filter(|a| a.state == state::APPROVED && a.trigger == "auto").count() as i64;
-        let mut room = daily_left - queued;
         let automatic = |a: &ActionRow| settings.queue_mode_for(&a.reason) == QueueMode::Auto;
         for a in open.iter_mut().filter(|a| a.state == state::PROPOSED && automatic(a)) {
-            if room <= 0 {
+            if daily_left <= 0 {
                 break;
             }
             if qdb::transition(&deps.db, a.id, &[state::PROPOSED], state::APPROVED, None, now).await? {
                 a.state = state::APPROVED.into();
-                room -= 1;
+                daily_left -= 1;
             }
         }
     }
@@ -1162,6 +1167,24 @@ fn still_applies(reason: &str, g: &Group, s: &InstanceSettings, now: i64) -> boo
         }
         _ => false,
     }
+}
+
+/// Has the *arr had its time to import the finished download by itself?
+fn waited_enough(s: &InstanceSettings, g: &Group, now: i64) -> bool {
+    trust_not_upgrade(s, g) || g.blocked_since.is_some_and(|b| now - b >= i64::from(s.queue_blocked_after))
+}
+
+/// The finished downloads this scan judges, by group key: at most `EVAL_PER_RUN`, never judged ones
+/// first, then those whose last time (`judged`) is longest ago. In the queue's order alone, twenty
+/// downloads that stay in it (waiting for a person, dismissed) kept every later one from its turn.
+fn judged_now(groups: &[Group], s: &InstanceSettings, judged: &HashMap<&str, i64>, now: i64) -> HashSet<String> {
+    let mut due: Vec<&str> = groups
+        .iter()
+        .filter(|g| g.class == Class::ImportWait && waited_enough(s, g, now))
+        .map(|g| g.key.as_str())
+        .collect();
+    due.sort_by_key(|k| judged.get(k).copied());
+    due.into_iter().take(EVAL_PER_RUN).map(str::to_owned).collect()
 }
 
 struct Offer<'a> {
