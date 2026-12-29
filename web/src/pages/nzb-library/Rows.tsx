@@ -9,6 +9,7 @@ import { formatBytes, NO_VALUE, plural } from "../../lib/format";
 import { useDragSource, useDropTarget } from "./dnd";
 import { FolderIcon } from "./FolderIcon";
 import type { Go } from "./Folders";
+import { onItsWay, onServer } from "./keep";
 import {
   NZB_LIBRARY_KEY,
   watchAddress,
@@ -222,8 +223,11 @@ export function EntryRow({
   const retry =
     entry.offline?.state === "failed" ||
     (entry.offline?.state === "done" && entry.offline.missing > 0);
+  const here = onServer(entry);
   const navigate = useNavigate();
-  const { props, menuAt, closeMenu } = useRow(item, pick, () => void navigate(watch));
+  const { props, menuAt, closeMenu } = useRow(item, pick, () => {
+    if (here) void navigate(watch);
+  });
   // The row is named by the release alone; the chips and the line under it are its content.
   const nameId = useId();
   const actions = (
@@ -234,7 +238,7 @@ export function EntryRow({
       </MenuItem>
       {(!entry.offline || retry) && (
         <MenuItem onSelect={() => offline.mutate(true)}>
-          {retry ? "Try the download again" : "Keep on this server"}
+          {retry ? "Try the download again" : "Download to this server"}
         </MenuItem>
       )}
       {entry.offline && (
@@ -300,22 +304,40 @@ export function EntryRow({
         {mark.error && <ErrorText error={mark.error} />}
         {offline.error && <ErrorText error={offline.error} />}
         <div className={s.actionButtons}>
-          <Link
-            className={buttonClass("primary", "sm")}
-            draggable={false}
-            to={watch}
-            aria-label={`Watch ${entry.name}`}
-          >
-            Watch
-          </Link>
+          {here ? (
+            <Link
+              className={buttonClass("primary", "sm")}
+              draggable={false}
+              to={watch}
+              aria-label={`Watch ${entry.name}`}
+            >
+              Watch
+            </Link>
+          ) : (
+            <Button
+              variant="primary"
+              size="sm"
+              busy={offline.isPending}
+              disabled={onItsWay(entry)}
+              title={
+                onItsWay(entry)
+                  ? "It can be watched once it is on this server."
+                  : "Download to this server, to watch it here"
+              }
+              aria-label={`Download ${entry.name} to this server`}
+              onClick={() => offline.mutate(true)}
+            >
+              Download
+            </Button>
+          )}
           <a
             className={buttonClass("secondary", "sm")}
             draggable={false}
             href={`${baseUrl()}/api/v1/nzb-library/${entry.id}/download`}
             download
-            aria-label={`Download ${entry.name}`}
+            aria-label={`Download the NZB file of ${entry.name}`}
           >
-            Download
+            NZB file
           </a>
           {onReplace && (entry.availability === "partial" || entry.availability === "expired") && (
             <Button

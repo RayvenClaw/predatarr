@@ -133,7 +133,8 @@ pub struct ContinueItem {
 }
 
 /// The saved NZBs this principal stopped part way through, newest first, at most eight: the data of
-/// the Continue watching row on the dashboard. Empty when there is nothing to continue.
+/// the Continue watching row on the dashboard. Only entries that are on this server. Empty when
+/// there is nothing to continue.
 #[utoipa::path(
     get, path = "/api/v1/watch/continue", tag = "streaming",
     responses((status = 200, body = [ContinueItem])),
@@ -141,9 +142,15 @@ pub struct ContinueItem {
 pub async fn continue_watching(State(st): State<AppState>, p: Principal) -> Result<Json<Vec<ContinueItem>>, ApiError> {
     let rows = db::library_progress(&st.db, &p.actor()).await?;
     let mut out = Vec::new();
-    // Bounded: at most eight lookups by primary key, whatever the history holds.
-    for r in rows.into_iter().filter(|r| !r.watched && r.seconds > 0).take(SHELF_MAX) {
+    for r in rows.into_iter().filter(|r| !r.watched && r.seconds > 0) {
+        if out.len() == SHELF_MAX {
+            break;
+        }
         if let Some(e) = crate::db::nzb_library::get(&st.db, r.library_id).await? {
+            // Only what is on this server can be watched.
+            if e.offline_state.as_deref() != Some("done") {
+                continue;
+            }
             out.push(ContinueItem {
                 library_id: r.library_id,
                 name: e.name,

@@ -1,6 +1,6 @@
 /**
  * What predatarr adds inside the Video.js skin (docs/specs/streaming.md §12.3): the buttons in its
- * control bar (the chapters, moments, adding subtitles, casting, the picture shader), the track menus, "Waiting for Usenet…", the saved position, the lock-screen title and putting the player's state
+ * control bar (the chapters, moments, adding subtitles, casting, the picture shader), the track menus, the waiting note, the saved position, the lock-screen title and putting the player's state
  * back after an audio switch. Everything here reads and drives the player through its store.
  */
 import {
@@ -148,10 +148,7 @@ export function PlayerExtras({
   onSwitchAudio,
   onCanPlay,
   onFrame,
-  waitNote,
-  fromDisk = false,
   libraryId,
-  canMark = false,
   shader = SHADER_OFF,
   onShader,
   shaderNote,
@@ -162,8 +159,6 @@ export function PlayerExtras({
   id: string;
   /** The library entry being watched, so the library can show where it stands. */
   libraryId?: number | null;
-  /** Moments can be saved: the release is in the library, or this viewer may put it there. */
-  canMark?: boolean;
   ready: Ready;
   audio: number | null;
   /** The audio tracks this browser can decode; all of them when not given. */
@@ -172,10 +167,6 @@ export function PlayerExtras({
   /** Enough of the film arrived to show a picture. */
   onCanPlay?: () => void;
   onFrame?: () => void;
-  /** Why Usenet is not answering, while it is not. */
-  waitNote?: string | null;
-  /** Every article is read from this server, none from Usenet. */
-  fromDisk?: boolean;
   /** The picture shader in use (§41) and how to pick another; no menu without `onShader`. */
   shader?: Choice;
   onShader?: (choice: Choice) => void;
@@ -427,11 +418,10 @@ export function PlayerExtras({
         {chapters.length > 1 && (
           <ChapterMenu chapters={chapters} at={at} onSeek={goTo} onOpenChange={setChaptersOpen} />
         )}
-        {canMark && (
+        {libraryId != null && (
           <Moments
             id={id}
             video={ready.resume_key}
-            libraryId={libraryId}
             at={at}
             duration={duration}
             onSeek={goTo}
@@ -458,7 +448,7 @@ export function PlayerExtras({
         <p role="status" className={s.waiting}>
           Reconnecting…
           <span className={s.waitNote}>
-            {waitNote ?? "The film carries on from here once the stream answers again."}
+            The film carries on from here once the stream answers again.
           </span>
         </p>
       )}
@@ -472,8 +462,7 @@ export function PlayerExtras({
       )}
       {recovery === "ok" && playback?.waiting && !paused && (
         <p role="status" className={s.waiting}>
-          {fromDisk ? "Loading from this server…" : "Waiting for Usenet…"}
-          {waitNote && <span className={s.waitNote}>{waitNote}</span>}
+          Loading from this server…
         </p>
       )}
     </>

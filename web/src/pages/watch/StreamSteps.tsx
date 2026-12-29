@@ -1,43 +1,20 @@
 /** The list of steps and what is known about the file (docs/specs/streaming.md §19). */
 import { useState, type ReactNode } from "react";
-import {
-  formatBytes,
-  formatCount,
-  formatDuration,
-  formatMs,
-  NO_VALUE,
-  plural,
-} from "../../lib/format";
+import { formatBytes, formatCount, formatDuration, formatMs, plural } from "../../lib/format";
 import { Stepper } from "../../components/Stepper";
 import { PHONE } from "../../lib/hooks";
 import { audioLabel, videoFamily } from "./codec";
-import {
-  containerName,
-  fromDisk,
-  packingText,
-  sourceName,
-  stepsOf,
-  stuckNote,
-  type Browser,
-} from "./steps";
+import { containerName, packingText, stepsOf, stuckNote, type Browser } from "./steps";
 import type { StreamInfo } from "./stream";
 import s from "./Watch.module.css";
 
-export function StreamSteps({
-  info,
-  library,
-  browser,
-}: {
-  info: StreamInfo;
-  library: boolean;
-  browser: Browser;
-}) {
+export function StreamSteps({ info, browser }: { info: StreamInfo; browser: Browser }) {
   const note = stuckNote(info, browser.canPlay);
   return (
     <>
       <Stepper
         label="Getting the stream ready"
-        steps={stepsOf(info, { library, browser }).map((step) => ({
+        steps={stepsOf(info, { browser }).map((step) => ({
           key: step.key,
           label: step.label,
           state: step.state,
@@ -63,8 +40,6 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-
 /** Everything known about the stream so far: it fills up as the steps finish. */
 export function StreamDetails({ info }: { info: StreamInfo }) {
   // Open on a wide screen. On a phone its twenty lines would push the page's controls a screen
@@ -72,21 +47,15 @@ export function StreamDetails({ info }: { info: StreamInfo }) {
   const [open] = useState(() => !window.matchMedia(PHONE).matches);
   const p = info.progress;
   const r = info.ready;
-  if (!p.nzb && !p.file && p.providers.length === 0) return null;
-  const source = sourceName(p);
+  if (!p.nzb && !p.file) return null;
   const gaps = r ? r.missing_articles + r.unavailable_articles : 0;
   // The file's own tracks: one the server converted lists under the track it came from.
   const sources = r?.audio.filter((a) => a.converted_from == null) ?? [];
   return (
     <details className={s.panel} open={open}>
-      <summary>About this stream{fromDisk(p) && ", from this server"}</summary>
+      <summary>About this stream</summary>
       <dl className={s.facts}>
         {info.file_name && <Fact label="File">{info.file_name}</Fact>}
-        {source && (
-          <Fact label="Streamed from">
-            {fromDisk(p) ? "This server's disk, nothing from Usenet" : capital(source)}
-          </Fact>
-        )}
         {p.file && (
           <>
             <Fact label="Format">{containerName(p.file.container)}</Fact>
@@ -139,25 +108,11 @@ export function StreamDetails({ info }: { info: StreamInfo }) {
           </>
         )}
         {p.bytes_read > 0 && <Fact label="Read so far">{formatBytes(p.bytes_read)}</Fact>}
-        {p.checked && !fromDisk(p) && (
-          <Fact label="Download speed">
-            {p.checked.mbps > 0 ? `${p.checked.mbps.toFixed(1)} MB/s` : NO_VALUE}
-          </Fact>
-        )}
         {gaps > 0 && r && (
           <Fact label="Gaps">
             {plural(gaps, "article")}, {formatBytes(r.gap_bytes)} skipped
           </Fact>
         )}
-        {(fromDisk(p) ? [] : p.providers).map((v) => (
-          <Fact key={v.name} label={`Provider ${v.name}`}>
-            {v.in_use} of {v.max_connections} connections in use (whole server)
-            {v.breaker === "open" && ", not answering"}
-            {v.breaker === "half_open" && ", trying again"}
-            {v.hold_ms != null && ", new connections on hold (it asked to try later)"}
-            {v.dials_failed > 0 && `, ${plural(v.dials_failed, "failed connection")}`}
-          </Fact>
-        ))}
       </dl>
     </details>
   );

@@ -140,18 +140,18 @@ impl From<&ReleaseError> for StreamFailure {
             }
             ReleaseError::Incomplete(_) | ReleaseError::Corrupt(_) => StreamFailure::new(
                 "incomplete",
-                "The release is incomplete on your Usenet providers. Try another result.",
+                "The copy on this server is incomplete: Usenet lacked part of the release. Download another release.",
             ),
             ReleaseError::Unavailable(_) => StreamFailure::new(
-                "usenet_unavailable",
-                "Your Usenet provider did not answer or is limiting connections right now. The release may be fine: try again in a minute.",
+                "copy_unreadable",
+                "The copy on this server could not be read. Try again in a minute.",
             ),
             ReleaseError::NeedsPassword => {
-                StreamFailure::new("needs_password", "The release is encrypted and the indexer offered no password.")
+                StreamFailure::new("needs_password", "The release is encrypted and came without a password.")
             }
             ReleaseError::WrongPassword => StreamFailure::new(
                 "wrong_password",
-                "The release is encrypted and the password the indexer offered does not open it.",
+                "The release is encrypted and the password it came with does not open it.",
             ),
         };
         failure.with_detail(e.to_string())
@@ -168,7 +168,7 @@ impl From<&StreamError> for StreamFailure {
             StreamError::NoVideo => StreamFailure::new("no_video", "The file has no video track this player can use."),
             StreamError::Convert(what) => StreamFailure::new(
                 "convert",
-                "The video is converted for the browser on the server, and that failed. Try another result.",
+                "The video is converted for the browser on the server, and that failed. Download another release.",
             )
             .with_detail(what.clone()),
             StreamError::Mkv(MkvError::NoCues) => {
@@ -216,7 +216,7 @@ impl From<&StreamError> for StreamFailure {
             ),
             _ => StreamFailure::new(
                 "incomplete",
-                "The video could not be read from your Usenet providers. Try another result.",
+                "The video could not be read from the copy on this server. Download another release.",
             ),
         };
         failure.with_detail(e.to_string())
@@ -363,11 +363,10 @@ pub struct Session {
     worker: Mutex<Option<AbortHandle>>,
     pub served: AtomicU64,
     pub build_failures: AtomicU64,
-    indexer_id: i64,
     started: Instant,
     timeline: Mutex<Vec<PhaseStamp>>,
     nzb_summary: Mutex<Option<NzbSummary>>,
-    /// See [`StreamProgress::on_disk`].
+    /// How much of the NZB is in an offline copy: `all`, `part` or `none`.
     on_disk: Mutex<Option<&'static str>>,
     release_summary: Mutex<Option<ReleaseSummary>>,
     health_summary: Mutex<Option<HealthSummary>>,
@@ -454,12 +453,8 @@ pub struct StreamHealth {
     pub verdict: &'static str,
     pub missing: usize,
     pub sampled: usize,
-    /// Measured download speed, megabytes per second.
-    pub mbps: f64,
     /// The film's average bitrate, megabytes per second.
     pub bitrate_mbps: f64,
-    /// Measured speed is below what playback needs.
-    pub slow: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -552,22 +547,6 @@ pub struct StreamChecked {
     pub verdict: &'static str,
     pub missing: usize,
     pub sampled: usize,
-    pub mbps: f64,
-}
-
-/// A provider as the stream sees it. Its last error stays with the AI API.
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct StreamProvider {
-    pub name: String,
-    pub in_use: usize,
-    pub max_connections: usize,
-    /// `closed` (working), `open` (not asked for now) or `half_open` (trying again).
-    pub breaker: &'static str,
-    /// While open: milliseconds until it is tried again.
-    pub retry_in_ms: Option<u64>,
-    /// While a "try later" answer holds back new connections: milliseconds left.
-    pub hold_ms: Option<u64>,
-    pub dials_failed: u64,
 }
 
 /// How far a stream has come, on every answer (docs/specs/streaming.md §19). It names nothing.
@@ -590,14 +569,7 @@ pub struct StreamProgress {
     pub segments_building: usize,
     /// How long the last segment took, queueing included; 0 before the first.
     pub last_build_ms: u64,
-    pub providers: Vec<StreamProvider>,
-    /// Where the articles come from: `all` are read from an offline copy on this server, `part` of
-    /// them (the rest from Usenet) or `none`. Absent until the NZB is known. Looked at when the
-    /// stream starts and again once it is ready.
-    pub on_disk: Option<&'static str>,
-    /// Articles the server is fetching right now, for every stream together.
-    pub articles_in_flight: usize,
-    /// The start used what an earlier one learned, so the speed is the one measured then.
+    /// The start used what an earlier one learned.
     pub remembered: bool,
 }
 
@@ -610,13 +582,11 @@ pub struct StreamInfo {
     /// The media file's name, once it is known.
     pub file_name: Option<String>,
     pub progress: StreamProgress,
-    /// The NZB arrived, so it can be saved to the NZB Library.
-    pub saveable: bool,
-    /// The NZB Library entry holding this NZB, if it is saved.
+    /// The NZB Library entry it plays; absent once that was deleted.
     pub library_id: Option<i64>,
     /// That entry has a poster.
     pub library_poster: bool,
-    /// A download was cut because the provider could not deliver part of the file.
+    /// A download was cut because the copy lacks part of the file.
     pub download_stopped: bool,
     /// The release was read, so its files can be listed (`GET /files`) and one of them played.
     pub browsable: bool,
@@ -667,7 +637,7 @@ pub enum ViewError {
     /// The file is not what was asked for (not a picture, not a book).
     WrongKind,
     TooLarge,
-    /// No provider has the file, or it came with parts missing.
+    /// The copy lacks the file, or it came with parts missing.
     Incomplete,
     /// The file is damaged or built in a way this reader does not handle.
     Damaged,
@@ -732,7 +702,6 @@ impl Session {
         let d = SessionDiag {
             id: self.id.clone(),
             owner: self.owner.clone(),
-            indexer_id: self.indexer_id,
             remembered: self.remembered.load(Ordering::Relaxed),
             created_at: self.created,
             last_access_at: last_access,
@@ -783,15 +752,11 @@ impl Session {
                 verdict: h.verdict,
                 missing: h.missing,
                 sampled: h.sampled,
-                mbps: h.mbps,
             }),
             segments_built: self.served.load(Ordering::Relaxed),
             segments_failed: self.build_failures.load(Ordering::Relaxed),
             segments_building: lock(&self.building).len(),
             last_build_ms: self.last_build_ms.load(Ordering::Relaxed),
-            providers: Vec::new(),
-            on_disk: *lock(&self.on_disk),
-            articles_in_flight: 0,
             remembered: self.remembered.load(Ordering::Relaxed),
         }
     }
@@ -840,7 +805,6 @@ impl Session {
     }
 
     pub fn info(&self) -> StreamInfo {
-        let saveable = lock(&self.source).is_some();
         let unlockable = lock(&self.locked).is_some() && self.typed.load(Ordering::Acquire) < MAX_TYPED;
         let file_name = lock(&self.file).as_ref().map(|(name, _)| name.clone());
         let compressed = self.compressed();
@@ -853,7 +817,6 @@ impl Session {
             ready: None,
             file_name,
             progress,
-            saveable,
             library_id: None,
             library_poster: false,
             download_stopped: self.download_stopped.load(Ordering::Relaxed),
@@ -875,10 +838,7 @@ impl Session {
                         verdict: if h.verdict == Verdict::Ok { "ok" } else { "degraded" },
                         missing: h.missing,
                         sampled: h.sampled,
-                        mbps: h.mbps,
                         bitrate_mbps: bitrate,
-                        // Some headroom: a stream that only just keeps up stalls on any hiccup.
-                        slow: h.mbps > 0.0 && h.mbps < bitrate * 1.2,
                     },
                     subtitles: r
                         .subs
@@ -1361,7 +1321,7 @@ pub enum FileDownloadError {
     /// The release has not been read yet.
     NotReady,
     Missing,
-    /// No provider has its first article.
+    /// The copy lacks its first article.
     Unavailable,
     /// The session allows no more at a time.
     Limit,
@@ -1441,7 +1401,7 @@ impl Download {
         self.len() == 0
     }
 
-    /// Fills `buf` from `off`. Bytes the provider could not deliver are never handed out as a
+    /// Fills `buf` from `off`. Bytes the copy lacks are never handed out as a
     /// film: they end the download, which the browser then reports as failed.
     pub async fn read(&self, off: u64, buf: &mut [u8]) -> Result<usize, DownloadError> {
         if self.session.ended.load(Ordering::Relaxed) {
@@ -1512,17 +1472,12 @@ impl<D: Dialer> Sessions<D> {
         *self.limits.write().unwrap_or_else(std::sync::PoisonError::into_inner) = limits;
     }
 
-    /// Caps what is downloaded from the providers, in bytes per second (0 = no cap).
-    pub fn set_download_limit(&self, bytes_per_second: u64) {
-        self.fetcher.throttle.set_rate(bytes_per_second);
-    }
-
     /// Whether streams started from now on convert MPEG-4 part 2 video (docs/specs/streaming.md §17.4).
     pub fn set_convert_video(&self, on: bool) {
         self.convert_video.store(on, Ordering::Relaxed);
     }
 
-    /// The providers' pools and the fetcher's counters.
+    /// The fetcher's counters.
     pub fn fetch_snapshot(&self) -> FetchSnapshot {
         self.fetcher.snapshot()
     }
@@ -1547,13 +1502,7 @@ impl<D: Dialer> Sessions<D> {
 
     /// Starts preparing the release `key` for `owner`, or returns the one already running.
     /// `nzb` fetches the NZB; it runs inside the session so the caller does not wait for it.
-    pub fn create<F, T>(
-        self: &Arc<Self>,
-        owner: &str,
-        indexer_id: i64,
-        key: &str,
-        nzb: F,
-    ) -> Result<Arc<Session>, CreateError>
+    pub fn create<F, T>(self: &Arc<Self>, owner: &str, key: &str, nzb: F) -> Result<Arc<Session>, CreateError>
     where
         F: Future<Output = Result<T, StreamFailure>> + Send + 'static,
         T: Into<Fetched> + Send + 'static,
@@ -1607,7 +1556,6 @@ impl<D: Dialer> Sessions<D> {
             worker: Mutex::new(None),
             served: AtomicU64::new(0),
             build_failures: AtomicU64::new(0),
-            indexer_id,
             started: Instant::now(),
             timeline: Mutex::new(vec![PhaseStamp { phase: "fetching_nzb", at_ms: 0 }]),
             nzb_summary: Mutex::new(None),
@@ -1755,6 +1703,18 @@ impl<D: Dialer> Sessions<D> {
         }
     }
 
+    /// Stops every session of the release `key`, downloads included: its copy is going away.
+    pub fn stop_release(&self, key: &str) {
+        let playing: Vec<Arc<Session>> = {
+            let mut map = lock(&self.map);
+            let ids: Vec<String> = map.values().filter(|s| s.key == key).map(|s| s.id.clone()).collect();
+            ids.iter().filter_map(|id| map.remove(id)).collect()
+        };
+        for s in &playing {
+            self.retire(s, "copy_removed");
+        }
+    }
+
     /// Stops and forgets every session; `by` is why, for the history.
     pub fn stop_all(&self, by: &'static str) {
         let all: Vec<Arc<Session>> = lock(&self.map).drain().map(|(_, s)| s).collect();
@@ -1771,8 +1731,7 @@ impl<D: Dialer> Sessions<D> {
         self.len() == 0
     }
 
-    /// Runs [`Self::reap`] every 15 seconds for as long as the registry lives, and closes idle
-    /// connections.
+    /// Runs [`Self::reap`] every 15 seconds for as long as the registry lives.
     pub fn spawn_reaper(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
         tokio::spawn(async move {
@@ -1781,7 +1740,6 @@ impl<D: Dialer> Sessions<D> {
                 tick.tick().await;
                 let Some(me) = weak.upgrade() else { return };
                 me.reap();
-                me.fetcher.reap();
             }
         });
     }
@@ -2005,7 +1963,7 @@ async fn prepare<D: Dialer, F, T>(
     if !fetcher.has_providers() && fetcher.on_disk(Arc::clone(&ids)).await == "none" {
         return s.set(Phase::Failed(StreamFailure::new(
             "copy_missing",
-            "The copy of this video on this server cannot be found, and no Usenet provider can be asked for it.",
+            "Nothing of this release is on this server. Download it again, or download another release.",
         )));
     }
     locate(s, fetcher, &ids);
@@ -2051,7 +2009,7 @@ async fn prepare<D: Dialer, F, T>(
 }
 
 /// One way through the preparation. An `Err` is a failure that may lie in what was remembered; a
-/// release the providers lack ends the stream here, since starting over cannot bring it back.
+/// release the copy lacks ends the stream here, since starting over cannot bring it back.
 async fn attempt<D: Dialer>(
     s: &Arc<Session>,
     fetcher: &Arc<Fetcher<D>>,
@@ -2086,23 +2044,19 @@ async fn attempt<D: Dialer>(
     }
 }
 
-/// The rest of the health check, run beside a stream that is already playing: the full sample and
-/// the speed test. It only ever adds to what the first look said: a release found to be missing
+/// The rest of the health check, run beside a stream that is already playing: the full
+/// sample. It only ever adds to what the first look said: a release found to be missing
 /// too much now is shown as degraded (it is playing, and a gap is handled where it is read).
 fn finish_check<D: Dialer>(s: &Arc<Session>, fetcher: &Arc<Fetcher<D>>, layouts: Vec<FileLayout>, ready: &Arc<Ready>) {
     let (session, fetcher, ready) = (Arc::clone(s), Arc::clone(fetcher), Arc::clone(ready));
     let job = tokio::spawn(crate::panics::catch_async(async move {
-        // The first seconds belong to the first picture, and a line that is filling the player's buffer
-        // would be measured as slow.
+        // The first seconds belong to the first picture.
         tokio::time::sleep(CHECK_AFTER).await;
         let targets: Vec<Target<'_>> = layouts.iter().map(|layout| Target { layout }).collect();
         let mut full = health::check_with(&fetcher, &targets, &Progress::default()).await;
         if full.verdict == Verdict::Failed {
             full.verdict = Verdict::Degraded;
             full.reasons.push("found after the stream had begun".to_owned());
-        }
-        if let Some(recall) = session.recall() {
-            recall.set_mbps(full.mbps);
         }
         *lock(&session.health_summary) = Some(HealthSummary::of(&full));
         *lock(&ready.health) = full;
@@ -2151,16 +2105,13 @@ async fn open_release<D: Dialer>(
             false => None,
         };
         match quick {
-            Some(sampled) => {
-                let mbps = recall.mbps();
-                (Health { verdict: Verdict::Ok, missing: 0, sampled, mbps, reasons: Vec::new() }, true)
-            }
-            // A release not played before is looked at, not checked through: the rest of the sample and
-            // the speed test run beside the stream (below), not in front of it.
+            Some(sampled) => (Health { verdict: Verdict::Ok, missing: 0, sampled, reasons: Vec::new() }, true),
+            // A release not played before is looked at, not checked through: the rest of the sample
+            // runs beside the stream (below), not in front of it.
             None => (health::first_look(fetcher, &targets, &s.progress).await, false),
         }
     };
-    // The index is read while the providers answer for the articles: neither needs the other, and a
+    // The index is read while the copy is asked for the articles: neither needs the other, and a
     // release that fails the check costs the few articles that were read of it.
     let opening = Box::pin(Stream::open_with(media, opts));
     let (health, quick, opening) = match futures_util::future::select(Box::pin(look), opening).await {
@@ -2178,7 +2129,7 @@ async fn open_release<D: Dialer>(
             StreamFailure::new(
                 "incomplete",
                 format!(
-                    "The release is incomplete on your Usenet providers ({} of {} checked articles are missing). Try another result.",
+                    "The copy on this server is incomplete ({} of {} checked articles are missing). Download another release.",
                     health.missing, health.sampled
                 ),
             )
@@ -2301,10 +2252,12 @@ mod tests {
     }
 
     /// The ready stream once the full health check, which runs beside it, has finished.
-    async fn wait_checked(s: &Session) -> StreamReady {
+    /// `parts` is how many articles its one file has.
+    async fn wait_checked(s: &Session, parts: u32) -> StreamReady {
+        let sample = crate::vfs::health::sample_parts(parts).len();
         for _ in 0..1200 {
             if let Some(r) = s.info().ready
-                && r.health.mbps > 0.0
+                && r.health.sampled >= sample
             {
                 return r;
             }
@@ -2328,7 +2281,7 @@ mod tests {
     async fn a_session_prepares_a_release_and_serves_playlists_and_segments() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("alice", 1, "rel-1", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("alice", "rel-1", async move { Ok(nzb) }).unwrap();
         let info = wait_ready(&s).await;
         assert_eq!(info.phase, "ready", "{:?}", info.failure);
         let r = info.ready.unwrap();
@@ -2359,7 +2312,7 @@ mod tests {
     async fn a_segment_nobody_waits_for_any_more_is_no_longer_being_built() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("alice", 1, "rel-1", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("alice", "rel-1", async move { Ok(nzb) }).unwrap();
         assert_eq!(wait_ready(&s).await.phase, "ready");
         let building = || lock(&s.building).len();
         // Building waits for its turn; the viewer seeks away meanwhile, which hls.js says by hanging up.
@@ -2383,8 +2336,9 @@ mod tests {
     async fn the_next_segment_is_on_its_way_before_the_player_asks() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("alice", 1, "rel-1", async move { Ok(nzb) }).unwrap();
-        wait_checked(&s).await;
+        let parts = nzb.files[0].segments.len() as u32;
+        let s = sessions.create("alice", "rel-1", async move { Ok(nzb) }).unwrap();
+        wait_checked(&s, parts).await;
         let r = s.ready().unwrap();
         let (off, len) = r.stream.span(1).unwrap();
         s.segment(0, Some(0)).await.unwrap().unwrap();
@@ -2411,7 +2365,7 @@ mod tests {
             };
             Sessions::new(Fetcher::new(vec![slot], cfg), Limits::default(), 2, Arc::new(History::default()))
         };
-        let first = dial(srv).create("u", 1, "k", async move { Ok(a) }).unwrap();
+        let first = dial(srv).create("u", "k", async move { Ok(a) }).unwrap();
         let info = wait_ready(&first).await;
         assert_eq!(info.phase, "ready", "{:?}", info.failure);
         assert!(!info.progress.remembered);
@@ -2421,7 +2375,7 @@ mod tests {
         // A new registry: nothing of the first run is left in the article cache.
         let recall = Recall::decode(&record).unwrap();
         let second = dial(srv)
-            .create("u", 1, "k", async move {
+            .create("u", "k", async move {
                 Ok::<_, StreamFailure>(Fetched {
                     nzb: b,
                     source: None,
@@ -2436,7 +2390,6 @@ mod tests {
         assert!(again.progress.remembered);
         let same = again.ready.as_ref().unwrap();
         assert_eq!((same.duration_ms, same.segments), (ready.duration_ms, ready.segments));
-        assert_eq!(same.health.mbps, ready.health.mbps, "the speed measured the first time");
         assert_eq!(same.release_name, ready.release_name);
         assert_eq!(second.init_segment(Some(0)).unwrap().unwrap(), first.init_segment(Some(0)).unwrap().unwrap());
         let spent = srv.stats.bodies.load(Ordering::SeqCst) - before;
@@ -2451,7 +2404,7 @@ mod tests {
         let (srv, _) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
         let (articles, _, info) = second_start(&srv, nzb).await;
-        assert_eq!(articles, 0, "no first article, no index, no speed test");
+        assert_eq!(articles, 0, "no first article, no index");
         let health = info.ready.unwrap().health;
         assert!(health.sampled <= 16 && health.sampled >= 1 && health.verdict == "ok", "{}", health.sampled);
     }
@@ -2475,7 +2428,7 @@ mod tests {
         assert_eq!(articles, 0);
         assert!(recall.file(3).is_some(), "the file that is neither is known as well");
 
-        // Compressed and encrypted: the index comes out of the decoder, which must not run over Usenet
+        // Compressed and encrypted: the index comes out of the decoder, which must not run
         // again, and the record holds what the password opened.
         for (archive, name, password) in
             [("7z-enc/film_lzma2_aes.7z", "f.7z", "s3cret-ü"), ("rar-enc/rar5_hp_m3.rar", "f.rar", "Pässwört-ß1")]
@@ -2495,7 +2448,7 @@ mod tests {
         let nzb = film_nzb(&srv, "f-");
         let (again, last) = (nzb.clone(), nzb.files[0].segments.last().unwrap().id.clone());
         // Its own registry below: this one's cache holds the article the provider is about to lose.
-        let first = sessions.create("u", 1, "a", async move { Ok(nzb) }).unwrap();
+        let first = sessions.create("u", "a", async move { Ok(nzb) }).unwrap();
         wait_ready(&first).await;
         let recall = Recall::decode(&first.recall().unwrap().encode().unwrap()).unwrap();
         srv.fault(&last, crate::usenet::mock::Fault::Missing);
@@ -2508,7 +2461,7 @@ mod tests {
         };
         let sessions = Sessions::new(Fetcher::new(vec![slot], cfg), Limits::default(), 2, Arc::new(History::default()));
         let s = sessions
-            .create("u", 1, "b", async move {
+            .create("u", "b", async move {
                 Ok::<_, StreamFailure>(Fetched {
                     nzb: again,
                     source: None,
@@ -2530,7 +2483,7 @@ mod tests {
         // Not an end of the file, so the health check passes, and the head reads over it.
         let lost = nzb.files[0].segments.get(1).unwrap().id.clone();
         srv.fault(&lost, crate::usenet::mock::Fault::Missing);
-        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
         let info = wait_ready(&s).await;
         // A gap in the index usually stops the stream, which keeps nothing either.
         let gaps = info.ready.map_or(1, |r| r.gap_bytes);
@@ -2546,7 +2499,7 @@ mod tests {
         bad.media.keep(0, &[0xFF; 4096]);
         let record = Recall::decode(&bad.encode().unwrap()).unwrap();
         let s = sessions
-            .create("u", 1, "k", async move {
+            .create("u", "k", async move {
                 Ok::<_, StreamFailure>(Fetched { nzb, source: None, recall: Some(record), keep: None, unlocked: None })
             })
             .unwrap();
@@ -2567,7 +2520,7 @@ mod tests {
             Box::pin(async {})
         });
         let s = sessions
-            .create("u", 1, "k", async move {
+            .create("u", "k", async move {
                 Ok::<_, StreamFailure>(Fetched { nzb, source: None, recall: None, keep: Some(keep), unlocked: None })
             })
             .unwrap();
@@ -2587,7 +2540,7 @@ mod tests {
     async fn concurrent_requests_for_one_segment_build_it_once() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("alice", 1, "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("alice", "k", async move { Ok(nzb) }).unwrap();
         wait_ready(&s).await;
         let mut tasks = Vec::new();
         for _ in 0..8 {
@@ -2606,25 +2559,25 @@ mod tests {
             let nzb = film_nzb(&srv, p);
             async move { Ok::<_, StreamFailure>(nzb) }
         };
-        let a = sessions.create("alice", 1, "rel", mk("a-")).unwrap();
-        let again = sessions.create("alice", 1, "rel", mk("a2-")).unwrap();
+        let a = sessions.create("alice", "rel", mk("a-")).unwrap();
+        let again = sessions.create("alice", "rel", mk("a2-")).unwrap();
         assert_eq!(a.id, again.id, "same user and release: the running session");
-        assert_eq!(sessions.create("alice", 1, "other", mk("a3-")).err(), Some(CreateError::UserLimit));
-        let b = sessions.create("bob", 1, "rel", mk("b-")).unwrap();
+        assert_eq!(sessions.create("alice", "other", mk("a3-")).err(), Some(CreateError::UserLimit));
+        let b = sessions.create("bob", "rel", mk("b-")).unwrap();
         assert_ne!(a.id, b.id);
-        assert_eq!(sessions.create("carol", 1, "rel", mk("c-")).err(), Some(CreateError::TotalLimit));
+        assert_eq!(sessions.create("carol", "rel", mk("c-")).err(), Some(CreateError::TotalLimit));
         // Ownership: another user cannot see or stop a session.
         assert!(sessions.get(&a.id, "bob").is_none() && sessions.get(&a.id, "alice").is_some());
         assert!(!sessions.remove(&a.id, "bob"));
         assert!(sessions.remove(&a.id, "alice"));
-        assert!(sessions.create("alice", 1, "other", mk("a4-")).is_ok(), "the slot is free again");
+        assert!(sessions.create("alice", "other", mk("a4-")).is_ok(), "the slot is free again");
     }
 
     #[tokio::test]
     async fn failures_have_fixed_codes_and_no_internal_detail() {
         let (srv, sessions) = rig(Limits::default());
         let s = sessions
-            .create("u", 1, "1", async {
+            .create("u", "1", async {
                 Err::<Nzb, _>(StreamFailure::new("nzb_unreachable", "The indexer did not answer."))
             })
             .unwrap();
@@ -2632,7 +2585,7 @@ mod tests {
         assert_eq!((i.phase, i.failure.unwrap().code), ("failed", "nzb_unreachable"));
 
         let text = Nzb::new(vec![post_file(&srv, "t-", "readme.txt", b"just words here, no video", 700)]);
-        let s = sessions.create("v", 1, "2", async move { Ok(text) }).unwrap();
+        let s = sessions.create("v", "2", async move { Ok(text) }).unwrap();
         // No video is no failure any more: the files are listed (docs/specs/streaming.md §22).
         let i = wait_ready(&s).await;
         assert_eq!((i.phase, i.failure.is_none(), i.browsable), ("browse", true, true));
@@ -2641,7 +2594,7 @@ mod tests {
         let mut broken = H264.to_vec();
         broken[0] = 0; // not Matroska any more
         let nzb = Nzb::new(vec![post_file(&srv, "x-", "Film.mkv", &broken, 20_000)]);
-        let s = sessions.create("w", 1, "3", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("w", "3", async move { Ok(nzb) }).unwrap();
         let files = {
             assert_eq!(wait_ready(&s).await.phase, "browse");
             s.files().unwrap()
@@ -2663,7 +2616,7 @@ mod tests {
             include_bytes!("../../tests/fixtures/avi/h264_aac_ac3.avi"),
             20_000,
         )]);
-        let s = sessions.create("u", 1, "avi", async move { Ok(good) }).unwrap();
+        let s = sessions.create("u", "avi", async move { Ok(good) }).unwrap();
         let r = wait_ready(&s).await.ready.unwrap();
         assert_eq!(r.audio.len(), 3, "two tracks and the converted AC-3");
         let xvid = Nzb::new(vec![post_file(
@@ -2675,7 +2628,7 @@ mod tests {
         )]);
         // With the setting off XviD is refused by name; on (the default) it plays, converted.
         sessions.set_convert_video(false);
-        let s = sessions.create("v", 1, "xvid", async move { Ok(xvid) }).unwrap();
+        let s = sessions.create("v", "xvid", async move { Ok(xvid) }).unwrap();
         let f = wait_ready(&s).await.failure.unwrap();
         assert_eq!(f.code, "unsupported");
         assert!(f.message.contains("MPEG-4 part 2"), "{}", f.message);
@@ -2687,7 +2640,7 @@ mod tests {
             include_bytes!("../../tests/fixtures/avi/xvid_mp3.avi"),
             20_000,
         )]);
-        let s = sessions.create("x", 1, "xvid-on", async move { Ok(again) }).unwrap();
+        let s = sessions.create("x", "xvid-on", async move { Ok(again) }).unwrap();
         let r = wait_ready(&s).await.ready.unwrap();
         assert!(r.video_converted && r.video_codec.starts_with("avc1.42"), "{}", r.video_codec);
 
@@ -2698,7 +2651,7 @@ mod tests {
             include_bytes!("../../tests/fixtures/flv/sorenson_mp3.flv"),
             20_000,
         )]);
-        let s = sessions.create("w", 1, "flv", async move { Ok(flv) }).unwrap();
+        let s = sessions.create("w", "flv", async move { Ok(flv) }).unwrap();
         let f = wait_ready(&s).await.failure.unwrap();
         assert_eq!(f.code, "unsupported");
         assert!(f.message.contains("Sorenson H.263"), "{}", f.message);
@@ -2707,9 +2660,9 @@ mod tests {
     #[tokio::test]
     async fn a_panic_in_preparation_fails_only_that_session() {
         let (srv, sessions) = rig(Limits { per_user: 2, total: 5, ..Limits::default() });
-        let bad = sessions.create::<_, Nzb>("u", 1, "boom", async { panic!("test panic") }).unwrap();
+        let bad = sessions.create::<_, Nzb>("u", "boom", async { panic!("test panic") }).unwrap();
         let nzb = film_nzb(&srv, "f-");
-        let good = sessions.create("u", 1, "fine", async move { Ok(nzb) }).unwrap();
+        let good = sessions.create("u", "fine", async move { Ok(nzb) }).unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(bad.info().failure.unwrap().code, "internal");
         assert_eq!(wait_ready(&good).await.phase, "ready");
@@ -2731,7 +2684,7 @@ mod tests {
     async fn a_release_without_video_lists_its_files_and_opens_pictures_and_books() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = library_nzb(&srv, "l-");
-        let s = sessions.create("alice", 1, "lib", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("alice", "lib", async move { Ok(nzb) }).unwrap();
         assert!(s.files().is_none(), "nothing to list before the release is read");
         let info = wait_ready(&s).await;
         assert_eq!((info.phase, info.browsable, info.failure.is_none()), ("browse", true, true));
@@ -2789,7 +2742,7 @@ mod tests {
         let png = [crate::vfs::epub::tests::PNG, &[1u8; 2000]].concat();
         let nzb = Nzb::new(vec![post_file(&srv, "g-", "picture.png", &png, 700)]);
         srv.fault("g-2@t", crate::usenet::mock::Fault::Missing);
-        let s = sessions.create("alice", 1, "pic", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("alice", "pic", async move { Ok(nzb) }).unwrap();
         assert_eq!(wait_ready(&s).await.phase, "browse");
         assert_eq!(s.image(0).await.err(), Some(ViewError::Incomplete));
     }
@@ -2802,7 +2755,7 @@ mod tests {
             post_file(&srv, "b-", "Film.B.mkv", H264, 20_000),
             post_file(&srv, "n-", "notes.txt", b"hello", 700),
         ]);
-        let s = sessions.create("alice", 1, "two", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("alice", "two", async move { Ok(nzb) }).unwrap();
         let info = wait_ready(&s).await;
         assert_eq!(info.phase, "ready", "a release with a video plays at once");
         assert!(info.browsable);
@@ -2834,7 +2787,7 @@ mod tests {
             post_file(&srv, "a-", "Film.A.mkv", H264, 20_000),
             post_file(&srv, "b-", "Film.B.mkv", &broken, 20_000),
         ]);
-        let s = sessions.create("alice", 1, "bad", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("alice", "bad", async move { Ok(nzb) }).unwrap();
         assert_eq!(wait_ready(&s).await.phase, "ready");
         sessions.browse(&s).unwrap();
         sessions.play(&s, 1).unwrap();
@@ -2853,13 +2806,13 @@ mod tests {
         let mut broken = H264.to_vec();
         broken.truncate(60);
         let nzb = Nzb::new(vec![post_file(&srv, "a-", "Film.A.mkv", &broken, 20_000)]);
-        let s = sessions.create("alice", 1, "f1", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("alice", "f1", async move { Ok(nzb) }).unwrap();
         let i = wait_ready(&s).await;
         assert_eq!(i.phase, "failed");
         assert!(i.browsable, "the release was read");
         // Another stream of the same user is running.
         let other = film_nzb(&srv, "o-");
-        let o = sessions.create("alice", 1, "f2", async move { Ok(other) }).unwrap();
+        let o = sessions.create("alice", "f2", async move { Ok(other) }).unwrap();
         assert_eq!(wait_ready(&o).await.phase, "ready");
         assert_eq!(sessions.browse(&s), Err(BrowseError::Limit(CreateError::UserLimit)));
         sessions.remove(&o.id, "alice");
@@ -2868,7 +2821,7 @@ mod tests {
         assert_eq!(i.phase, "browse");
         assert!(i.notice.is_some(), "the failure is the notice");
         // A stream still being read cannot be browsed.
-        let slow = sessions.create("bob", 1, "f3", std::future::pending::<Result<Nzb, StreamFailure>>()).unwrap();
+        let slow = sessions.create("bob", "f3", std::future::pending::<Result<Nzb, StreamFailure>>()).unwrap();
         assert_eq!(sessions.browse(&slow), Err(BrowseError::NotSettled));
     }
 
@@ -2876,7 +2829,7 @@ mod tests {
     async fn idle_sessions_are_reaped() {
         let (srv, sessions) = rig(Limits { idle: Duration::from_secs(0), ..Limits::default() });
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
         wait_ready(&s).await;
         assert_eq!(sessions.reap(), 1);
         assert!(sessions.is_empty() && sessions.get(&s.id, "u").is_none());
@@ -2888,7 +2841,7 @@ mod tests {
         let (srv, sessions) =
             rig(Limits { idle: Duration::from_secs(3600), detach_grace: Duration::from_secs(0), ..Limits::default() });
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
         wait_ready(&s).await;
         assert_eq!(sessions.reap(), 0, "an attached stream stays");
         assert!(!sessions.detach(&s.id, "someone else"), "only its owner can");
@@ -2911,12 +2864,12 @@ mod tests {
             ..Limits::default()
         });
         let (a, b) = (film_nzb(&srv, "a-"), film_nzb(&srv, "b-"));
-        let s = sessions.create("u", 1, "a", async move { Ok(a) }).unwrap();
+        let s = sessions.create("u", "a", async move { Ok(a) }).unwrap();
         wait_ready(&s).await;
         assert!(sessions.detach(&s.id, "u"));
         assert_eq!(sessions.reap(), 0, "inside its grace");
         // The user starts something else: the stream they left is not in the way of their limit.
-        let next = sessions.create("u", 1, "b", async move { Ok(b) });
+        let next = sessions.create("u", "b", async move { Ok(b) });
         assert!(next.is_ok());
         assert!(sessions.get(&s.id, "u").is_none(), "the left stream was replaced");
         assert_eq!(sessions.len(), 1);
@@ -2932,7 +2885,7 @@ mod tests {
     async fn a_download_is_the_posted_file_and_only_two_run_at_once() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
         assert!(s.download().is_none(), "nothing to send before the stream is ready");
         wait_ready(&s).await;
         let one = s.download().unwrap().unwrap();
@@ -2950,13 +2903,13 @@ mod tests {
     async fn a_stop_waits_for_the_download_and_lets_the_user_go_on() {
         let (srv, sessions) = rig(Limits { idle: Duration::from_secs(60), ..Limits::default() });
         let (a, b) = (film_nzb(&srv, "a-"), film_nzb(&srv, "b-"));
-        let s = sessions.create("u", 1, "a", async move { Ok(a) }).unwrap();
+        let s = sessions.create("u", "a", async move { Ok(a) }).unwrap();
         wait_ready(&s).await;
         let d = s.download().unwrap().unwrap();
         assert!(sessions.remove(&s.id, "u"));
         assert_eq!(sessions.reap(), 0);
         assert_eq!(whole(&d).await, H264, "the page was left, the download goes on");
-        let next = sessions.create("u", 1, "b", async move { Ok(b) });
+        let next = sessions.create("u", "b", async move { Ok(b) });
         assert!(next.is_ok(), "only the server's limit counts a stream that only finishes a download");
         drop(d);
         assert_eq!(sessions.reap(), 1, "the last download takes the stream with it");
@@ -2967,7 +2920,7 @@ mod tests {
     async fn coming_back_calls_off_the_stop() {
         let (srv, sessions) = rig(Limits { idle: Duration::from_secs(60), ..Limits::default() });
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
         wait_ready(&s).await;
         let d = s.download().unwrap().unwrap();
         assert!(sessions.remove(&s.id, "u"));
@@ -2980,7 +2933,7 @@ mod tests {
     async fn a_gap_ends_a_download_instead_of_reaching_the_file() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
         wait_ready(&s).await;
         let d = s.download().unwrap().unwrap();
         let mut buf = [0u8; 100];
@@ -2995,10 +2948,10 @@ mod tests {
     async fn ending_every_stream_ends_the_downloads() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
         wait_ready(&s).await;
         let d = s.download().unwrap().unwrap();
-        sessions.stop_all("settings_changed");
+        sessions.stop_all("shutdown");
         let mut buf = [0u8; 100];
         assert_eq!(d.read(0, &mut buf).await, Err(DownloadError::Ended));
     }
@@ -3007,12 +2960,13 @@ mod tests {
     async fn health_and_subtitles_are_part_of_a_ready_session() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let parts = nzb.files[0].segments.len() as u32;
+        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
         wait_ready(&s).await;
-        let r = wait_checked(&s).await;
+        let r = wait_checked(&s, parts).await;
         assert_eq!(r.health.verdict, "ok");
         assert!(r.health.sampled >= 8 && r.health.missing == 0, "{:?}", r.health);
-        assert!(r.health.mbps > 0.0 && r.health.bitrate_mbps > 0.0);
+        assert!(r.health.bitrate_mbps > 0.0);
         assert_eq!(r.subtitles.len(), 1);
         assert_eq!(r.subtitles[0].language, "und");
         let master = s.master_playlist(Some(0)).unwrap();
@@ -3048,7 +3002,7 @@ mod tests {
             // another folder's file and a picture format are not offered
             post_file(&srv, "x-", "Film.2020.sub", b"not text", 20_000),
         ]);
-        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
         let r = wait_ready(&s).await.ready.unwrap();
         assert_eq!(r.subtitles.len(), 2, "{:?}", r.subtitles);
         assert!(!r.subtitles[0].external);
@@ -3078,7 +3032,7 @@ mod tests {
     async fn chapters_of_the_film_reach_the_ready_info_without_names_in_the_diagnostics() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = Nzb::new(vec![post_file(&srv, "c-", "Film.2020.mkv", CHAPTERED, 20_000)]);
-        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
         let r = wait_ready(&s).await.ready.unwrap();
         let got: Vec<(&str, Option<&str>)> = r.chapters.iter().map(|c| (c.title.as_str(), c.skip)).collect();
         assert_eq!(
@@ -3109,11 +3063,10 @@ mod tests {
         let nzb = film_nzb(&srv, "f-");
         let parts = nzb.files[0].segments.len() as u32;
         srv.fault(&format!("f-{parts}@t"), crate::usenet::mock::Fault::Missing);
-        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
         let i = wait_ready(&s).await;
         assert_eq!(i.phase, "failed");
         assert_eq!(i.failure.unwrap().code, "incomplete");
-        assert_eq!(i.progress.checked.as_ref().map(|c| c.mbps), Some(0.0), "no download for a release that is gone");
     }
 
     #[tokio::test]
@@ -3133,10 +3086,10 @@ mod tests {
         for n in &hidden {
             srv.fault(&format!("f-{n}@t"), crate::usenet::mock::Fault::Missing);
         }
-        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
         let first = wait_ready(&s).await;
         assert_eq!(first.phase, "ready", "{:?}", first.failure);
-        let r = wait_checked(&s).await;
+        let r = wait_checked(&s, parts).await;
         assert_eq!(r.health.verdict, "degraded");
         assert_eq!(r.health.missing, hidden.len());
     }
@@ -3152,7 +3105,7 @@ mod tests {
         for n in middle.iter().take(3) {
             srv.fault(&format!("f-{n}@t"), crate::usenet::mock::Fault::Missing);
         }
-        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
         let i = wait_ready(&s).await;
         assert_eq!(i.phase, "failed");
         let f = i.failure.unwrap();
@@ -3174,7 +3127,7 @@ mod tests {
         let nzb = film_nzb(&srv, "f-");
         let (articles, size) = (nzb.files[0].segments.len(), H264.len() as u64);
         let (release, wait) = tokio::sync::oneshot::channel::<Nzb>();
-        let s = sessions.create("alice", 1, "k", async move { Ok(wait.await.unwrap()) }).unwrap();
+        let s = sessions.create("alice", "k", async move { Ok(wait.await.unwrap()) }).unwrap();
 
         // Waiting for the indexer: nothing known yet, and the time keeps running.
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -3199,7 +3152,6 @@ mod tests {
         assert_eq!((f.container.as_str(), f.packing, f.size, f.posted_files), ("ebml", "file", size, 1));
         assert!(!f.compressed && !f.encrypted);
         assert_eq!(p.checked.as_ref().map(|c| c.verdict), Some("ok"));
-        assert_eq!(p.on_disk, Some("none"), "nothing is held on this server");
         assert_eq!((p.segments_built, p.segments_failed, p.segments_building), (0, 0, 0));
         let a = &i.ready.as_ref().unwrap().audio[0];
         assert!(a.sample_rate > 0, "{a:?}");
@@ -3217,10 +3169,10 @@ mod tests {
     async fn a_session_records_its_timeline_summaries_and_the_failure_detail() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("alice", 7, "rel", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("alice", "rel", async move { Ok(nzb) }).unwrap();
         wait_ready(&s).await;
         let d = s.diag(true);
-        assert_eq!((d.owner.as_str(), d.indexer_id, d.phase), ("alice", 7, "ready"));
+        assert_eq!((d.owner.as_str(), d.phase), ("alice", "ready"));
         let phases: Vec<&str> = d.timeline.iter().map(|p| p.phase).collect();
         assert_eq!(phases, ["fetching_nzb", "probing", "checking", "opening", "ready"]);
         assert!(d.timeline.windows(2).all(|w| w[0].at_ms <= w[1].at_ms), "stamps never go backwards");
@@ -3244,7 +3196,7 @@ mod tests {
 
         // A release without video shows as counts, never as names.
         let text = Nzb::new(vec![post_file(&srv, "t-", "readme.txt", b"just words here, no video", 700)]);
-        let f = sessions.create("bob", 2, "txt", async move { Ok(text) }).unwrap();
+        let f = sessions.create("bob", "txt", async move { Ok(text) }).unwrap();
         wait_ready(&f).await;
         let d = f.diag(true);
         assert_eq!((d.phase, d.failure.is_none()), ("browse", true));
@@ -3261,7 +3213,7 @@ mod tests {
         for n in 1..=H264.len().div_ceil(20_000) {
             srv.fault(&format!("gone-{n}@t"), crate::usenet::mock::Fault::Missing);
         }
-        let f = sessions.create("carol", 2, "gone", async move { Ok(nothing) }).unwrap();
+        let f = sessions.create("carol", "gone", async move { Ok(nothing) }).unwrap();
         wait_ready(&f).await;
         let failure = f.diag(true).failure.unwrap();
         assert_eq!(failure.code, "incomplete");
@@ -3287,14 +3239,14 @@ mod tests {
         let sessions = Sessions::new(f, Limits { per_user: 1, total: 1, ..Limits::default() }, 2, Arc::clone(&history));
 
         let bad = sessions
-            .create::<_, Nzb>("u", 1, "rel", async {
+            .create::<_, Nzb>("u", "rel", async {
                 Err(StreamFailure::new("nzb_unreachable", "no").with_detail("grab failed: indexer_failed"))
             })
             .unwrap();
         wait_ready(&bad).await;
         // The same release again: a fresh session, not the failed one; the failed one is in the history.
         let nzb = film_nzb(&srv, "f-");
-        let again = sessions.create("u", 1, "rel", async move { Ok(nzb) }).unwrap();
+        let again = sessions.create("u", "rel", async move { Ok(nzb) }).unwrap();
         assert_ne!(bad.id, again.id);
         assert_eq!(history.len(), 1);
         let first = &history.to_json()[0];
@@ -3305,21 +3257,20 @@ mod tests {
         wait_ready(&again).await;
 
         // The running session fills the only slot; a failed one holds none.
-        let blocked = sessions.create("other", 1, "x", async { Err::<Nzb, _>(StreamFailure::new("bad_nzb", "no")) });
+        let blocked = sessions.create("other", "x", async { Err::<Nzb, _>(StreamFailure::new("bad_nzb", "no")) });
         assert_eq!(blocked.err(), Some(CreateError::TotalLimit));
         assert!(sessions.remove(&again.id, "u"));
-        let failing =
-            sessions.create("a", 1, "k1", async { Err::<Nzb, _>(StreamFailure::new("bad_nzb", "no")) }).unwrap();
+        let failing = sessions.create("a", "k1", async { Err::<Nzb, _>(StreamFailure::new("bad_nzb", "no")) }).unwrap();
         wait_ready(&failing).await;
         assert!(
-            sessions.create("b", 1, "k2", async { Err::<Nzb, _>(StreamFailure::new("bad_nzb", "no")) }).is_ok(),
+            sessions.create("b", "k2", async { Err::<Nzb, _>(StreamFailure::new("bad_nzb", "no")) }).is_ok(),
             "a failed session holds no slot"
         );
 
-        // Stopping and a settings change both land in the history, newest first.
-        sessions.stop_all("settings_changed");
+        // Stopping one and stopping them all both land in the history, newest first.
+        sessions.stop_all("shutdown");
         let by: Vec<String> = history.to_json().iter().map(|e| e["ended_by"].as_str().unwrap().to_owned()).collect();
-        assert!(by.contains(&"stopped".to_owned()) && by.contains(&"settings_changed".to_owned()), "{by:?}");
+        assert!(by.contains(&"stopped".to_owned()) && by.contains(&"shutdown".to_owned()), "{by:?}");
         assert_eq!(by.last().map(String::as_str), Some("retried"), "oldest last");
         for _ in 0..(crate::stream::diag::HISTORY_CAP + 5) {
             history.push(failing.diag(false), "idle");
@@ -3331,7 +3282,7 @@ mod tests {
     async fn at_most_three_segments_are_built_at_once() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
-        let s = sessions.create("alice", 1, "k", async move { Ok(nzb) }).unwrap();
+        let s = sessions.create("alice", "k", async move { Ok(nzb) }).unwrap();
         wait_ready(&s).await;
         // All three build permits taken: a build has to wait for one.
         let held = [BUILDS.acquire().await.unwrap(), BUILDS.acquire().await.unwrap(), BUILDS.acquire().await.unwrap()];

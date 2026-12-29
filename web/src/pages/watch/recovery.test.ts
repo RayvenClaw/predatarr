@@ -8,7 +8,7 @@ import {
   Recovery,
   retryable,
   SEGMENT_TRIES,
-  usenetLoadPolicy,
+  patientLoadPolicy,
   type Engine,
   type Status,
 } from "./recovery";
@@ -70,7 +70,7 @@ const fatal = (type: string, details: string, code?: number) => ({
 
 describe("load policy", () => {
   it("gives a segment Usenet-length waits and many tries", () => {
-    const p = usenetLoadPolicy().fragLoadPolicy.default;
+    const p = patientLoadPolicy().fragLoadPolicy.default;
     expect(p.maxTimeToFirstByteMs).toBeGreaterThanOrEqual(60_000);
     expect(p.errorRetry?.maxNumRetry).toBe(SEGMENT_TRIES);
     // 30 tries, 1 s doubling up to 8 s: several minutes, far beyond a provider's minute-long pause.
@@ -80,7 +80,7 @@ describe("load policy", () => {
   });
 
   it("tries a 502 and a timeout again, a 404 not", () => {
-    const retry = usenetLoadPolicy().fragLoadPolicy.default.errorRetry;
+    const retry = patientLoadPolicy().fragLoadPolicy.default.errorRetry;
     const should = retry?.shouldRetry;
     if (!retry || !should) throw new Error("no retry hook");
     expect(should(retry, 3, false, { url: "u", code: 502 }, false)).toBe(true);

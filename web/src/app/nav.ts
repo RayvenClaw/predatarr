@@ -93,7 +93,7 @@ export const NAV_SECTIONS: NavSection[] = [
       {
         to: "/nzb-library",
         label: "NZB library",
-        hint: "Releases you saved from a stream: watch them again, download or rename them.",
+        hint: "Releases you saved: download them to this server, watch them, take their files.",
         icon: ICON.bookmark,
         end: false,
       },

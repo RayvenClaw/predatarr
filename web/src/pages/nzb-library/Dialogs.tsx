@@ -305,7 +305,7 @@ export function PosterDialog({ entry, onClose }: { entry: NzbEntry; onClose: () 
         {src ? (
           <img className={s.posterLarge} src={src} alt="" />
         ) : (
-          <p>Drop an image here, or pause a stream of this release and use its frame.</p>
+          <p>Drop an image here, or pause this release while you watch it and use its frame.</p>
         )}
       </div>
       <p className={ui.hint}>The list shows the middle of the picture, in a poster's shape.</p>

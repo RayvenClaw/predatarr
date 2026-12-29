@@ -83,7 +83,7 @@ pub async fn list_users(State(st): State<AppState>, principal: Principal) -> Res
 /// their own credential and would play on for hours.
 pub(super) async fn stop_streams(st: &AppState, name: &str) {
     for kind in ["user", "proxy"] {
-        st.streams.stop_owner(&format!("{kind}:{name}")).await;
+        st.streams.sessions().stop_owner(&format!("{kind}:{name}"));
     }
 }
 

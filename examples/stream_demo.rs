@@ -375,6 +375,7 @@ async fn main() {
     let cfg = Config::from_lookup(|k| env.get(k).cloned()).expect("config");
     let pool = db::open_memory().await.expect("db");
     let state = AppState::new(pool, cfg, SecretKey::from_bytes([0; 32]), HttpClient::new(None).expect("client"));
+    predatarr::http::routes::nzb_offline::spawn_worker(state.clone());
     db::auth::insert_user(&state.db, "admin", &users::hash_password(PASSWORD), predatarr::now())
         .await
         .expect("user")

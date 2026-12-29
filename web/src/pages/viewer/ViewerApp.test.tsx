@@ -11,6 +11,7 @@ const entry = (id: number, name: string, folder_id: number) => ({
   saved_at: id,
   posted_bytes: 1,
   poster_version: null,
+  offline: { state: "done", total: 1, done: 1, missing: 0, bytes: 1, error: null },
 });
 const folder = (id: number, name: string, parent_id: number | null = null) => ({
   id,
@@ -24,7 +25,11 @@ function server() {
     "GET /auth/me": { status: 200, body: { kind: "user", name: "kid", role: "viewer" } },
     "GET /nzb-library": {
       status: 200,
-      body: [entry(1, "Film One", 1), entry(2, "Cartoon", 2)],
+      body: [
+        entry(1, "Film One", 1),
+        entry(2, "Cartoon", 2),
+        { ...entry(3, "Not here", 1), offline: null },
+      ],
     },
     "GET /nzb-library/folders": { status: 200, body: [folder(1, "Films"), folder(2, "Kids")] },
     "GET /watch/progress": {

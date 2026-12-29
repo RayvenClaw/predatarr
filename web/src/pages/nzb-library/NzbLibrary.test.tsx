@@ -20,6 +20,9 @@ vi.mock("./image", async (real) => ({
   posterFrom: async (file: File) => new Blob([await file.arrayBuffer()], { type: "image/webp" }),
 }));
 
+/** A copy on this server: only then can an entry be watched. */
+const HERE = { state: "done", total: 10, done: 10, missing: 0, bytes: 4_000_000_000, error: null };
+
 const entry = (over: Partial<NzbEntry> = {}): NzbEntry => ({
   id: 1,
   name: "Some.Movie.2020.1080p",
@@ -655,7 +658,9 @@ describe("the NZB Library page", () => {
     const row = name.closest("tr") as HTMLElement;
     expect(within(row).getByText("Geek")).toBeTruthy();
     expect(within(row).getByText("never")).toBeTruthy();
-    const download = within(row).getByRole("link", { name: `Download ${entry().name}` });
+    const download = within(row).getByRole("link", {
+      name: `Download the NZB file of ${entry().name}`,
+    });
     expect(download.getAttribute("href")).toMatch(/\/api\/v1\/nzb-library\/1\/download$/);
     expect(download.hasAttribute("download")).toBe(true);
   });
@@ -728,7 +733,7 @@ describe("the NZB Library page", () => {
 
   it("opens the entry's own watch address, which starts the stream", async () => {
     const user = userEvent.setup();
-    const api = page({ "GET /nzb-library": { status: 200, body: [entry()] } });
+    const api = page({ "GET /nzb-library": { status: 200, body: [entry({ offline: HERE })] } });
     await user.click(await screen.findByRole("link", { name: `Watch ${entry().name}` }));
     await waitFor(() => expect(currentLocation()).toBe("/watch/library/1"));
     expect(api.find("POST", "/nzb-library/1/stream")).toHaveLength(0);
@@ -866,7 +871,7 @@ describe("the way back from a stream", () => {
     const user = userEvent.setup();
     page(
       {
-        "GET /nzb-library": { status: 200, body: [entry()] },
+        "GET /nzb-library": { status: 200, body: [entry({ offline: HERE })] },
       },
       "/nzb-library?sort=size",
     );
@@ -1234,6 +1239,31 @@ describe("a copy on this server", () => {
     ...over,
   });
 
+  it("is what an entry needs to be watched: without one, its button downloads it", async () => {
+    const user = userEvent.setup();
+    const api = page({
+      "GET /nzb-library": {
+        status: 200,
+        body: [
+          entry(),
+          entry({ id: 2, name: "Here", offline: copy({}) }),
+          entry({ id: 3, name: "Coming", offline: copy({ state: "downloading", done: 42 }) }),
+        ],
+      },
+      "PUT /nzb-library/{id}/offline": { status: 200, body: entry() },
+    });
+    expect(await screen.findByRole("link", { name: "Watch Here" })).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: /^Watch / })).toHaveLength(1);
+    const coming = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Download Coming to this server",
+    });
+    expect(coming.disabled).toBe(true);
+    await user.click(
+      screen.getByRole("button", { name: `Download ${entry().name} to this server` }),
+    );
+    await waitFor(() => expect(api.find("PUT", "/nzb-library/1/offline")).toHaveLength(1));
+  });
+
   it("is asked for and removed from the entry's menu", async () => {
     const user = userEvent.setup();
     const api = page({
@@ -1245,7 +1275,7 @@ describe("a copy on this server", () => {
       "DELETE /nzb-library/{id}/offline": { status: 204 },
     });
     expect(await screen.findByText(/^On this server · /)).toBeTruthy();
-    await pick(user, "Some.Movie.2020.1080p", "Keep on this server");
+    await pick(user, "Some.Movie.2020.1080p", "Download to this server");
     await waitFor(() => expect(api.find("PUT", "/nzb-library/1/offline")).toHaveLength(1));
     await pick(user, "Kept.Film", "Remove from this server");
     await waitFor(() => expect(api.find("DELETE", "/nzb-library/2/offline")).toHaveLength(1));

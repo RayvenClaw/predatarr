@@ -49,7 +49,7 @@ function ready(over: Partial<Ready> = {}): Ready {
     subtitles: [],
     image_subtitles: [],
     chapters: [],
-    health: { verdict: "ok", missing: 0, sampled: 20, mbps: 12, bitrate_mbps: 3, slow: false },
+    health: { verdict: "ok", missing: 0, sampled: 20, bitrate_mbps: 3 },
     missing_articles: 0,
     unavailable_articles: 0,
     gap_bytes: 0,

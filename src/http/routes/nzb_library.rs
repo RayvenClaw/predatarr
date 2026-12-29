@@ -1,5 +1,5 @@
-//! `/nzb-library`: NZB files saved from a stream, to watch again without a search and without the
-//! indexer (docs/specs/nzb-library.md). Every principal is an admin in v1, so a valid session or API
+//! `/nzb-library`: saved NZB files, to download again without a search and without the indexer, and
+//! to watch once they are downloaded to this server (docs/specs/nzb-library.md). Every principal is an admin in v1, so a valid session or API
 //! key is the whole authorisation, and the library is shared. The NZB and any key it needs stay sealed
 //! in the database and leave only through the download.
 
@@ -17,13 +17,11 @@ use utoipa::ToSchema;
 use zeroize::Zeroizing;
 
 use super::search::file_name;
-use super::stream::{begin, begin_saved, info_of, not_ready, session_of};
+use super::stream::{begin, info_of};
 use super::torznab::served;
 use super::valid_id;
 use crate::db::auth::audit;
-use crate::db::nzb_library::{
-    self as db, EntryRow, FolderError, FolderRow, Inserted, NewEntry, SealedRow, StoredImage,
-};
+use crate::db::nzb_library::{self as db, EntryRow, FolderError, FolderRow, SealedRow, StoredImage};
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::stream::session::{StreamFailure, StreamInfo};
@@ -449,65 +447,6 @@ pub async fn list_saved_nzbs(State(st): State<AppState>, _: Principal) -> Result
     Ok(Json(db::list(&st.db).await?.into_iter().map(|r| NzbEntry::from(r).with_age(retention, now)).collect()))
 }
 
-/// Saves the NZB of a running stream. Saving the same NZB again answers with its entry.
-#[utoipa::path(
-    post, path = "/api/v1/stream/{id}/save", tag = "nzb-library",
-    params(("id" = String, Path)),
-    responses(
-        (status = 201, body = NzbEntry),
-        (status = 200, body = NzbEntry, description = "This NZB was already saved"),
-        (status = 404, body = ErrorBody),
-        (status = 409, body = ErrorBody, description = "The NZB has not arrived yet, or the library is full"),
-    ),
-)]
-pub async fn save_nzb(
-    State(st): State<AppState>,
-    p: Principal,
-    Path(id): Path<String>,
-) -> Result<(StatusCode, Json<NzbEntry>), ApiError> {
-    let session = session_of(&st, &p, &id).await?;
-    let src = session.source().ok_or_else(not_ready)?;
-    if let Some(saved) = db::id_of(&st.db, &src.digest).await? {
-        return existing(&st, saved).await;
-    }
-    let (key, sealing) = (Arc::clone(&st.key), Arc::clone(&src));
-    let body_enc = tokio::task::spawn_blocking(move || source::seal_body(&key, &sealing.digest, &sealing.bytes))
-        .await?
-        .ok_or(ApiError::INTERNAL)?;
-    let password_enc = src.title_password.as_ref().map(|pw| source::seal_password(&st.key, &src.digest, pw));
-    let name = name_from_title(src.title.as_deref());
-    let new = NewEntry {
-        name: &name,
-        indexer: src.indexer.as_deref(),
-        digest: &src.digest,
-        files: i64::try_from(src.files).unwrap_or(i64::MAX),
-        posted_bytes: i64::try_from(src.posted_bytes).unwrap_or(i64::MAX),
-        nzb_bytes: i64::try_from(src.bytes.len()).unwrap_or(i64::MAX),
-        password_enc: password_enc.as_deref(),
-        body_enc: &body_enc,
-    };
-    let now = crate::now();
-    match db::insert(&st.db, &new, now).await? {
-        Inserted::New(entry) => {
-            audit(&st.db, now, &p.actor(), "nzb_library.save", Some(&entry.to_string()), json!({})).await?;
-            // A stream that got ready before this had no row to write to.
-            if let Some(recall) = session.recall() {
-                store_start(&st, src.digest, recall).await;
-            }
-            if let Some(at) = nzb::oldest_post_date(&src.bytes, crate::now()) {
-                db::set_posted_at(&st.db, entry, at).await?;
-            }
-            Ok((StatusCode::CREATED, Json(entry_of(&st, entry).await?)))
-        }
-        Inserted::Existing(entry) => existing(&st, entry).await,
-        Inserted::Full => Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "library_full",
-            "The NZB library is full. Delete some entries first.",
-        )),
-    }
-}
-
 pub(super) async fn existing(st: &AppState, id: i64) -> Result<(StatusCode, Json<NzbEntry>), ApiError> {
     Ok((StatusCode::OK, Json(entry_of(st, id).await?)))
 }
@@ -882,14 +821,20 @@ pub async fn get_nzb_poster(
     Ok(image_answer(image, q.v.as_deref()))
 }
 
-/// Starts a stream of an entry, or joins the one running. No search, no indexer, no grab.
+/// The registry key of the streams of the entry whose NZB has `digest`.
+pub(super) fn stream_key(digest: &[u8]) -> String {
+    format!("library:{}", crate::hex::encode(digest))
+}
+
+/// Starts a stream of an entry downloaded to this server, or joins the one running. Nothing is read
+/// from Usenet.
 #[utoipa::path(
     post, path = "/api/v1/nzb-library/{id}/stream", tag = "nzb-library",
     params(("id" = i64, Path)),
     responses(
         (status = 200, body = StreamInfo),
-        (status = 400, body = ErrorBody, description = "No usable Usenet provider is set up, and the entry has no copy on this server"),
         (status = 404, body = ErrorBody),
+        (status = 409, body = ErrorBody, description = "The release is not downloaded to this server"),
         (status = 429, body = ErrorBody, description = "The stream limit is reached"),
     ),
 )]
@@ -900,13 +845,15 @@ pub async fn stream_saved_nzb(
 ) -> Result<Json<StreamInfo>, ApiError> {
     let id = valid_id(id)?;
     let digest = db::digest(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
-    // One stream per entry and user, as for a release from the search. No indexer is involved: 0.
-    let key = format!("library:{}", crate::hex::encode(digest));
-    let session = if crate::db::nzb_offline::is_done(&st.db, id).await? {
-        begin_saved(&st, &p, &key, load(st.clone(), id)).await?
-    } else {
-        begin(&st, &p, 0, &key, load(st.clone(), id)).await?
-    };
+    if !crate::db::nzb_offline::is_done(&st.db, id).await? {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "not_downloaded",
+            "Download this release to the server first. Only downloaded releases can be opened.",
+        ));
+    }
+    // One stream per entry and user.
+    let session = begin(&st, &p, &stream_key(&digest), load(st.clone(), id)).await?;
     db::mark_played(&st.db, id, crate::now()).await?;
     Ok(Json(info_of(&st, &session).await?))
 }

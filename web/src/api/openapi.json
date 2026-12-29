@@ -7649,7 +7649,7 @@
         "tags": [
           "nzb-library"
         ],
-        "summary": "Saves a kept NZB to the NZB Library without starting a stream. Saving the same NZB again answers\nwith its entry.",
+        "summary": "Saves a kept NZB to the NZB Library. Saving the same NZB again answers\nwith its entry.",
         "operationId": "save_kept_nzb",
         "parameters": [
           {
@@ -7692,65 +7692,6 @@
           },
           "409": {
             "description": "The library is full",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/kept-nzbs/{key}/stream": {
-      "post": {
-        "tags": [
-          "nzb-library"
-        ],
-        "summary": "Starts a stream of a kept NZB, or joins the one running. No search, no indexer, no grab.",
-        "operationId": "stream_kept_nzb",
-        "parameters": [
-          {
-            "name": "key",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StreamInfo"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "No usable Usenet provider is set up",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "The stream limit is reached",
             "content": {
               "application/json": {
                 "schema": {
@@ -9543,6 +9484,104 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Saves the NZB of a release from the manual search. Saving the same NZB again answers with its entry.",
+        "operationId": "add_found_nzb",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddFoundIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "This NZB was already saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NzbEntry"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NzbEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a Usenet release",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The release link expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The library is full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The indexer's file is not a usable NZB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The indexer's download limit for today is spent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The indexer did not deliver the file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/nzb-library/delete": {
@@ -10076,6 +10115,96 @@
           },
           "409": {
             "description": "Past four levels, inside itself, or the default folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nzb-library/own": {
+      "post": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Saves an NZB given as text or as an address. Saving the same NZB again answers with its entry.",
+        "operationId": "add_own_nzb",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddOwnIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "This NZB was already saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NzbEntry"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NzbEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Neither or both of text and address, or an address that may not be fetched",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The library is full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The text is larger than 16 MiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a usable NZB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The address did not deliver a file",
             "content": {
               "application/json": {
                 "schema": {
@@ -10906,7 +11035,7 @@
         "tags": [
           "nzb-library"
         ],
-        "summary": "Starts a stream of an entry, or joins the one running. No search, no indexer, no grab.",
+        "summary": "Starts a stream of an entry downloaded to this server, or joins the one running. Nothing is read\nfrom Usenet.",
         "operationId": "stream_saved_nzb",
         "parameters": [
           {
@@ -10929,8 +11058,7 @@
               }
             }
           },
-          "400": {
-            "description": "No usable Usenet provider is set up, and the entry has no copy on this server",
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -10939,7 +11067,8 @@
               }
             }
           },
-          "404": {
+          "409": {
+            "description": "The release is not downloaded to this server",
             "content": {
               "application/json": {
                 "schema": {
@@ -12899,126 +13028,6 @@
         }
       }
     },
-    "/api/v1/stream": {
-      "post": {
-        "tags": [
-          "streaming"
-        ],
-        "summary": "Starts preparing a release for playback, or returns the stream already running for it.",
-        "operationId": "start_stream",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StartIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StreamInfo"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Not a Usenet release, or no usable Usenet provider is set up",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The release link expired",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "The stream limit is reached",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/stream/nzb": {
-      "post": {
-        "tags": [
-          "streaming"
-        ],
-        "summary": "Starts playing an NZB given as text or as an address.",
-        "operationId": "start_own_nzb",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StartNzbIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StreamInfo"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Neither or both of text and address, an address that may not be fetched, or no Usenet provider",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The text is larger than 16 MiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "The stream limit is reached",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/stream/{id}": {
       "get": {
         "tags": [
@@ -13076,76 +13085,6 @@
         "responses": {
           "204": {},
           "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/stream/{id}/another": {
-      "post": {
-        "tags": [
-          "streaming"
-        ],
-        "summary": "Swaps the stream for another release of the same film or episode from its search, checked for\ncompleteness first. The old stream stops only once a new one starts.",
-        "operationId": "another_copy",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AnotherIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AnotherOut"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The release's name says no film or episode",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "The stream or the search is gone, or no other copy could be used",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "The stream limit is reached",
             "content": {
               "application/json": {
                 "schema": {
@@ -14280,65 +14219,6 @@
             }
           },
           "502": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/stream/{id}/save": {
-      "post": {
-        "tags": [
-          "nzb-library"
-        ],
-        "summary": "Saves the NZB of a running stream. Saving the same NZB again answers with its entry.",
-        "operationId": "save_nzb",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "This NZB was already saved",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NzbEntry"
-                }
-              }
-            }
-          },
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NzbEntry"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The NZB has not arrived yet, or the library is full",
             "content": {
               "application/json": {
                 "schema": {
@@ -15821,46 +15701,6 @@
         }
       }
     },
-    "/api/v1/usenet/guide": {
-      "get": {
-        "tags": [
-          "usenet"
-        ],
-        "operationId": "guide",
-        "parameters": [
-          {
-            "name": "mbps",
-            "in": "query",
-            "description": "Measured throughput of one connection in MB/s (0.1–50); default 0.75.",
-            "required": false,
-            "schema": {
-              "type": "number",
-              "format": "double"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Guide"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/usenet/providers": {
       "get": {
         "tags": [
@@ -16755,6 +16595,67 @@
           }
         }
       },
+      "AddFoundIn": {
+        "type": "object",
+        "required": [
+          "indexer",
+          "token"
+        ],
+        "properties": {
+          "alternates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FoundCopy"
+            },
+            "description": "Other indexers' copies of the same release (`SearchRelease::copies`), tried in order when the\nfirst one's file cannot be fetched. At most 4."
+          },
+          "indexer": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The indexer the release came from (`/search`)."
+          },
+          "token": {
+            "type": "string",
+            "description": "The release's token from the search result (the same one the download link carries)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AddOwnIn": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A name for the entry, 1 to 255 characters. Default: the first\nfile's name in the NZB."
+          },
+          "proxy": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A saved proxy to fetch `url` through (Settings, Proxies)."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The NZB itself: an uploaded file's text, or pasted text. Up to 16 MiB. Give this or `url`."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An https address that serves an NZB. It must lead to a public address, and a redirect may only\nstay on its host, as for an indexer's release link."
+          }
+        },
+        "additionalProperties": false
+      },
       "AddSeriesType": {
         "type": "string",
         "enum": [
@@ -16865,54 +16766,6 @@
           },
           "result": {
             "$ref": "#/components/schemas/Tri"
-          }
-        }
-      },
-      "AnotherIn": {
-        "type": "object",
-        "required": [
-          "search",
-          "row"
-        ],
-        "properties": {
-          "row": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The row of that search that is playing or failed.",
-            "minimum": 0
-          },
-          "search": {
-            "type": "string",
-            "description": "The search the stream was started from (`POST /search`)."
-          },
-          "tried": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
-            },
-            "description": "Rows already tried for this film or episode; their copies are skipped too."
-          }
-        },
-        "additionalProperties": false
-      },
-      "AnotherOut": {
-        "type": "object",
-        "required": [
-          "stream",
-          "row"
-        ],
-        "properties": {
-          "row": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The row of the search it plays.",
-            "minimum": 0
-          },
-          "stream": {
-            "$ref": "#/components/schemas/StreamInfo",
-            "description": "The new stream; the old one is stopped."
           }
         }
       },
@@ -23702,6 +23555,24 @@
           }
         }
       },
+      "FoundCopy": {
+        "type": "object",
+        "description": "Another indexer's copy of the release.",
+        "required": [
+          "indexer",
+          "token"
+        ],
+        "properties": {
+          "indexer": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "GrabCheckOut": {
         "type": "object",
         "description": "Usenet releases checked before the *arr got them (spec §5.8).",
@@ -23855,119 +23726,6 @@
             "type": "integer",
             "format": "int64",
             "description": "Season searches the hunt sends, which is also the search units it costs.",
-            "minimum": 0
-          }
-        }
-      },
-      "Guide": {
-        "type": "object",
-        "required": [
-          "providers",
-          "total_connections",
-          "backup_connections",
-          "mbps_per_connection",
-          "tiers",
-          "warning"
-        ],
-        "properties": {
-          "backup_connections": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Connections of enabled backup providers, used only when a primary lacks an article."
-          },
-          "mbps_per_connection": {
-            "type": "number",
-            "format": "double"
-          },
-          "providers": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/GuideProvider"
-            },
-            "description": "Enabled providers."
-          },
-          "tiers": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/GuideTier"
-            }
-          },
-          "total_connections": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Connections of the enabled primary providers: what streams run on."
-          },
-          "warning": {
-            "type": "string",
-            "description": "Shown next to the connection counts."
-          }
-        }
-      },
-      "GuideProvider": {
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "priority",
-          "max_connections"
-        ],
-        "properties": {
-          "id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "max_connections": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "name": {
-            "type": "string"
-          },
-          "priority": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
-      "GuideTier": {
-        "type": "object",
-        "required": [
-          "name",
-          "mbit_min",
-          "mbit_max",
-          "connections_min",
-          "connections_max",
-          "streams"
-        ],
-        "properties": {
-          "connections_max": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "connections_min": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Connections one stream of this tier needs, at the lowest and the highest bit rate.",
-            "minimum": 0
-          },
-          "mbit_max": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "mbit_min": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "name": {
-            "type": "string"
-          },
-          "streams": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Streams of this tier the configured primary connections carry at once (at the highest rate).",
             "minimum": 0
           }
         }
@@ -35725,85 +35483,6 @@
           }
         }
       },
-      "StartCopy": {
-        "type": "object",
-        "description": "Another indexer's copy of the release to start.",
-        "required": [
-          "indexer",
-          "token"
-        ],
-        "properties": {
-          "indexer": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "token": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "StartIn": {
-        "type": "object",
-        "required": [
-          "indexer",
-          "token"
-        ],
-        "properties": {
-          "alternates": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/StartCopy"
-            },
-            "description": "Other indexers' copies of the same release (`SearchRelease::copies`), tried in order when the\nfirst one's file cannot be fetched. At most 4."
-          },
-          "indexer": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The indexer the release came from (`/search`)."
-          },
-          "token": {
-            "type": "string",
-            "description": "The release's token from the search result (the same one the download link carries)."
-          }
-        },
-        "additionalProperties": false
-      },
-      "StartNzbIn": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "A name for the stream and for the library entry, 1 to 255 characters. Default: the first\nfile's name in the NZB."
-          },
-          "proxy": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "A saved proxy to fetch `url` through (Settings, Proxies)."
-          },
-          "text": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The NZB itself: an uploaded file's text, or pasted text. Up to 16 MiB. Give this or `url`."
-          },
-          "url": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "An https address that serves an NZB. It must lead to a public address, and a redirect may only\nstay on its host, as for an indexer's release link."
-          }
-        },
-        "additionalProperties": false
-      },
       "StatDay": {
         "type": "object",
         "required": [
@@ -36311,14 +35990,9 @@
         "required": [
           "verdict",
           "missing",
-          "sampled",
-          "mbps"
+          "sampled"
         ],
         "properties": {
-          "mbps": {
-            "type": "number",
-            "format": "double"
-          },
           "missing": {
             "type": "integer",
             "minimum": 0
@@ -36479,20 +36153,13 @@
           "verdict",
           "missing",
           "sampled",
-          "mbps",
-          "bitrate_mbps",
-          "slow"
+          "bitrate_mbps"
         ],
         "properties": {
           "bitrate_mbps": {
             "type": "number",
             "format": "double",
             "description": "The film's average bitrate, megabytes per second."
-          },
-          "mbps": {
-            "type": "number",
-            "format": "double",
-            "description": "Measured download speed, megabytes per second."
           },
           "missing": {
             "type": "integer",
@@ -36501,10 +36168,6 @@
           "sampled": {
             "type": "integer",
             "minimum": 0
-          },
-          "slow": {
-            "type": "boolean",
-            "description": "Measured speed is below what playback needs."
           },
           "verdict": {
             "type": "string",
@@ -36518,7 +36181,6 @@
           "id",
           "phase",
           "progress",
-          "saveable",
           "library_poster",
           "download_stopped",
           "browsable",
@@ -36531,7 +36193,7 @@
           },
           "download_stopped": {
             "type": "boolean",
-            "description": "A download was cut because the provider could not deliver part of the file."
+            "description": "A download was cut because the copy lacks part of the file."
           },
           "failure": {
             "oneOf": [
@@ -36559,7 +36221,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The NZB Library entry holding this NZB, if it is saved."
+            "description": "The NZB Library entry it plays; absent once that was deleted."
           },
           "library_poster": {
             "type": "boolean",
@@ -36591,10 +36253,6 @@
                 "type": "null"
               }
             ]
-          },
-          "saveable": {
-            "type": "boolean",
-            "description": "The NZB arrived, so it can be saved to the NZB Library."
           },
           "unlockable": {
             "type": "boolean",
@@ -36653,16 +36311,9 @@
           "segments_failed",
           "segments_building",
           "last_build_ms",
-          "providers",
-          "articles_in_flight",
           "remembered"
         ],
         "properties": {
-          "articles_in_flight": {
-            "type": "integer",
-            "description": "Articles the server is fetching right now, for every stream together.",
-            "minimum": 0
-          },
           "bytes_read": {
             "type": "integer",
             "format": "int64",
@@ -36710,19 +36361,6 @@
               }
             ]
           },
-          "on_disk": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Where the articles come from: `all` are read from an offline copy on this server, `part` of\nthem (the rest from Usenet) or `none`. Absent until the NZB is known. Looked at when the\nstream starts and again once it is ready."
-          },
-          "providers": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/StreamProvider"
-            }
-          },
           "quiet_ms": {
             "type": "integer",
             "format": "int64",
@@ -36731,7 +36369,7 @@
           },
           "remembered": {
             "type": "boolean",
-            "description": "The start used what an earlier one learned, so the speed is the one measured then."
+            "description": "The start used what an earlier one learned."
           },
           "segments_building": {
             "type": "integer",
@@ -36764,57 +36402,6 @@
                 "type": "null"
               }
             ]
-          }
-        }
-      },
-      "StreamProvider": {
-        "type": "object",
-        "description": "A provider as the stream sees it. Its last error stays with the AI API.",
-        "required": [
-          "name",
-          "in_use",
-          "max_connections",
-          "breaker",
-          "dials_failed"
-        ],
-        "properties": {
-          "breaker": {
-            "type": "string",
-            "description": "`closed` (working), `open` (not asked for now) or `half_open` (trying again)."
-          },
-          "dials_failed": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 0
-          },
-          "hold_ms": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "While a \"try later\" answer holds back new connections: milliseconds left.",
-            "minimum": 0
-          },
-          "in_use": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "max_connections": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "name": {
-            "type": "string"
-          },
-          "retry_in_ms": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "While open: milliseconds until it is tried again.",
-            "minimum": 0
           }
         }
       },
@@ -36979,7 +36566,7 @@
               "string",
               "null"
             ],
-            "description": "`stopped`, `idle`, `left`, `replaced`, `settings_changed`, `access_ended` or `retried`; absent while it runs."
+            "description": "`stopped`, `idle`, `left`, `replaced`, `copy_removed`, `shutdown`, `access_ended` or `retried`;\nabsent while it runs."
           },
           "failure_code": {
             "type": [
@@ -37007,13 +36594,6 @@
           "mine": {
             "type": "boolean",
             "description": "Started by whoever asks: only those open in the player, every other answers not found."
-          },
-          "on_disk": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "How much is read from an offline copy on this server instead of Usenet: `all`, `part` or\n`none`; absent until the NZB is known."
           },
           "packing": {
             "type": [
@@ -37072,7 +36652,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The saved proxy every Usenet connection takes, and a stream's NZB fetch when its indexer has\nno proxy of its own; `null` = direct."
+            "description": "The saved proxy every Usenet connection takes, and an NZB's fetch when its indexer has\nno proxy of its own; `null` = direct."
           },
           "serve_limit_mbps": {
             "type": "integer",
@@ -37254,7 +36834,7 @@
           },
           "what": {
             "type": "string",
-            "description": "`files`, `volumes`, `password`, `contents`, `articles`, `speed` or `index`."
+            "description": "`files`, `volumes`, `password`, `contents`, `articles` or `index`."
           }
         }
       },
@@ -39072,7 +38652,7 @@
         "properties": {
           "built": {
             "type": "boolean",
-            "description": "Connections are set up on the first stream."
+            "description": "Connections are set up on the first download or check."
           },
           "built_at": {
             "type": [
@@ -39100,7 +38680,7 @@
           },
           "matches_settings": {
             "type": "boolean",
-            "description": "The connections use the provider settings saved now; if not, the next start renews them."
+            "description": "The connections use the provider settings saved now; if not, the next download renews them."
           },
           "providers": {
             "type": "array",

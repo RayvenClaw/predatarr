@@ -1062,3 +1062,9 @@ span.toggle {
   padding: var(--sp-2);
   color: var(--text-muted);
 }
+
+.ownForm {
+  display: grid;
+  gap: var(--sp-3);
+  max-width: 28rem;
+}

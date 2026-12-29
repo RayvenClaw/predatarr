@@ -1,4 +1,4 @@
-/** Reading an NZB the person has (spec streaming.md §28). Kept apart from the dialog: it is small. */
+/** Reading an NZB the person has (spec nzb-library.md). Kept apart from the dialog: it is small. */
 
 /** What the server takes (`OWN_NZB_BYTES`). */
 export const NZB_MAX_BYTES = 16 * 1024 * 1024;

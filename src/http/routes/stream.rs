@@ -1,4 +1,4 @@
-//! `/stream`: in-browser playback of a release found with the manual search
+//! `/stream`: in-browser playback of a release downloaded to this server
 //! (docs/specs/streaming.md §9.3). Every principal is an admin in v1, so a valid session or API key is
 //! the whole authorisation; a stream belongs to whoever started it and nobody else can see it. The
 //! media routes are GET-only and cookie-authenticated, so `<video>` and hls.js need no headers.
@@ -24,22 +24,15 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use super::search::file_name;
-use super::valid_id;
-use crate::db::indexers::{self as indexer_db, IndexerRow};
-use crate::db::usenet::{self as db, password_aad};
 use crate::http::auth::{Principal, still_valid, stream_outlived};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::remux::vtt;
-use crate::secrets::SecretString;
-use crate::stream::hub::HubError;
 use crate::stream::session::{
-    CreateError, Download, DownloadError, SegmentError, Session, StreamFailure, StreamInfo, StreamProvider, UnlockError,
+    CreateError, Download, DownloadError, SegmentError, Session, StreamFailure, StreamInfo, UnlockError,
 };
-use crate::stream::source::{Fetched, NzbSource};
-use crate::usenet::dialer::ProviderConfig;
+use crate::stream::source::Fetched;
 use crate::usenet::nzb;
 
-const MAX_TOKEN: usize = 4096;
 /// Audio tracks a file can offer; anything above is not a track.
 const MAX_AUDIO_INDEX: usize = 255;
 
@@ -49,186 +42,28 @@ const DOWNLOAD_CHUNK: u64 = 4 << 20;
 /// The longest extension taken from a file's name.
 const MAX_EXTENSION: usize = 8;
 
-#[derive(Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct StartIn {
-    /// The indexer the release came from (`/search`).
-    pub indexer: i64,
-    /// The release's token from the search result (the same one the download link carries).
-    pub token: String,
-    /// Other indexers' copies of the same release (`SearchRelease::copies`), tried in order when the
-    /// first one's file cannot be fetched. At most 4.
-    #[serde(default)]
-    pub alternates: Vec<StartCopy>,
-}
-
-/// Another indexer's copy of the release to start.
-#[derive(Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct StartCopy {
-    pub indexer: i64,
-    pub token: String,
-}
-
-/// Copies a start may fall back on.
-const MAX_ALTERNATES: usize = 4;
-
-/// A release file to fetch: the indexer, its link and its title.
-pub(super) type Source = (IndexerRow, String, Option<String>);
-
-/// The Usenet indexer and link behind a search token, `None` when either is gone or not Usenet.
-pub(super) async fn usenet_source(st: &AppState, indexer: i64, token: &str) -> Result<Option<Source>, ApiError> {
-    if token.is_empty() || token.len() > MAX_TOKEN {
-        return Err(ApiError::INVALID_REQUEST);
-    }
-    let Some(link) = st.indexers.open_manual_link(indexer, token) else { return Ok(None) };
-    let Some(ix) = indexer_db::get(&st.db, indexer).await? else { return Ok(None) };
-    Ok((ix.protocol == "usenet").then_some((ix, link.url, link.title)))
-}
-
-/// The first of `sources` whose file arrives and reads as an NZB; the last failure otherwise.
-async fn fetch_first(st: AppState, sources: Vec<Source>) -> Result<Fetched, StreamFailure> {
-    let mut last = StreamFailure::new("nzb_unreachable", "The indexer did not deliver the release file.");
-    for (ix, url, title) in sources {
-        match fetch_nzb(st.clone(), ix, url, title).await {
-            Ok(f) => return Ok(f),
-            Err(e) => last = e,
-        }
-    }
-    Err(last)
-}
-
 #[derive(Deserialize, IntoParams)]
 pub struct AudioQuery {
     /// Index into the session's audio list; absent = video only.
     pub audio: Option<usize>,
 }
 
-/// The providers as configured, with their passwords opened.
-pub(super) async fn load_providers(st: &AppState) -> Result<Vec<ProviderConfig>, ApiError> {
-    let proxy = super::proxies::usenet_endpoint(st).await?;
-    let mut out = Vec::new();
-    for r in db::list(&st.db).await?.into_iter().filter(|r| r.enabled) {
-        let plain = st.key.decrypt(&r.password_enc, &password_aad(r.id)).map_err(|_| {
-            tracing::error!(provider = r.id, "a provider password cannot be decrypted");
-            ApiError::INTERNAL
-        })?;
-        let password = SecretString::from(String::from_utf8(plain.to_vec()).map_err(|_| ApiError::INTERNAL)?);
-        let quota = r.quota_config();
-        out.push(ProviderConfig {
-            name: r.name,
-            host: r.host,
-            port: u16::try_from(r.port).map_err(|_| ApiError::INTERNAL)?,
-            username: r.username,
-            password,
-            ca_pem: r.ca_pem,
-            max_connections: usize::try_from(r.max_connections).unwrap_or(1),
-            pipeline_depth: usize::try_from(r.pipeline_depth).unwrap_or(1),
-            backup: r.priority != 0,
-            proxy: proxy.clone(),
-            quota,
-        });
-    }
-    Ok(out)
-}
-
-/// Fetches the NZB inside the session, counting against the indexer's grab budget like a manual
-/// download and logged the same way.
-pub(super) async fn fetch_nzb(
-    st: AppState,
-    ix: IndexerRow,
-    url: String,
-    title: Option<String>,
-) -> Result<Fetched, StreamFailure> {
-    // Some indexers put the key at the end of the release title: `Release.Name{{key}}`. It is used for
-    // the archive and kept out of the request log.
-    let title_password = title.as_deref().and_then(nzb::password_in_title);
-    // A kept copy first (indexer-proxy.md §8.8); else the indexer, logged as a manual grab. The key
-    // goes along to be kept sealed beside the NZB.
-    let fetched = match super::proxies::usenet_route(&st, ix.clone()).await {
-        Ok(routed) => super::kept_nzb::manual_grab(&st, &routed, &url, title.as_deref()).await,
-        Err(_) => Err("internal"),
-    };
-    let title = title.map(|t| nzb::title_without_password(&t).to_owned());
-    let file = fetched.map_err(|code| match code {
-        "grab_limit_reached" => {
-            StreamFailure::new("grab_limit", "The indexer's download limit for today is spent.").with_detail(code)
-        }
-        _ => StreamFailure::new("nzb_unreachable", "The indexer did not deliver the release file.")
-            .with_detail(format!("grab failed: {code}")),
-    })?;
-    let mut parsed = nzb::parse(&file.body).map_err(|e| {
-        tracing::info!(error = %e, "an indexer's release file is not a usable NZB");
-        StreamFailure::new("bad_nzb", "The indexer's release file is not a usable NZB.").with_detail(e.to_string())
-    })?;
-    if let Some(p) = title_password.clone() {
-        parsed.offer_password(p);
-    }
-    let source = NzbSource::new(file.body, &parsed, title, title_password, Some(ix.name));
-    let keep = Some(super::nzb_library::keeper(&st, source.digest));
-    Ok(Fetched { nzb: parsed, source: Some(Arc::new(source)), recall: None, keep, unlocked: None })
-}
-
-/// Starts the session `key`, or joins the one running: the checks every start shares, then `nzb`
-/// runs inside the session.
-pub(super) async fn begin<F>(
-    st: &AppState,
-    p: &Principal,
-    indexer_id: i64,
-    key: &str,
-    nzb: F,
-) -> Result<Arc<Session>, ApiError>
-where
-    F: Future<Output = Result<Fetched, StreamFailure>> + Send + 'static,
-{
-    let providers = load_providers(st).await?;
-    let sessions = st.streams.sessions(&providers).await.map_err(|e| match e {
-        HubError::NoProviders => ApiError::invalid("Set up a Usenet provider in the settings first."),
-        HubError::Unusable => ApiError::invalid("None of the Usenet providers can be used. Check their settings."),
-    })?;
-    start(st, p, &sessions, indexer_id, key, nzb).await
-}
-
-/// [`begin`] for a release whose copy is on this server: it needs no provider, so nothing about
-/// them can keep it from playing.
-pub(super) async fn begin_saved<F>(st: &AppState, p: &Principal, key: &str, nzb: F) -> Result<Arc<Session>, ApiError>
-where
-    F: Future<Output = Result<Fetched, StreamFailure>> + Send + 'static,
-{
-    let sessions = match load_providers(st).await {
-        Ok(providers) => st.streams.saved_sessions(&providers).await,
-        // Settings that cannot be read (a proxy, a password) end no stream that is running.
-        Err(_) => match st.streams.current().await {
-            Some(running) => Ok(running),
-            None => st.streams.saved_sessions(&[]).await,
-        },
-    };
-    start(st, p, &sessions.map_err(|_| ApiError::INTERNAL)?, 0, key, nzb).await
-}
-
-async fn start<F>(
-    st: &AppState,
-    p: &Principal,
-    sessions: &Arc<crate::stream::session::Sessions<crate::usenet::dialer::TlsDialer>>,
-    indexer_id: i64,
-    key: &str,
-    nzb: F,
-) -> Result<Arc<Session>, ApiError>
+/// Starts the session `key`, or joins the one running: `nzb` runs inside the session.
+pub(super) async fn begin<F>(st: &AppState, p: &Principal, key: &str, nzb: F) -> Result<Arc<Session>, ApiError>
 where
     F: Future<Output = Result<Fetched, StreamFailure>> + Send + 'static,
 {
     // The settings are read per stream: changing them needs no restart.
+    let sessions = st.streams.sessions();
     sessions.set_convert_video(crate::db::usenet::convert_video(&st.db).await?);
-    apply_limits(st, sessions).await?;
-    sessions.create(&p.actor(), indexer_id, key, nzb).map_err(limit_error)
+    apply_limits(st).await?;
+    sessions.create(&p.actor(), key, nzb).map_err(limit_error)
 }
 
-/// Puts the saved stream limits and bandwidth caps into the registry and the serving cap.
-pub(super) async fn apply_limits(
-    st: &AppState,
-    sessions: &crate::stream::session::Sessions<crate::usenet::dialer::TlsDialer>,
-) -> Result<(), ApiError> {
+/// Puts the saved stream limits and bandwidth caps into force.
+pub(super) async fn apply_limits(st: &AppState) -> Result<(), ApiError> {
     use std::time::Duration;
+    let sessions = st.streams.sessions();
     let l = crate::db::usenet::stream_limits(&st.db).await?;
     let secs = |v: i64| Duration::from_secs(u64::try_from(v).unwrap_or(0));
     let now = sessions.limits();
@@ -241,7 +76,7 @@ pub(super) async fn apply_limits(
     });
     // Megabits per second to bytes per second.
     let bytes = |mbps: i64| u64::try_from(mbps).unwrap_or(0).saturating_mul(125_000);
-    sessions.set_download_limit(bytes(l.download_mbps));
+    st.streams.set_download_limit(bytes(l.download_mbps)).await;
     st.streams.serve().set_rate(bytes(l.serve_mbps));
     Ok(())
 }
@@ -298,32 +133,10 @@ pub(super) async fn adopt_once(st: &AppState, actor: &str, from: &str, to: &str)
     }
 }
 
-/// A session's state and whether its NZB is in the library. The entry can go at any time, so it is
+/// A session's state and the library entry it plays. The entry can go at any time, so it is
 /// read on each answer rather than kept in the session.
 pub(super) async fn info_of(st: &AppState, s: &Session) -> Result<StreamInfo, ApiError> {
     let mut info = s.info();
-    // Which providers there are is the admins' business (SPEC §8.1.2).
-    let for_viewer = match s.owner().split_once(':') {
-        Some(("user" | "proxy", name)) => crate::db::auth::is_viewer(&st.db, name).await?,
-        _ => false,
-    };
-    if !for_viewer && let Some(sessions) = st.streams.current().await {
-        let fetch = sessions.fetch_snapshot();
-        info.progress.articles_in_flight = fetch.in_flight;
-        info.progress.providers = fetch
-            .providers
-            .into_iter()
-            .map(|p| StreamProvider {
-                name: p.name,
-                in_use: p.pool.in_use,
-                max_connections: p.pool.max_connections,
-                breaker: p.pool.breaker,
-                retry_in_ms: p.pool.breaker_retry_in_ms,
-                hold_ms: p.pool.dial_hold_retry_in_ms,
-                dials_failed: p.pool.dials_failed,
-            })
-            .collect();
-    }
     if let Some(ready) = &mut info.ready {
         let (item, release) = resume_keys(st, &ready.release_name);
         adopt_once(st, s.owner(), &release, &item).await;
@@ -344,57 +157,12 @@ pub(super) async fn info_of(st: &AppState, s: &Session) -> Result<StreamInfo, Ap
     Ok(info)
 }
 
-/// Starts preparing a release for playback, or returns the stream already running for it.
-#[utoipa::path(
-    post, path = "/api/v1/stream", tag = "streaming",
-    request_body = StartIn,
-    responses(
-        (status = 200, body = StreamInfo),
-        (status = 400, body = ErrorBody, description = "Not a Usenet release, or no usable Usenet provider is set up"),
-        (status = 404, body = ErrorBody, description = "The release link expired"),
-        (status = 429, body = ErrorBody, description = "The stream limit is reached"),
-    ),
-)]
-pub async fn start_stream(
-    State(st): State<AppState>,
-    p: Principal,
-    ApiJson(body): ApiJson<StartIn>,
-) -> Result<Json<StreamInfo>, ApiError> {
-    let indexer_id = valid_id(body.indexer)?;
-    if body.token.is_empty() || body.token.len() > MAX_TOKEN || body.alternates.len() > MAX_ALTERNATES {
-        return Err(ApiError::INVALID_REQUEST);
-    }
-    let link = st.indexers.open_manual_link(indexer_id, &body.token).ok_or(ApiError::NOT_FOUND)?;
-    let (url, title) = (link.url, link.title);
-    let ix = indexer_db::get(&st.db, indexer_id).await?.ok_or(ApiError::NOT_FOUND)?;
-    if ix.protocol != "usenet" {
-        return Err(ApiError::invalid("Only Usenet releases can be streamed."));
-    }
-    // One stream per release and user: the same release again joins the running one.
-    let key = session_key(indexer_id, &url);
-    let mut sources = vec![(ix, url, title)];
-    // Copies whose link expired or that are not Usenet are left out, not refused: the first decides.
-    for alt in &body.alternates {
-        if let Some(source) = usenet_source(&st, valid_id(alt.indexer)?, &alt.token).await? {
-            sources.push(source);
-        }
-    }
-    let session = begin(&st, &p, indexer_id, &key, fetch_first(st.clone(), sources)).await?;
-    Ok(Json(info_of(&st, &session).await?))
-}
-
-/// The registry key of a stream of the release behind `url` on indexer `indexer_id`.
-pub(super) fn session_key(indexer_id: i64, url: &str) -> String {
-    let digest = crate::secrets::sha256(url.as_bytes());
-    format!("{indexer_id}:{}", crate::hex::encode(digest))
-}
-
 /// The session `id` of this principal, or 404.
 pub(super) async fn session_of(st: &AppState, p: &Principal, id: &str) -> Result<Arc<Session>, ApiError> {
     if id.is_empty() || id.len() > 128 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err(ApiError::NOT_FOUND);
     }
-    let sessions = st.streams.current().await.ok_or(ApiError::NOT_FOUND)?;
+    let sessions = st.streams.sessions();
     sessions.get(id, &p.actor()).ok_or(ApiError::NOT_FOUND)
 }
 
@@ -405,7 +173,7 @@ fn audio_of(q: &AudioQuery) -> Result<Option<usize>, ApiError> {
     }
 }
 
-/// A segment that could not be built (a provider failed, an article was missing): not a missing
+/// A segment that could not be built (the copy could not be read, an article is missing): not a missing
 /// resource, so the player does not take it for the end of the stream.
 fn build_failed() -> ApiError {
     ApiError::new(StatusCode::BAD_GATEWAY, "segment_failed", "The segment could not be built. Try again.")
@@ -529,7 +297,7 @@ pub async fn stop_stream(
     p: Principal,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let sessions = st.streams.current().await.ok_or(ApiError::NOT_FOUND)?;
+    let sessions = st.streams.sessions();
     if sessions.remove(&id, &p.actor()) { Ok(StatusCode::NO_CONTENT) } else { Err(ApiError::NOT_FOUND) }
 }
 
@@ -546,7 +314,7 @@ pub async fn detach_stream(
     p: Principal,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let sessions = st.streams.current().await.ok_or(ApiError::NOT_FOUND)?;
+    let sessions = st.streams.sessions();
     if sessions.detach(&id, &p.actor()) { Ok(StatusCode::NO_CONTENT) } else { Err(ApiError::NOT_FOUND) }
 }
 
@@ -960,7 +728,7 @@ pub async fn unlock_stream(
 ) -> Result<Json<StreamInfo>, ApiError> {
     let session = session_of(&st, &p, &id).await?;
     let password = nzb::Password::new(&req.password).ok_or(ApiError::invalid("Enter the password."))?;
-    let sessions = st.streams.current().await.ok_or(ApiError::NOT_FOUND)?;
+    let sessions = st.streams.sessions();
     let digest = session.source().map(|src| src.digest);
     let keep = digest.map(|d| super::nzb_library::keeper(&st, d));
     let store = digest.map(|d| super::nzb_library::password_store(&st, d));

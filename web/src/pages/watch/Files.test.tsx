@@ -38,7 +38,6 @@ const info = (over: Partial<StreamInfo> = {}): StreamInfo => ({
   phase: "browse",
   ready: null,
   failure: null,
-  saveable: false,
   library_id: null,
   library_poster: false,
   file_name: null,

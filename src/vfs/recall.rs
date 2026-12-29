@@ -4,7 +4,7 @@
 //! to Usenet. No read of the film itself lands here: tapes are sealed before playback starts.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::future::BoxFuture;
@@ -216,7 +216,6 @@ pub struct Recall {
     files: Mutex<BTreeMap<u32, KnownFile>>,
     /// The media file, as the container reader saw it.
     pub media: Arc<Tape>,
-    mbps: AtomicU64,
     /// Came from the database, so this start is a known one.
     remembered: bool,
     changed: AtomicBool,
@@ -227,7 +226,6 @@ impl Default for Recall {
         Recall {
             files: Mutex::new(BTreeMap::new()),
             media: Arc::new(Tape::new(MEDIA_LIMIT)),
-            mbps: AtomicU64::new(0),
             remembered: false,
             changed: AtomicBool::new(false),
         }
@@ -255,15 +253,6 @@ impl Recall {
         self.files.lock().unwrap_or_else(PoisonError::into_inner).values().for_each(|f| f.tape.seal());
     }
 
-    pub fn mbps(&self) -> f64 {
-        f64::from_bits(self.mbps.load(Ordering::Relaxed))
-    }
-
-    pub fn set_mbps(&self, mbps: f64) {
-        self.mbps.store(mbps.to_bits(), Ordering::Relaxed);
-        self.changed.store(true, Ordering::Relaxed);
-    }
-
     /// Whether anything is new since the last call, so the stored record is behind.
     pub fn take_changed(&self) -> bool {
         let files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
@@ -276,7 +265,8 @@ impl Recall {
     /// The record for the database; `None` if it is larger than [`MAX_ENCODED`].
     pub fn encode(&self) -> Option<Vec<u8>> {
         let mut out = vec![VERSION];
-        out.extend_from_slice(&self.mbps().to_bits().to_le_bytes());
+        // Where older versions kept a measured speed.
+        out.extend_from_slice(&[0; 8]);
         let files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
         put_u32(&mut out, files.len());
         for (index, f) in files.iter() {
@@ -300,7 +290,7 @@ impl Recall {
         if c.take(1)? != [VERSION] {
             return None;
         }
-        let mbps = f64::from_bits(c.u64()?);
+        c.u64()?;
         let mut files = BTreeMap::new();
         for _ in 0..c.u32()? {
             let index = c.u32()?;
@@ -313,13 +303,7 @@ impl Recall {
         if !c.0.is_empty() {
             return None;
         }
-        Some(Recall {
-            files: Mutex::new(files),
-            media,
-            mbps: AtomicU64::new((if mbps.is_finite() && mbps > 0.0 { mbps } else { 0.0 }).to_bits()),
-            remembered: true,
-            changed: AtomicBool::new(false),
-        })
+        Some(Recall { files: Mutex::new(files), media, remembered: true, changed: AtomicBool::new(false) })
     }
 }
 
@@ -455,7 +439,6 @@ mod tests {
         tape.keep(900, b"tail");
         r.add_file(3, KnownFile { size: 9000, part_size: 700, yenc_name: "f.rar".into(), tape });
         r.media.keep(5, b"moov");
-        r.set_mbps(6.5);
         r
     }
 
@@ -470,7 +453,6 @@ mod tests {
         assert_eq!(read(&f.tape, 900, 4).unwrap(), b"tail");
         assert!(back.file(0).is_none());
         assert_eq!(read(&back.media, 5, 4).unwrap(), b"moov");
-        assert_eq!(back.mbps(), 6.5);
         assert!(!back.take_changed(), "nothing new to store");
         assert_eq!(back.encode().unwrap(), data, "stable");
     }

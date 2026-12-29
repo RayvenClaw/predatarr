@@ -343,7 +343,13 @@ impl<D: Dialer> Fetcher<D> {
     pub async fn download(&self, id: &str) -> Result<Arc<Article>, FetchError> {
         match self.cache.get(id) {
             Some(a) => Ok(a),
-            None => self.fetch_uncached(id, &Ticket::new(Priority::Readahead)).await,
+            None => {
+                let got = self.fetch_uncached(id, &Ticket::new(Priority::Readahead)).await;
+                if got.is_ok() {
+                    self.stats.fetched.fetch_add(1, Ordering::Relaxed);
+                }
+                got
+            }
         }
     }
 

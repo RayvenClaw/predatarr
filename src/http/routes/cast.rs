@@ -120,10 +120,10 @@ async fn preflight() -> Response {
     resp
 }
 
-type Found = (Arc<crate::stream::session::Sessions<crate::usenet::dialer::TlsDialer>>, String);
+type Found<'a> = (&'a Arc<crate::stream::session::Sessions<crate::usenet::dialer::TlsDialer>>, String);
 
 /// The registry and the owner of the stream a link opens, if the link is genuine and still alive.
-async fn check(st: &AppState, sid: &str, exp: &str, given: &str) -> Option<Found> {
+async fn check<'a>(st: &'a AppState, sid: &str, exp: &str, given: &str) -> Option<Found<'a>> {
     let now = crate::now();
     let exp: i64 = exp.parse().ok()?;
     let shape = !sid.is_empty()
@@ -135,7 +135,7 @@ async fn check(st: &AppState, sid: &str, exp: &str, given: &str) -> Option<Found
     if !shape {
         return None;
     }
-    let sessions = st.streams.current().await?;
+    let sessions = st.streams.sessions();
     let owner = sessions.owner_of(sid)?;
     let want = tag(st, sid, &owner, exp);
     crate::hash::ct_eq(want.as_bytes(), given.as_bytes()).then_some((sessions, owner))

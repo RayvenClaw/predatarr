@@ -16,15 +16,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
 
+use super::nzb_add::{Source, fetch_nzb, usenet_source};
 use super::nzb_library::{NzbEntry, entry_of};
 use super::search::{SearchIn, SearchKind, SearchStarted, valid_search_id};
-use super::stream::{fetch_nzb, usenet_source};
-use super::stream_another::{matching, token_of, whole};
 use super::valid_id;
 use crate::db::auth::audit;
 use crate::db::nzb_library as db;
 use crate::http::auth::Principal;
+use crate::http::search_store::Row;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
+use crate::indexers::complete;
 use crate::stream::source;
 use crate::usenet::nzb;
 
@@ -205,7 +206,7 @@ pub async fn replace_nzb(
     };
     let source_of = usenet_source(&st, indexer, &token).await?.ok_or(ApiError::NOT_FOUND)?;
     let (ix, url, title) = source_of.clone();
-    let got = fetch_nzb(st.clone(), ix, url, title).await.map_err(|_| {
+    let got = fetch_nzb(&st, ix, url, title).await.map_err(|_| {
         ApiError::new(StatusCode::BAD_GATEWAY, "nzb_unreachable", "The indexer did not deliver a usable NZB.")
     })?;
     if !whole(&st, &source_of, &got.nzb).await {
@@ -216,7 +217,7 @@ pub async fn replace_nzb(
             "Your providers miss part of this release too. Pick another one.",
         ));
     }
-    let src = got.source.ok_or(ApiError::INTERNAL)?;
+    let src = got.source;
     let (key, sealing) = (Arc::clone(&st.key), Arc::clone(&src));
     let body_enc = tokio::task::spawn_blocking(move || source::seal_body(&key, &sealing.digest, &sealing.bytes))
         .await?
@@ -250,6 +251,64 @@ pub async fn replace_nzb(
     audit(&st.db, crate::now(), &p.actor(), "nzb_library.replace", Some(&id.to_string()), json!({})).await?;
     tracing::info!(entry = id, "a saved NZB was replaced");
     Ok(Json(entry_of(&st, id).await?))
+}
+
+/// The release token at the end of a row's download path.
+fn token_of(r: &Row) -> Option<&str> {
+    r.download.as_deref()?.rsplit('/').next().filter(|t| !t.is_empty())
+}
+
+/// The rows that are a release of the film or episode `want` (`suggest::item_key`), Usenet with a
+/// link, not in `skipped` and not a copy of one in `skipped_same`: the resolution `prefer` first,
+/// then the newest.
+fn matching(
+    rows: &[Row],
+    usenet: impl Fn(usize) -> bool,
+    want: &str,
+    skipped: &HashSet<u32>,
+    same_as_tried: &HashSet<u64>,
+    prefer: Option<u32>,
+) -> Vec<u32> {
+    let mut found: Vec<u32> = rows
+        .iter()
+        .enumerate()
+        .filter(|(i, r)| {
+            let i = *i as u32;
+            !skipped.contains(&i)
+                && !same_as_tried.contains(&r.same)
+                && usenet(r.indexer)
+                && token_of(r).is_some()
+                && crate::suggest::item_key(&r.title).as_deref() == Some(want)
+        })
+        .map(|(i, _)| i as u32)
+        .collect();
+    found.sort_by_key(|&i| {
+        let r = &rows[i as usize];
+        (prefer.is_some() && r.parsed.resolution != prefer, std::cmp::Reverse(r.published.unwrap_or(0)), i)
+    });
+    found
+}
+
+/// Whether the providers have the release's articles, as far as a sample tells. A release that
+/// cannot be checked counts as whole: the stream then finds out.
+async fn whole(st: &AppState, source: &Source, nzb: &crate::usenet::nzb::Nzb) -> bool {
+    let key = super::torznab::file_key(source.0.id, &source.1);
+    let now = crate::now();
+    if let Some(v) = st.indexers.verdicts.get(&key, now) {
+        return v != complete::Verdict::Incomplete;
+    }
+    let Some(providers) = super::usenet::provider_configs(st).await else { return true };
+    let Ok(fetcher) = st.streams.fetcher(&providers).await else { return true };
+    let o = complete::check(&fetcher, &complete::plan(nzb), complete::BUDGET).await;
+    st.indexers.verdicts.put(key, o.verdict, now);
+    tracing::debug!(
+        indexer = source.0.id,
+        verdict = o.verdict.as_str(),
+        asked = o.asked,
+        missing = o.missing,
+        "another copy checked"
+    );
+    o.verdict != complete::Verdict::Incomplete
 }
 
 #[cfg(test)]

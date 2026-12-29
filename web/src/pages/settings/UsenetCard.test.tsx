@@ -300,7 +300,7 @@ describe("Usenet providers card", () => {
     expect(await screen.findByText("Could not load the conversion setting")).toBeTruthy();
   });
 
-  it("lists the providers with their role and state, and the connection guide", async () => {
+  it("lists the providers with their role and state", async () => {
     server();
     renderPage(<UsenetCard />);
     const table = await screen.findByRole("table", { name: "Usenet providers" });
@@ -311,12 +311,6 @@ describe("Usenet providers card", () => {
     expect(within(rows[2] as HTMLElement).getByText("Off")).toBeTruthy();
     // The password is not part of anything shown.
     expect(document.body.textContent).not.toMatch(/password":/);
-
-    const guide = await screen.findByRole("table", { name: "Connections per stream" });
-    expect(within(guide).getByText("4K remux")).toBeTruthy();
-    expect(within(guide).getByText("17–22")).toBeTruthy();
-    expect(screen.getByText(/30 connections/)).toBeTruthy();
-    expect(screen.getByText(/SABnzbd share your Usenet account/)).toBeTruthy();
   });
 
   it("says so when there is no provider", async () => {

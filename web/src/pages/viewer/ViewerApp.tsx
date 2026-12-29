@@ -21,6 +21,7 @@ import {
   Progress,
   ui,
 } from "../../components/ui";
+import { onServer } from "../nzb-library/keep";
 import {
   arrange,
   childrenOf,
@@ -108,8 +109,9 @@ export function ViewerLibrary() {
     setShown(TILES);
     setParams(id === null ? {} : { folder: String(id) });
   };
-  // A search looks everywhere; without one, the folder open now.
-  const found = arrange(entries.data, filter, "new").filter(
+  // Only what is on this server can be watched. A search looks everywhere; without one, the folder
+  // open now.
+  const found = arrange(entries.data.filter(onServer), filter, "new").filter(
     (e) => filter.trim() !== "" || !at || e.folder_id === at.id,
   );
   const inside = filter.trim() ? [] : childrenOf(all, at?.id ?? null);
@@ -153,7 +155,7 @@ export function ViewerLibrary() {
           <NoMatches onClear={() => setFilter("")} />
         ) : (
           <EmptyState title="Nothing to watch here yet">
-            An admin saves films and episodes to the library; they show up here.
+            An admin downloads films and episodes to this server; they show up here.
           </EmptyState>
         )
       ) : (

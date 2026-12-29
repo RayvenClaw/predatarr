@@ -150,7 +150,7 @@ async fn measure(name: &str, line: Line, connections: &[usize], post_release: im
     let rig = rig(line, connections);
     let nzb = post_release(&rig.news);
     let began = Instant::now();
-    let s = rig.sessions.create("viewer", 1, name, async move { Ok(nzb) }).expect("create");
+    let s = rig.sessions.create("viewer", name, async move { Ok(nzb) }).expect("create");
     let info = loop {
         let info = s.info();
         match info.phase {

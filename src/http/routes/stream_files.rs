@@ -45,7 +45,7 @@ fn view_error(e: ViewError) -> ApiError {
         ViewError::Incomplete => ApiError::new(
             StatusCode::BAD_GATEWAY,
             "incomplete",
-            "This file is incomplete on your Usenet providers. Try another result.",
+            "The copy of this file on this server is incomplete. Download another release.",
         ),
         ViewError::Damaged => ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -114,7 +114,7 @@ pub async fn play_file(
     Path((id, n)): Path<(String, usize)>,
 ) -> Result<Json<StreamInfo>, ApiError> {
     let session = session_of(&st, &p, &id).await?;
-    let sessions = st.streams.current().await.ok_or(ApiError::NOT_FOUND)?;
+    let sessions = st.streams.sessions();
     sessions.play(&session, n).map_err(|e| match e {
         PlayError::Missing => ApiError::NOT_FOUND,
         PlayError::NotVideo => ApiError::invalid("This file is not a video the player can open."),
@@ -142,7 +142,7 @@ pub async fn browse_files(
     Path(id): Path<String>,
 ) -> Result<Json<StreamInfo>, ApiError> {
     let session = session_of(&st, &p, &id).await?;
-    let sessions = st.streams.current().await.ok_or(ApiError::NOT_FOUND)?;
+    let sessions = st.streams.sessions();
     sessions.browse(&session).map_err(|e| match e {
         BrowseError::NotSettled => {
             ApiError::new(StatusCode::CONFLICT, "not_settled", "The files cannot be listed right now.")

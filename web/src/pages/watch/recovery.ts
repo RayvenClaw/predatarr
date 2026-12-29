@@ -5,7 +5,7 @@
  * then shows its error dialog over a film that stays stopped until the page is reloaded.
  *
  * Two layers:
- * - **Load policy.** Segment loads wait and retry for Usenet lengths of time (`usenetLoadPolicy`),
+ * - **Load policy.** Segment loads wait and retry for Usenet lengths of time (`patientLoadPolicy`),
  *   so a pause of a minute or two never reaches the fatal stage at all.
  * - **Recovery.** A fatal error that still comes is taken in hand (`Recovery`): a network error
  *   loads again at the current time after a growing pause, for as long as the stream lives; a media
@@ -74,7 +74,7 @@ const retry = (): RetryConfig => ({
  * hls.js load policies for Usenet: a segment can take tens of seconds to build from a slow or
  * pausing provider, so the first byte may take up to a minute and the whole load three.
  */
-export function usenetLoadPolicy(): {
+export function patientLoadPolicy(): {
   fragLoadPolicy: { default: LoaderConfig };
   playlistLoadPolicy: { default: LoaderConfig };
   manifestLoadPolicy: { default: LoaderConfig };

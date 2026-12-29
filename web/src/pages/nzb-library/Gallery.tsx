@@ -3,16 +3,16 @@
  * pictures, if it has any), more of them as the end comes near, and a viewer that shows all pictures
  * of one NZB together in a frame of a fixed size and steps from NZB to NZB without end (buttons,
  * arrow keys, a swipe on a phone, full screen where the browser allows it). The release can be
- * watched from there.
+ * downloaded to this server from there, and watched once it is.
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { api, unwrap } from "../../api/client";
 import { Button, buttonClass, ErrorText } from "../../components/ui";
 import { pictureUrl } from "../indexers/releaseImages";
 import { formatBytes, plural } from "../../lib/format";
-import { KEPT_NZBS_KEY, type Stored } from "./Find";
+import { entryFor, KEPT_NZBS_KEY, type Stored } from "./Find";
+import { keepOnServer, onItsWay, onServer } from "./keep";
 import { NZB_LIBRARY_KEY } from "./model";
 import s from "./NzbLibrary.module.css";
 
@@ -27,19 +27,14 @@ const SWIPE = 50;
 
 export function Gallery({
   found,
-  busyKey,
   at,
   setAt,
-  onWatch,
   onClose,
 }: {
   found: Stored[];
   /** The NZB open in the viewer, if any; kept by the dialog so it survives a visit to the player. */
   at: number | null;
   setAt: (n: number | null) => void;
-  /** The NZB whose stream is starting, if any. */
-  busyKey: string | null;
-  onWatch: (n: Stored) => void;
   /** Leaves the dialog (the viewer's own link to a library entry). */
   onClose: () => void;
 }) {
@@ -62,8 +57,6 @@ export function Gallery({
         found={found}
         at={at as number}
         setAt={setAt}
-        busyKey={busyKey}
-        onWatch={onWatch}
         onClose={onClose}
         onBack={() => {
           setShown((n) => Math.max(n, (Math.floor((at as number) / PAGE) + 1) * PAGE));
@@ -168,16 +161,12 @@ function Viewer({
   found,
   at,
   setAt,
-  busyKey,
-  onWatch,
   onClose,
   onBack,
 }: {
   found: Stored[];
   at: number;
   setAt: (n: number) => void;
-  busyKey: string | null;
-  onWatch: (n: Stored) => void;
   onClose: () => void;
   onBack: () => void;
 }) {
@@ -242,12 +231,15 @@ function Viewer({
   };
   const queryClient = useQueryClient();
   // The entry each NZB saved here became.
-  const saved = useRef(new Map<string, string>());
+  const [saved, setSaved] = useState<ReadonlyMap<string, string>>(new Map());
   const save = useMutation({
-    mutationFn: (key: string) =>
-      unwrap(api.POST("/api/v1/kept-nzbs/{key}/save", { params: { path: { key } } })),
-    onSuccess: async (entry, key) => {
-      saved.current.set(key, `l${entry.id}`);
+    mutationFn: async ({ n, keep }: { n: Stored; keep: boolean }) => {
+      const entry = await entryFor(n);
+      // Known even if the download is refused: the list then shows the entry in its place.
+      setSaved((m) => new Map(m).set(keyOf(n), `l${entry.id}`));
+      if (keep) await keepOnServer(entry);
+    },
+    onSettled: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY }),
         queryClient.invalidateQueries({ queryKey: KEPT_NZBS_KEY }),
@@ -262,14 +254,16 @@ function Viewer({
     const was = looked.current;
     looked.current = { at, key };
     if (was.at !== at || was.key === key) return;
-    const entry = saved.current.get(was.key);
+    const entry = saved.get(was.key);
     const place = (k: string | undefined) => found.findIndex((n) => keyOf(n) === k);
     const to = place(entry) >= 0 ? place(entry) : place(was.key);
     if (to >= 0) setAt(to);
-  }, [found, at, key, setAt]);
+  }, [found, at, key, setAt, saved]);
   // What saving came to belongs to the NZB it was pressed for, not to the next one looked at.
-  const mine = save.variables === key;
-  const watching = busyKey === (now.kind === "kept" ? now.kept.key : null);
+  const mine =
+    save.variables !== undefined &&
+    [keyOf(save.variables.n), saved.get(keyOf(save.variables.n))].includes(key);
+  const busy = (keep: boolean) => save.isPending && mine && save.variables?.keep === keep;
 
   return (
     <div ref={box} className={s.viewer} role="group" aria-label={`NZB ${at + 1} of ${count}`}>
@@ -282,7 +276,7 @@ function Viewer({
           </small>
         </span>
         <span className={s.viewerButtons}>
-          {now.kind === "library" ? (
+          {now.kind === "library" && onServer(now.entry) ? (
             <Link
               className={buttonClass("primary", "sm")}
               to={`/watch/library/${now.entry.id}`}
@@ -294,19 +288,19 @@ function Viewer({
             <Button
               variant="primary"
               size="sm"
-              busy={watching}
-              disabled={busyKey !== null}
-              onClick={() => onWatch(now)}
+              busy={busy(true)}
+              disabled={save.isPending || (now.kind === "library" && onItsWay(now.entry))}
+              onClick={() => save.mutate({ n: now, keep: true })}
             >
-              Watch
+              Download to this server
             </Button>
           )}
           {now.kind === "kept" && (
             <Button
               size="sm"
-              busy={save.isPending && mine}
+              busy={busy(false)}
               disabled={save.isPending}
-              onClick={() => save.mutate(now.kind === "kept" ? now.kept.key : "")}
+              onClick={() => save.mutate({ n: now, keep: false })}
             >
               Save to library
             </Button>

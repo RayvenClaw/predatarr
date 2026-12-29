@@ -129,7 +129,7 @@ function ready(over: Partial<Ready> = {}): Ready {
     subtitles: [],
     image_subtitles: [],
     chapters: [],
-    health: { verdict: "ok", missing: 0, sampled: 20, mbps: 12, bitrate_mbps: 3, slow: false },
+    health: { verdict: "ok", missing: 0, sampled: 20, bitrate_mbps: 3 },
     video_converted: false,
     previews: false,
     missing_articles: 0,
@@ -501,31 +501,9 @@ describe("sameCaption", () => {
 });
 
 describe("status, position and lock screen", () => {
-  it("says why it waits when Usenet asked to try later", () => {
-    player.set({ playback: { paused: false, waiting: true } });
-    render(
-      <Player
-        id="s1"
-        ready={ready()}
-        initialAudio={0}
-        startAt={0}
-        waitNote="Usenet asked predatarr to try later."
-      />,
-    );
-    expect(screen.getByRole("status").textContent).toBe(
-      "Waiting for Usenet…Usenet asked predatarr to try later.",
-    );
-  });
-
-  it("says it is waiting for Usenet while the picture stalls", () => {
+  it("says it is loading while the picture stalls", () => {
     player.set({ playback: { paused: false, waiting: true } });
     setup();
-    expect(screen.getByRole("status").textContent).toBe("Waiting for Usenet…");
-  });
-
-  it("does not blame Usenet while a saved film loads from this server", () => {
-    player.set({ playback: { paused: false, waiting: true } });
-    render(<Player id="s1" ready={ready()} initialAudio={0} startAt={0} fromDisk />);
     expect(screen.getByRole("status").textContent).toBe("Loading from this server…");
   });
 

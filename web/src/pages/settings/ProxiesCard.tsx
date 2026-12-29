@@ -589,7 +589,7 @@ function UsenetProxy() {
     <>
       <ProxyPicker
         legend="Usenet traffic"
-        hint="Every stream and video download reads from your providers through this proxy, and fetches its NZB through it when the indexer has no proxy of its own. If the proxy is down, they fail: they never go direct. Changing it stops running streams."
+        hint="Every download and check reads from your providers through this proxy, and fetches its NZB through it when the indexer has no proxy of its own. If the proxy is down, they fail: they never go direct. Changing it stops running streams."
         value={q.data.proxy_id ?? null}
         disabled={save.isPending}
         onChange={(id) => save.mutate(id)}

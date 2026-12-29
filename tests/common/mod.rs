@@ -51,6 +51,35 @@ pub async fn app_on_disk(env: &[(&str, &str)], dir: &std::path::Path) -> TestApp
     TestApp { router: http::router(state.clone(), None), state }
 }
 
+/// Lets `app` download library entries to this server, into `PREDATARR_OFFLINE_DIR`.
+pub fn run_downloads(app: &TestApp) {
+    app.state.offline.set_min_free(0); // CI's /tmp is smaller than what the server keeps free
+    http::routes::nzb_offline::spawn_worker(app.state.clone());
+}
+
+/// Downloads a library entry to this server, unless all of it is there, and returns its `offline`.
+pub async fn keep_on_server(app: &TestApp, cookie: &str, entry: i64) -> Value {
+    let copy = async || {
+        let listed = app.send(get("/api/v1/nzb-library").cookie(cookie)).await;
+        listed.body.as_array().unwrap().iter().find(|e| e["id"] == entry).unwrap()["offline"].clone()
+    };
+    let there = copy().await;
+    if there["state"] == "done" && there["missing"] == 0 {
+        return there;
+    }
+    let keep = req(Method::PUT, &format!("/api/v1/nzb-library/{entry}/offline")).cookie(cookie);
+    let kept = app.send(keep).await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.raw);
+    for _ in 0..2400 {
+        let now = copy().await;
+        if matches!(now["state"].as_str(), Some("done" | "failed")) {
+            return now;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("the copy on this server did not finish");
+}
+
 pub async fn app_with_user(env: &[(&str, &str)]) -> TestApp {
     let app = app(env).await;
     app.add_user("admin", PASSWORD).await;

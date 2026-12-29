@@ -16,19 +16,18 @@ use serde_json::json;
 use url::Url;
 use utoipa::ToSchema;
 
+use super::nzb_add::{fetch_nzb, save_source};
 use super::nzb_library::{name_from_title, open};
-use super::stream::fetch_nzb;
 use super::torznab::served;
 use super::valid_id;
 use crate::db::auth::audit;
 use crate::db::download_client::{self as db, ClientRow, NewClient, secret_aad};
-use crate::db::nzb_library::{self as lib, Inserted, NewEntry};
+use crate::db::nzb_library::{self as lib};
 use crate::db::proxies;
 use crate::http::auth::{PeerIp, Principal};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::proxy::Endpoint;
 use crate::sendto::{self, Kind, Target};
-use crate::stream::source::{self, NzbSource};
 use crate::usenet::nzb::{self, Password};
 
 const MAX_CLIENTS: i64 = 5;
@@ -596,11 +595,11 @@ pub async fn send_found_release(
     if ix.protocol != "usenet" {
         return Err(bad("Only Usenet releases can be sent."));
     }
-    let fetched = match fetch_nzb(st.clone(), ix, link.url, link.title).await {
+    let fetched = match fetch_nzb(&st, ix, link.url, link.title).await {
         Ok(f) => f,
         Err(e) => return Ok(Json(SendResult::failed("fetch_failed", &e.message))),
     };
-    let src = fetched.source.ok_or(ApiError::INTERNAL)?;
+    let src = fetched.source;
     let result = match &target {
         Prepared::Client(..) => {
             let title = name_from_title(src.title.as_deref());
@@ -612,16 +611,7 @@ pub async fn send_found_release(
             deliver(&st, target, release, None).await?
         }
         Prepared::Arr { .. } => {
-            let entry = match save_source(&st, &src).await? {
-                Some(entry) => entry,
-                None => {
-                    return Err(ApiError::new(
-                        StatusCode::CONFLICT,
-                        "library_full",
-                        "The NZB library is full. Delete some entries first.",
-                    ));
-                }
-            };
+            let (entry, _) = save_source(&st, &src).await?;
             let title = name_from_title(src.title.as_deref());
             let release = Release {
                 title: keyed_title(&title, src.title_password.as_ref()),
@@ -636,39 +626,6 @@ pub async fn send_found_release(
     };
     record(&st, &p, "search.send", &body.target, &result, result.entry_id).await?;
     Ok(Json(result))
-}
-
-/// Keeps a fetched NZB in the library, as Save NZB does; `None` when the library is full.
-async fn save_source(st: &AppState, src: &Arc<NzbSource>) -> Result<Option<i64>, ApiError> {
-    if let Some(saved) = lib::id_of(&st.db, &src.digest).await? {
-        return Ok(Some(saved));
-    }
-    let (key, sealing) = (Arc::clone(&st.key), Arc::clone(src));
-    let body_enc = tokio::task::spawn_blocking(move || source::seal_body(&key, &sealing.digest, &sealing.bytes))
-        .await?
-        .ok_or(ApiError::INTERNAL)?;
-    let password_enc = src.title_password.as_ref().map(|pw| source::seal_password(&st.key, &src.digest, pw));
-    let name = name_from_title(src.title.as_deref());
-    let new = NewEntry {
-        name: &name,
-        indexer: src.indexer.as_deref(),
-        digest: &src.digest,
-        files: i64::try_from(src.files).unwrap_or(i64::MAX),
-        posted_bytes: i64::try_from(src.posted_bytes).unwrap_or(i64::MAX),
-        nzb_bytes: i64::try_from(src.bytes.len()).unwrap_or(i64::MAX),
-        password_enc: password_enc.as_deref(),
-        body_enc: &body_enc,
-    };
-    match lib::insert(&st.db, &new, crate::now()).await? {
-        Inserted::New(entry) => {
-            if let Some(at) = nzb::oldest_post_date(&src.bytes, crate::now()) {
-                lib::set_posted_at(&st.db, entry, at).await?;
-            }
-            Ok(Some(entry))
-        }
-        Inserted::Existing(entry) => Ok(Some(entry)),
-        Inserted::Full => Ok(None),
-    }
 }
 
 /// A target that passed its checks, before anything is sent.

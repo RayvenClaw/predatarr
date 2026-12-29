@@ -145,7 +145,7 @@ function results(over: Partial<SearchResults> = {}): SearchResults {
 interface Server {
   status: () => SearchStatus | Reply;
   page: (params: Record<string, string>) => SearchResults | Reply;
-  stream?: Reply;
+  add?: Reply;
 }
 
 const isReply = (v: unknown): v is Reply => typeof v === "object" && v !== null && "status" in v;
@@ -175,7 +175,8 @@ function routes(server: Server) {
     },
     "DELETE /search/{id}": { status: 204 },
     "POST /search/{id}/stop": () => ({ status: 200, body: status({ state: "cancelled" }) }),
-    "POST /stream": server.stream ?? { status: 200, body: { id: "s1", phase: "fetching_nzb" } },
+    "POST /nzb-library": server.add ?? { status: 201, body: { id: 7, offline: null } },
+    "PUT /nzb-library/{id}/offline": { status: 200, body: { id: 7 } },
   };
 }
 
@@ -1035,14 +1036,14 @@ describe("the columns", () => {
     });
     const table = await startSearch();
     const named = [
-      within(table).getByRole("button", { name: /^Play Some/ }),
+      within(table).getByRole("button", { name: /^Download Some.* to this server$/ }),
       within(table).getByRole("link", { name: /^Download Some/ }),
       within(table).getByRole("link", { name: /^Magnet link for Some/ }),
       within(table).getByRole("link", { name: /^Details of Some/ }),
     ];
     expect(named.map((el) => el.getAttribute("title"))).toEqual([
-      "Play",
-      "Download",
+      "Download to this server, to watch it from the NZB library",
+      "Download the NZB file",
       "Magnet link",
       "Details",
     ]);
@@ -1127,7 +1128,7 @@ describe("the columns", () => {
 
 // ---- playing ----------------------------------------------------------------------------------
 
-describe("playing a Usenet release", () => {
+describe("downloading a Usenet release to this server", () => {
   const torrent = () =>
     release({
       id: 2,
@@ -1138,20 +1139,24 @@ describe("playing a Usenet release", () => {
       download: "/api/v1/search/download/2/ffee",
     });
 
-  it("starts the stream with the release token and opens the watch page", async () => {
+  it("saves the release and queues its download, and plays nothing", async () => {
     const { api } = serve({ page: () => results({ releases: [release(), torrent()] }) });
     const table = await startSearch();
-    expect(within(table).getAllByRole("button", { name: /^Play / })).toHaveLength(1);
-    fireEvent.click(within(table).getByRole("button", { name: /^Play Some\.Movie/ }));
-    await waitFor(() => expect(currentLocation()).toBe("/watch/s1"));
-    expect(api.find("POST", "/stream")[0]?.body).toEqual({
+    expect(within(table).queryByRole("button", { name: /^(Play|Watch) / })).toBeNull();
+    expect(within(table).getAllByRole("button", { name: / to this server$/ })).toHaveLength(1);
+    fireEvent.click(within(table).getByRole("button", { name: /^Download Some\.Movie/ }));
+    const link = await within(table).findByRole("link", { name: "Open the NZB library" });
+    expect(link.getAttribute("href")).toBe("/nzb-library");
+    expect(currentLocation()).toBe("/indexers/search");
+    expect(api.find("PUT", "/nzb-library/7/offline")).toHaveLength(1);
+    expect(api.find("POST", "/nzb-library")[0]?.body).toEqual({
       indexer: 1,
       token: "abcd",
       alternates: [],
     });
   });
 
-  it("lists a release on several indexers once, and the stream falls back to its copies", async () => {
+  it("lists a release on several indexers once, and saving it falls back to its copies", async () => {
     const merged = release({
       copies: [
         { id: 7, indexer_id: 3, indexer: "Other", download: "/api/v1/search/download/3/eeff" },
@@ -1163,25 +1168,27 @@ describe("playing a Usenet release", () => {
     const chip = within(table).getByText("on 3 indexers");
     expect(within(table).queryByText("Watched")).toBeNull();
     expect(chip.getAttribute("title")).toContain("Other, Third");
-    fireEvent.click(within(table).getByRole("button", { name: /^Play Some\.Movie/ }));
-    await waitFor(() => expect(currentLocation()).toBe("/watch/s1"));
-    expect(api.find("POST", "/stream")[0]?.body).toEqual({
+    fireEvent.click(within(table).getByRole("button", { name: /^Download Some\.Movie/ }));
+    await within(table).findByRole("link", { name: "Open the NZB library" });
+    expect(api.find("POST", "/nzb-library")[0]?.body).toEqual({
       indexer: 1,
       token: "abcd",
       alternates: [{ indexer: 3, token: "eeff" }],
     });
   });
 
-  it("shows why a stream could not start and stays on the search", async () => {
+  it("shows why a release could not be saved", async () => {
     serve({
-      stream: {
-        status: 400,
-        body: apiError("invalid_request", "Set up a Usenet provider in the settings first."),
+      add: {
+        status: 409,
+        body: apiError("library_full", "The NZB library is full."),
       },
     });
     const table = await startSearch();
-    fireEvent.click(within(table).getAllByRole("button", { name: /^Play / })[0] as HTMLElement);
-    expect(await screen.findByText("Set up a Usenet provider in the settings first.")).toBeTruthy();
+    fireEvent.click(
+      within(table).getAllByRole("button", { name: / to this server$/ })[0] as HTMLElement,
+    );
+    expect(await screen.findByText("The NZB library is full.")).toBeTruthy();
     expect(currentLocation()).toBe("/indexers/search");
   });
 });
@@ -1208,7 +1215,7 @@ describe("coming back to the search", () => {
     );
     const expected = lastParams(api);
 
-    // Leave (open a stream, visit another page) and come back.
+    // Leave (visit another page) and come back.
     first.unmount();
     renderSearch();
     expect(queryBox().value).toBe("some movie");

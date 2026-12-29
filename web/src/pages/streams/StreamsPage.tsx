@@ -26,7 +26,7 @@ type Provider = Schemas["ProviderStatus"];
 const POLL_MS = 5_000;
 
 const PHASE: Record<string, string> = {
-  fetching_nzb: "Getting the release file",
+  fetching_nzb: "Opening the entry",
   probing: "Reading the release",
   checking: "Checking the articles",
   opening: "Opening the video",
@@ -38,7 +38,7 @@ const PHASE: Record<string, string> = {
 const ENDED_BY: Record<string, string> = {
   stopped: "Stopped",
   idle: "Left idle",
-  settings_changed: "Provider settings changed",
+  copy_removed: "Its copy was removed from this server",
   access_ended: "Its user or API key lost access",
   retried: "Started again",
   left: "Page closed",
@@ -57,13 +57,6 @@ const PACKING: Record<string, string> = {
   rar: "RAR",
   "7z": "7z",
   zip: "ZIP",
-};
-
-/** Where a stream's articles are read from, by `on_disk`. */
-const SOURCE: Record<string, string> = {
-  all: "This server",
-  part: "This server and Usenet",
-  none: "Usenet",
 };
 
 function ProviderState({ p }: { p: Provider }) {
@@ -97,15 +90,15 @@ function Providers({ status }: { status: Status }) {
         <h2 className={cx(ui.cardTitle, ui.flush)}>Usenet providers</h2>
         {!status.built ? (
           <EmptyState title="No connections yet">
-            They are set up by the first stream. Providers are under{" "}
+            They are set up by the first download or check. Providers are under{" "}
             <Link to="/settings/connections">Settings</Link>.
           </EmptyState>
         ) : (
           <>
             {!status.matches_settings && (
               <p className={cx(ui.hint, ui.flush)}>
-                The provider settings changed since these connections were made. The next stream
-                uses the new ones.
+                The provider settings changed since these connections were made. The next download
+                or check uses the new ones.
               </p>
             )}
             {/* Ten columns are wider than the card on a laptop: the table scrolls inside it. */}
@@ -241,7 +234,6 @@ function Common({ r }: { r: Row }) {
   return (
     <>
       <td>{r.packing ? (PACKING[r.packing] ?? r.packing) : "Not read"}</td>
-      <td>{r.on_disk ? (SOURCE[r.on_disk] ?? r.on_disk) : "Not known yet"}</td>
       <td>{health ? <Chip tone={health.tone}>{health.label}</Chip> : "Not checked"}</td>
       <td className={ui.num}>{formatBytes(r.bytes_read)}</td>
     </>
@@ -265,7 +257,6 @@ function Running({ rows }: { rows: Row[] }) {
                   <th scope="col" className={s.nowrap}>
                     Posted as
                   </th>
-                  <th scope="col">Streamed from</th>
                   <th scope="col">Articles</th>
                   <th scope="col" className={ui.num}>
                     Read
@@ -319,7 +310,6 @@ function Ended({ rows }: { rows: Row[] }) {
                   <th scope="col" className={s.nowrap}>
                     Posted as
                   </th>
-                  <th scope="col">Streamed from</th>
                   <th scope="col">Articles</th>
                   <th scope="col" className={ui.num}>
                     Read

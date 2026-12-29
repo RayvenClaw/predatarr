@@ -1,8 +1,10 @@
-//! The one place that owns the live session registry. It is built from the configured providers and
-//! rebuilt when they change; a rebuild ends the streams running on the old settings, so the limits
-//! cannot be exceeded by two registries and no stream keeps using a provider that was removed.
+//! The one place that owns the running streams and the connections to the Usenet providers, which have
+//! nothing to do with each other: a stream reads the offline copies on this server and its fetcher has
+//! no provider to ask, while downloads and checks use a fetcher of their own, rebuilt when the
+//! provider settings change.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::hash::Sha256;
 use tokio::sync::Mutex;
@@ -25,15 +27,12 @@ pub enum HubError {
     Unusable,
 }
 
+/// The connections to the providers.
 struct Built {
     fingerprint: [u8; 32],
-    sessions: Arc<Sessions<TlsDialer>>,
-    /// The fetcher the sessions use, for checks that ask the same providers (indexer-proxy spec §5.8).
     fetcher: Arc<Fetcher<TlsDialer>>,
     /// The providers it was built from, in the order they are asked.
     names: Vec<String>,
-    /// Some provider can be asked. Without one only what is saved on this server plays.
-    usable: bool,
     built_at: i64,
 }
 
@@ -43,18 +42,22 @@ pub struct Hub {
     /// The cap on what is served to players and downloads (docs/specs/streaming.md §36).
     serve: crate::usenet::throttle::Throttle,
     built: Mutex<Option<Built>>,
+    /// The streams. Their fetcher is built without providers, so nothing is ever played from Usenet.
+    sessions: std::sync::OnceLock<Arc<Sessions<TlsDialer>>>,
+    /// The cap on what is downloaded from the providers, bytes per second; 0 = none.
+    download_rate: AtomicU64,
     /// Where the providers' counted bytes are kept (docs/specs/streaming.md §37).
     store: std::sync::OnceLock<sqlx::SqlitePool>,
-    /// The offline copies every fetcher reads first.
+    /// The offline copies the streams read.
     local: std::sync::OnceLock<Arc<dyn LocalArticles>>,
-    /// Ended sessions; it outlives a rebuild of the registry.
+    /// Ended sessions.
     history: Arc<History>,
 }
 
 /// The hub as the AI API shows it.
 #[derive(Debug, Serialize)]
 pub struct HubDiag {
-    /// Whether a registry exists (it is built on the first start, from the enabled providers).
+    /// Whether the provider connections are set up (on the first download or check).
     pub built: bool,
     pub built_at: Option<i64>,
     pub providers: Vec<String>,
@@ -77,7 +80,7 @@ pub struct LimitsDiag {
 }
 
 /// A digest of everything about the providers that matters to a connection. The password is part
-/// of it so a changed password rebuilds the registry; the digest itself is never shown.
+/// of it so a changed password rebuilds the connections; the digest itself is never shown.
 fn fingerprint(providers: &[ProviderConfig]) -> [u8; 32] {
     let mut h = Sha256::new();
     for p in providers {
@@ -118,94 +121,87 @@ impl Hub {
             fetch,
             serve: crate::usenet::throttle::Throttle::new(),
             built: Mutex::new(None),
+            sessions: std::sync::OnceLock::new(),
+            download_rate: AtomicU64::new(0),
             store: std::sync::OnceLock::new(),
             local: std::sync::OnceLock::new(),
             history: Arc::new(History::default()),
         })
     }
 
-    /// The session registry for `providers`, built or rebuilt as needed.
-    pub async fn sessions(&self, providers: &[ProviderConfig]) -> Result<Arc<Sessions<TlsDialer>>, HubError> {
-        self.registry(providers, false).await
+    /// The streams. Everything they read is an offline copy on this server.
+    pub fn sessions(&self) -> &Arc<Sessions<TlsDialer>> {
+        self.sessions.get_or_init(|| {
+            let (fetcher, _) = build_fetcher(&[], self.fetch);
+            if let Some(local) = self.local.get() {
+                fetcher.set_local(Arc::clone(local));
+            }
+            let sessions = Sessions::new(fetcher, self.limits, READAHEAD, Arc::clone(&self.history));
+            sessions.spawn_reaper();
+            sessions
+        })
     }
 
-    /// The session registry for a stream saved on this server: `providers` may be empty or unusable,
-    /// since it asks none of them.
-    pub async fn saved_sessions(&self, providers: &[ProviderConfig]) -> Result<Arc<Sessions<TlsDialer>>, HubError> {
-        self.registry(providers, true).await
-    }
-
-    async fn registry(&self, providers: &[ProviderConfig], saved: bool) -> Result<Arc<Sessions<TlsDialer>>, HubError> {
-        let lacking = if providers.is_empty() { HubError::NoProviders } else { HubError::Unusable };
+    /// The fetcher for `providers`, built or rebuilt as needed: for downloads, and for the checks
+    /// that ask the same providers through the same pools, proxies and breakers (indexer-proxy spec
+    /// §5.8).
+    pub async fn fetcher(&self, providers: &[ProviderConfig]) -> Result<Arc<Fetcher<TlsDialer>>, HubError> {
         let print = fingerprint(providers);
         let mut built = self.built.lock().await;
         if let Some(b) = built.as_ref()
             && b.fingerprint == print
         {
-            // The saved films playing on it go on: nothing about the providers changed.
-            if !b.usable && !saved {
-                return Err(lacking);
-            }
             for p in providers {
                 if let Some(q) = p.quota {
                     b.fetcher.reconfigure_quota(&p.name, q.limit_bytes, q.period_s);
                 }
             }
-            return Ok(Arc::clone(&b.sessions));
+            return Ok(Arc::clone(&b.fetcher));
         }
         let mut carried = Vec::new();
         if let Some(old) = built.take() {
-            old.sessions.stop_all("settings_changed");
             carried = old.fetcher.usage();
             self.save_usage(&old.fetcher);
         }
-        if providers.is_empty() && !saved {
-            return Err(lacking);
+        if providers.is_empty() {
+            return Err(HubError::NoProviders);
         }
         let (fetcher, errors) = build_fetcher(providers, self.fetch);
         fetcher.restore_usage(&carried);
-        if let Some(local) = self.local.get() {
-            fetcher.set_local(Arc::clone(local));
-        }
+        fetcher.throttle.set_rate(self.download_rate.load(Ordering::Relaxed));
         self.keep_usage(&fetcher);
         for (name, e) in &errors {
             tracing::warn!(provider = %name, error = %e, "usenet provider skipped");
         }
-        let usable = errors.len() < providers.len();
-        if !usable && !saved {
-            return Err(lacking);
+        if errors.len() >= providers.len() {
+            return Err(HubError::Unusable);
         }
-        let sessions = Sessions::new(Arc::clone(&fetcher), self.limits, READAHEAD, Arc::clone(&self.history));
-        sessions.spawn_reaper();
+        spawn_reaper(&fetcher);
         *built = Some(Built {
             fingerprint: print,
-            sessions: Arc::clone(&sessions),
-            fetcher,
+            fetcher: Arc::clone(&fetcher),
             names: providers.iter().map(|p| p.name.clone()).collect(),
-            usable,
             built_at: crate::now(),
         });
-        Ok(sessions)
+        Ok(fetcher)
     }
 
-    /// The fetcher behind the session registry for `providers` (built as for a stream), for a check
-    /// that asks the same providers through the same pools, proxies and breakers (indexer-proxy
-    /// spec §5.8).
-    pub async fn fetcher(&self, providers: &[ProviderConfig]) -> Result<Arc<Fetcher<TlsDialer>>, HubError> {
-        self.sessions(providers).await?;
-        let built = self.built.lock().await;
-        built.as_ref().map(|b| Arc::clone(&b.fetcher)).ok_or(HubError::Unusable)
+    /// Whether `fetcher` still belongs to the provider settings in force.
+    pub async fn in_use(&self, fetcher: &Arc<Fetcher<TlsDialer>>) -> bool {
+        self.built.lock().await.as_ref().is_some_and(|b| Arc::ptr_eq(&b.fetcher, fetcher))
     }
 
-    /// The registry as it is now, without building one.
-    pub async fn current(&self) -> Option<Arc<Sessions<TlsDialer>>> {
-        self.built.lock().await.as_ref().map(|b| Arc::clone(&b.sessions))
+    /// Caps what is downloaded from the providers, in bytes per second (0 = no cap).
+    pub async fn set_download_limit(&self, bytes_per_second: u64) {
+        self.download_rate.store(bytes_per_second, Ordering::Relaxed);
+        if let Some(b) = self.built.lock().await.as_ref() {
+            b.fetcher.throttle.set_rate(bytes_per_second);
+        }
     }
 
-    /// The registry, its providers, the fetcher's counters and the running sessions.
-    /// The providers' pools (breakers, counters) without the sessions; `None` before the registry exists.
+    /// The providers' pools (breakers, counters); `None` before the connections are set up.
     pub async fn provider_snapshots(&self) -> Option<Vec<crate::usenet::fetch::ProviderSnapshot>> {
-        self.built.lock().await.as_ref().map(|b| b.sessions.fetch_snapshot().providers)
+        self.built.lock().await.as_ref().map(|b| b.fetcher.snapshot().providers)
     }
 
     /// Where the offline copies are read from. Once, at start.
@@ -225,7 +221,7 @@ impl Hub {
         tokio::spawn(async move { write_usage(&db, usage).await });
     }
 
-    /// Stores the counts every minute for as long as the registry lives.
+    /// Stores the counts every minute for as long as the fetcher lives.
     fn keep_usage(&self, fetcher: &Arc<Fetcher<TlsDialer>>) {
         let Some(db) = self.store.get().cloned() else { return };
         if fetcher.usage().is_empty() {
@@ -248,44 +244,33 @@ impl Hub {
         &self.serve
     }
 
+    /// The provider connections with their counters, and the running streams.
     pub async fn diagnostics(&self) -> HubDiag {
-        let built = self.built.lock().await;
-        let l = built.as_ref().map_or(self.limits, |b| b.sessions.limits());
+        let l = self.sessions().limits();
         let limits = LimitsDiag {
             per_user: l.per_user,
             total: l.total,
             idle_s: l.idle.as_secs(),
             detach_grace_s: l.detach_grace.as_secs(),
             segment_cache_bytes: l.segment_cache,
-            download_bytes_per_s: built.as_ref().map_or(0, |b| b.fetcher.throttle.rate()),
+            download_bytes_per_s: self.download_rate.load(Ordering::Relaxed),
             serve_bytes_per_s: self.serve.rate(),
         };
-        let history_len = self.history.len();
-        match built.as_ref() {
-            Some(b) => HubDiag {
-                built: true,
-                built_at: Some(b.built_at),
-                providers: b.names.clone(),
-                limits,
-                fetch: Some(b.sessions.fetch_snapshot()),
-                sessions: b.sessions.diagnostics(),
-                history_len,
-            },
-            None => HubDiag {
-                built: false,
-                built_at: None,
-                providers: Vec::new(),
-                limits,
-                fetch: None,
-                sessions: Vec::new(),
-                history_len,
-            },
+        let built = self.built.lock().await;
+        HubDiag {
+            built: built.is_some(),
+            built_at: built.as_ref().map(|b| b.built_at),
+            providers: built.as_ref().map(|b| b.names.clone()).unwrap_or_default(),
+            limits,
+            fetch: built.as_ref().map(|b| b.fetcher.snapshot()),
+            sessions: self.sessions().diagnostics(),
+            history_len: self.history.len(),
         }
     }
 
     /// One running session in full.
-    pub async fn diagnose(&self, id: &str) -> Option<SessionDiag> {
-        self.built.lock().await.as_ref()?.sessions.diagnose(id)
+    pub fn diagnose(&self, id: &str) -> Option<SessionDiag> {
+        self.sessions().diagnose(id)
     }
 
     /// The sessions that ended, newest first.
@@ -298,19 +283,26 @@ impl Hub {
         self.history.map(f)
     }
 
-    /// Ends the streams of `owner` (a principal's `actor()`), and with them their cast links.
-    pub async fn stop_owner(&self, owner: &str) {
-        if let Some(sessions) = self.current().await {
-            sessions.stop_owner(owner);
-        }
-    }
-
-    /// Ends every stream (settings changed, shutdown).
-    pub async fn drop_all(&self) {
+    /// Drops the provider connections: the settings changed. The next download or check sets them up
+    /// again; streams use none and play on.
+    pub async fn drop_connections(&self) {
         if let Some(old) = self.built.lock().await.take() {
-            old.sessions.stop_all("settings_changed");
+            self.save_usage(&old.fetcher);
         }
     }
+}
+
+/// Closes idle connections every 15 seconds for as long as the fetcher lives.
+fn spawn_reaper(fetcher: &Arc<Fetcher<TlsDialer>>) {
+    let weak = Arc::downgrade(fetcher);
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(15));
+        loop {
+            tick.tick().await;
+            let Some(fetcher) = weak.upgrade() else { return };
+            fetcher.reap();
+        }
+    });
 }
 
 #[cfg(test)]
@@ -335,63 +327,48 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_registry_is_reused_until_a_provider_changes() {
+    async fn the_connections_are_reused_until_a_provider_changes() {
         let hub = Hub::new(Limits::default(), FetchConfig::default());
-        assert_eq!(hub.sessions(&[]).await.err(), Some(HubError::NoProviders));
-        assert!(hub.current().await.is_none());
+        assert_eq!(hub.fetcher(&[]).await.err(), Some(HubError::NoProviders));
 
-        let a = hub.sessions(&[provider("main", "pw")]).await.unwrap();
-        let b = hub.sessions(&[provider("main", "pw")]).await.unwrap();
-        assert!(Arc::ptr_eq(&a, &b), "same settings, same registry");
-        assert!(Arc::ptr_eq(&a, &hub.current().await.unwrap()));
+        let a = hub.fetcher(&[provider("main", "pw")]).await.unwrap();
+        let b = hub.fetcher(&[provider("main", "pw")]).await.unwrap();
+        assert!(Arc::ptr_eq(&a, &b), "same settings, same connections");
 
-        let c = hub.sessions(&[provider("main", "other")]).await.unwrap();
+        hub.set_download_limit(1_000).await;
+        assert_eq!(a.throttle.rate(), 1_000);
+        let c = hub.fetcher(&[provider("main", "other")]).await.unwrap();
         assert!(!Arc::ptr_eq(&a, &c), "a changed password rebuilds");
+        assert_eq!(c.throttle.rate(), 1_000, "the cap outlives a rebuild");
         let mut bigger = provider("main", "other");
         bigger.max_connections = 6;
-        assert!(!Arc::ptr_eq(&c, &hub.sessions(&[bigger]).await.unwrap()));
+        assert!(!Arc::ptr_eq(&c, &hub.fetcher(&[bigger]).await.unwrap()));
 
-        hub.drop_all().await;
-        assert!(hub.current().await.is_none());
+        hub.drop_connections().await;
+        assert!(hub.provider_snapshots().await.is_none());
     }
 
     #[tokio::test]
     async fn a_provider_that_cannot_be_used_is_reported_not_trusted() {
         let hub = Hub::new(Limits::default(), FetchConfig::default());
-        let mut bad = provider("broken", "pw");
-        bad.ca_pem = Some("not a certificate".into());
-        assert_eq!(hub.sessions(&[bad]).await.err(), Some(HubError::Unusable));
-        // One good provider is enough; the broken one is skipped.
-        let mut bad = provider("broken", "pw");
-        bad.ca_pem = Some("not a certificate".into());
-        assert!(hub.sessions(&[bad, provider("main", "pw")]).await.is_ok());
-    }
-
-    #[tokio::test]
-    async fn a_saved_film_needs_no_provider_and_outlives_who_asks_for_one() {
-        let hub = Hub::new(Limits::default(), FetchConfig::default());
-        let saved = hub.saved_sessions(&[]).await.unwrap();
-        // What needs a provider is still refused, and does not end the film.
-        assert_eq!(hub.sessions(&[]).await.err(), Some(HubError::NoProviders));
-        assert_eq!(hub.fetcher(&[]).await.err(), Some(HubError::NoProviders));
-        assert!(Arc::ptr_eq(&saved, &hub.saved_sessions(&[]).await.unwrap()));
-
-        // The same with a provider that cannot be used.
         let bad = || {
             let mut p = provider("broken", "pw");
             p.ca_pem = Some("not a certificate".into());
-            [p]
+            p
         };
-        let saved = hub.saved_sessions(&bad()).await.unwrap();
-        assert_eq!(hub.sessions(&bad()).await.err(), Some(HubError::Unusable));
-        assert!(Arc::ptr_eq(&saved, &hub.saved_sessions(&bad()).await.unwrap()));
+        assert_eq!(hub.fetcher(&[bad()]).await.err(), Some(HubError::Unusable));
+        // One good provider is enough; the broken one is skipped.
+        assert!(hub.fetcher(&[bad(), provider("main", "pw")]).await.is_ok());
+    }
 
-        // With a working one, everything shares one registry.
-        let all = hub.sessions(&[provider("main", "pw")]).await.unwrap();
-        assert!(Arc::ptr_eq(&all, &hub.saved_sessions(&[provider("main", "pw")]).await.unwrap()));
-        // Its removal ends the streams that used it.
-        assert_eq!(hub.sessions(&[]).await.err(), Some(HubError::NoProviders));
-        assert!(hub.current().await.is_none());
+    #[tokio::test]
+    async fn streams_have_no_provider_to_ask_whatever_the_settings_say() {
+        let hub = Hub::new(Limits::default(), FetchConfig::default());
+        hub.fetcher(&[provider("main", "pw")]).await.unwrap();
+        let streams = Arc::clone(hub.sessions());
+        assert!(streams.fetch_snapshot().providers.is_empty());
+        hub.drop_connections().await;
+        assert!(Arc::ptr_eq(&streams, hub.sessions()), "changed providers end no stream");
     }
 
     #[test]

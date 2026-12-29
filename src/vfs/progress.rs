@@ -24,8 +24,6 @@ pub enum Stage {
     Contents,
     /// The sample of articles asked about.
     Articles,
-    /// The test download.
-    Speed,
     /// The container's index.
     Index,
 }
@@ -39,7 +37,6 @@ impl Stage {
             Stage::Password => Some("password"),
             Stage::Contents => Some("contents"),
             Stage::Articles => Some("articles"),
-            Stage::Speed => Some("speed"),
             Stage::Index => Some("index"),
         }
     }
@@ -49,7 +46,7 @@ impl Stage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
 #[schema(as = StreamWork)]
 pub struct Work {
-    /// `files`, `volumes`, `password`, `contents`, `articles`, `speed` or `index`.
+    /// `files`, `volumes`, `password`, `contents`, `articles` or `index`.
     pub what: &'static str,
     pub done: u64,
     pub total: u64,

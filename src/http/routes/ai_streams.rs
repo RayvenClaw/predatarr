@@ -77,7 +77,7 @@ pub async fn stream_one(State(st): State<AppState>, Path(id): Path<String>) -> R
     if id.is_empty() || id.len() > 128 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err(ApiError::NOT_FOUND);
     }
-    if let Some(live) = st.streams.diagnose(&id).await {
+    if let Some(live) = st.streams.diagnose(&id) {
         return Ok(Json(json!({ "running": true, "untrusted_text": UNTRUSTED, "session": live })));
     }
     match st.streams.history().into_iter().find(|e| e["id"] == id.as_str()) {
@@ -90,7 +90,7 @@ pub async fn stream_one(State(st): State<AppState>, Path(id): Path<String>) -> R
 pub async fn streams_history(State(st): State<AppState>) -> Json<Value> {
     let history = st.streams.history();
     Json(json!({
-        "note": "In memory: only sessions since the last start. ended_by is stopped, idle, settings_changed or retried.",
+        "note": "In memory: only sessions since the last start. ended_by is stopped, idle, left, replaced, copy_removed, shutdown, access_ended or retried.",
         "untrusted_text": UNTRUSTED,
         "cap": HISTORY_CAP,
         "count": history.len(),

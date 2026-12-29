@@ -11,15 +11,14 @@ import {
   type ComponentProps,
   type MouseEvent,
 } from "react";
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { api, baseUrl, unwrap } from "../../api/client";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { api, ApiError, baseUrl, unwrap } from "../../api/client";
 import { useIsViewer } from "../../app/viewer";
 import {
   Alert,
   buttonClass,
   Button,
   Card,
-  Chip,
   EmptyState,
   ErrorState,
   ErrorText,
@@ -31,6 +30,7 @@ import {
 } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import { setPoster } from "../nzb-library/image";
+import { keepOnServer } from "../nzb-library/keep";
 import { libraryPlace, NZB_LIBRARY_KEY } from "../nzb-library/model";
 import { PosterThumb } from "../nzb-library/Poster";
 import {
@@ -46,12 +46,11 @@ import { LangSettings } from "./LangSettings";
 import { loadPrefs, preferredAudio } from "./langPrefs";
 import { useMomentJump } from "./moments";
 import { NextUp } from "./NextUp";
-import { loadOrigin, movedOn, saveOrigin, type Origin } from "./origin";
 import { SubtitleTuner } from "./SubtitleTuner";
 import { loadDelay, loadLook, saveDelay, saveLook, useSubtitleTuning } from "./subtitleTuning";
 import { carryOn, grabFrame, hold, showsFrame, type Frame } from "./frame";
 import { clock, fetchShared, loadPosition } from "./resume";
-import { fromDisk, waitNote, type Browser } from "./steps";
+import type { Browser } from "./steps";
 import { fetchPlayer, keepStarted } from "./start";
 
 import { StreamDetails, StreamSteps } from "./StreamSteps";
@@ -70,15 +69,11 @@ import s from "./Watch.module.css";
 // Requested as soon as this page loads, so it arrives while the stream is being prepared.
 fetchPlayer();
 
-/** Where the stream was started from: the library says so in the link it opens this page with. */
+/** Where leaving this page goes: the link it was opened with says so. */
 function useOrigin() {
   const [params] = useSearchParams();
-  const { pathname } = useLocation();
-  const library = params.get("from") === "library" || pathname.startsWith("/watch/library/");
-  if (params.get("from") === "moments") return { library: true, to: "/moments", name: "moments" };
-  return library
-    ? { library, to: libraryPlace(params.get("back")), name: "NZB library" }
-    : { library, to: "/indexers/search", name: "search" };
+  if (params.get("from") === "moments") return { to: "/moments", name: "moments" };
+  return { to: libraryPlace(params.get("back")), name: "NZB library" };
 }
 
 function BackLink({ label, onClick }: { label?: string; onClick?: (e: MouseEvent) => void }) {
@@ -87,39 +82,6 @@ function BackLink({ label, onClick }: { label?: string; onClick?: (e: MouseEvent
     <Link to={origin.to} className={buttonClass()} onClick={onClick}>
       {label ?? `Back to the ${origin.name}`}
     </Link>
-  );
-}
-
-/** Not a link once saved: leaving this page stops the film. */
-function SaveNzb({ info }: { info: StreamInfo }) {
-  const queryClient = useQueryClient();
-  const save = useMutation({
-    mutationFn: () =>
-      unwrap(api.POST("/api/v1/stream/{id}/save", { params: { path: { id: info.id } } })),
-    onSuccess: (entry) => {
-      queryClient.setQueryData<StreamInfo>(
-        streamKey(info.id),
-        (old) => old && { ...old, library_id: entry.id },
-      );
-      void queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY });
-    },
-  });
-  if (info.library_id !== null && info.library_id !== undefined) {
-    return (
-      <>
-        <Chip tone="ok">Saved to the NZB library</Chip>
-        {info.library_poster && <Chip tone="ok">Has a poster</Chip>}
-      </>
-    );
-  }
-  if (!info.saveable) return null;
-  return (
-    <>
-      {save.error && <ErrorText error={save.error} />}
-      <Button busy={save.isPending} onClick={() => save.mutate()}>
-        Save NZB
-      </Button>
-    </>
   );
 }
 
@@ -145,47 +107,38 @@ function BrowseFiles({ info }: { info: StreamInfo }) {
 /** A frame on its way to being a poster, and what taking it interrupted. */
 type Taken = Frame & { stopping: boolean; wasPlaying: boolean };
 
-/**
- * Asks whether this frame becomes the poster, showing it as the list will. A release not in the
- * library yet is saved with it: a poster needs an entry to belong to.
- */
+/** Asks whether this frame becomes the poster, showing it as the list will. */
 function FrameDialog({
   info,
+  entry,
   frame,
   onDone,
   onKeep,
   onStop,
 }: {
   info: StreamInfo;
+  /** The library entry the poster is for. */
+  entry: number;
   frame: Taken;
   onDone: () => void;
   onKeep: () => void;
   onStop: () => void;
 }) {
   const queryClient = useQueryClient();
-  const saved = info.library_id ?? null;
   const use = useMutation({
-    mutationFn: async () => {
-      const params = { params: { path: { id: info.id } } };
-      const id = saved ?? (await unwrap(api.POST("/api/v1/stream/{id}/save", params))).id;
-      await setPoster(id, frame.blob);
-      return id;
-    },
-    onSuccess: (id) => {
+    mutationFn: () => setPoster(entry, frame.blob),
+    onSuccess: () => {
       queryClient.setQueryData<StreamInfo>(
         streamKey(info.id),
-        (old) => old && { ...old, library_id: id, library_poster: true },
+        (old) => old && { ...old, library_poster: true },
       );
       void queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY });
       onDone();
     },
   });
-  const what =
-    saved === null
-      ? "The NZB is saved to the library along with it."
-      : info.library_poster
-        ? "It replaces the poster this release has."
-        : "The NZB library shows it beside this release.";
+  const what = info.library_poster
+    ? "It replaces the poster this release has."
+    : "The NZB library shows it beside this release.";
   return (
     <Modal
       open
@@ -239,11 +192,10 @@ function DownloadVideo({ info }: { info: StreamInfo }) {
 const NO_BROWSER = { checked: false, canPlay: false };
 
 function Preparing({ info }: { info: StreamInfo }) {
-  const { library } = useOrigin();
   return (
     <>
       <Card>
-        <StreamSteps info={info} library={library} browser={NO_BROWSER} />
+        <StreamSteps info={info} browser={NO_BROWSER} />
         <Loading label="Preparing the stream…" inline />
       </Card>
       <StreamDetails info={info} />
@@ -254,7 +206,7 @@ function Preparing({ info }: { info: StreamInfo }) {
 /** The server takes no longer one (MAX_PASSWORD_BYTES). */
 const PASSWORD_MAX = 256;
 
-/** An encrypted release the indexer had no key for: its owner may know the password. */
+/** An encrypted release that came without a key: whoever has it may know the password. */
 function PasswordForm({ info }: { info: StreamInfo }) {
   const queryClient = useQueryClient();
   const [password, setPassword] = useState("");
@@ -283,7 +235,7 @@ function PasswordForm({ info }: { info: StreamInfo }) {
       >
         <Field
           label="Password"
-          hint="It is not logged. Once it opens the release, it is kept with the release in the NZB library, if you save it there."
+          hint="It is not logged. Once it opens the release, it is kept with it in the NZB library."
         >
           {(p) => (
             <input
@@ -313,63 +265,16 @@ function PasswordForm({ info }: { info: StreamInfo }) {
   );
 }
 
-/**
- * "Try another copy" (§42): the next release of the same film or episode in the search this stream
- * came from, checked for completeness on the server, replaces this one.
- */
-function AnotherCopy({ info }: { info: StreamInfo }) {
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  const from = useMemo(() => loadOrigin(info.id), [info.id]);
-  const another = useMutation({
-    mutationFn: (o: Origin) =>
-      unwrap(
-        api.POST("/api/v1/stream/{id}/another", {
-          params: { path: { id: info.id } },
-          body: { search: o.search, row: o.row, tried: o.tried },
-        }),
-      ),
-    onSuccess: (out, o) => {
-      saveOrigin(out.stream.id, movedOn(o, out.row));
-      queryClient.setQueryData(streamKey(out.stream.id), out.stream);
-      void navigate(`/watch/${encodeURIComponent(out.stream.id)}`, { replace: true });
-    },
-  });
-  if (!from) return null;
-  return (
-    <>
-      <Button variant="primary" busy={another.isPending} onClick={() => another.mutate(from)}>
-        Try another copy
-      </Button>
-      {another.isPending && (
-        <p role="status" className={s.meta}>
-          Looking for another release of it and checking that your providers have it…
-        </p>
-      )}
-      {another.error && <ErrorText error={another.error} />}
-    </>
-  );
-}
-
 /** Why it failed, and the step it stopped in. The way back stays above the list. */
 function Failed({ info }: { info: StreamInfo }) {
-  const { library } = useOrigin();
   return (
     <>
-      <EmptyState
-        title="This release cannot be streamed"
-        action={
-          <div className={s.actions}>
-            {!library && <AnotherCopy info={info} />}
-            <BackLink />
-          </div>
-        }
-      >
+      <EmptyState title="This release cannot be played" action={<BackLink />}>
         {info.failure?.message ?? "It could not be prepared."}
       </EmptyState>
       <PasswordForm info={info} />
       <Card>
-        <StreamSteps info={info} library={library} browser={NO_BROWSER} />
+        <StreamSteps info={info} browser={NO_BROWSER} />
         {info.failure && <p className={s.meta}>Error code: {info.failure.code}</p>}
       </Card>
       <StreamDetails info={info} />
@@ -379,8 +284,7 @@ function Failed({ info }: { info: StreamInfo }) {
 
 /** Below the player: the steps fold away once the film can play. */
 function Below({ info, browser }: { info: StreamInfo; browser: Browser }) {
-  const { library } = useOrigin();
-  const steps = <StreamSteps info={info} library={library} browser={browser} />;
+  const steps = <StreamSteps info={info} browser={browser} />;
   return (
     <>
       {browser.canPlay ? (
@@ -405,14 +309,8 @@ function Banners({ info, ready }: { info: StreamInfo; ready: Ready }) {
     <div className={s.banners}>
       {h.verdict === "degraded" && (
         <p role="status" className={s.banner}>
-          Some articles are missing from your providers ({h.missing} of {h.sampled} checked); expect
-          short glitches.
-        </p>
-      )}
-      {h.slow && !fromDisk(info.progress) && (
-        <p role="status" className={s.banner}>
-          Your providers download at {h.mbps.toFixed(1)} MB/s but this video needs about{" "}
-          {h.bitrate_mbps.toFixed(1)} MB/s; expect stalls.
+          Some articles are missing from the copy on this server ({h.missing} of {h.sampled}{" "}
+          checked); expect short glitches.
         </p>
       )}
       {live.silent_audio_frames > 0 && (
@@ -424,7 +322,7 @@ function Banners({ info, ready }: { info: StreamInfo; ready: Ready }) {
       {gaps > 0 && (
         <p role="status" className={s.banner}>
           So far {live.missing_articles} articles were missing and {live.unavailable_articles} could
-          not be fetched ({formatBytes(live.gap_bytes)} skipped).
+          not be read ({formatBytes(live.gap_bytes)} skipped).
         </p>
       )}
     </div>
@@ -603,11 +501,8 @@ function Playable({
         trying={tryAs !== null}
         onCanPlay={onCanPlay}
         onVideo={onVideo}
-        onFrame={!viewer && (info.saveable || info.library_id != null) ? onFrame : undefined}
-        waitNote={waitNote(info)}
-        fromDisk={fromDisk(info.progress)}
+        onFrame={viewer ? undefined : onFrame}
         libraryId={info.library_id}
-        canMark={info.library_id != null || (!viewer && info.saveable)}
       />
       <NextUp info={info} video={video} />
       {(ready.subtitles.length > 0 || ownTracks) && (
@@ -666,8 +561,8 @@ export function WatchPage({
       setFrameError(e);
     }
   };
-  // Stopping an entry that has no poster yet is the moment to give it one. An entry with a poster,
-  // or a release not saved, leaves at once: trying out releases must not ask each time.
+  // Stopping an entry that has no poster yet is the moment to give it one. One with a poster leaves
+  // at once.
   const onStop = (e: MouseEvent) => {
     if (viewer || !video || info?.library_id == null) return;
     if (info.library_poster || !showsFrame(video)) return;
@@ -691,7 +586,7 @@ export function WatchPage({
   if (streamGone(q.error)) {
     body = (
       <EmptyState title="This stream has ended" action={<BackLink />}>
-        {`Streams stop after a few minutes without a viewer. Start it again from the ${origin.name}.`}
+        {`Streams stop after a few minutes without a viewer, or when the copy is removed from this server. Start it again from the ${origin.name}.`}
       </EmptyState>
     );
   } else if (q.error && !info) {
@@ -742,7 +637,6 @@ export function WatchPage({
           <>
             {info && <BrowseFiles info={info} />}
             {info && !viewer && <DownloadVideo info={info} />}
-            {info && !viewer && <SaveNzb info={info} />}
             <BackLink label="Stop and go back" onClick={onStop} />
           </>
         }
@@ -751,17 +645,18 @@ export function WatchPage({
         <Alert role="alert">
           <strong>The download stopped</strong>
           <span>
-            Your providers could not deliver part of this video, so the file is incomplete. Save the
-            NZB to fetch it with a downloader that can repair it.
+            The copy on this server lacks part of this video, so the file is incomplete. Get the NZB
+            file from the NZB library to fetch it with a downloader that can repair it.
           </span>
         </Alert>
       )}
       {jump.lost && <Alert>That moment is gone, or its video is no longer in this release.</Alert>}
       {frameError != null && <ErrorText error={frameError} />}
       {body}
-      {info && taken && (
+      {info?.library_id != null && taken && (
         <FrameDialog
           info={info}
+          entry={info.library_id}
           frame={taken}
           onDone={() => (taken.stopping ? leave() : setTaken(null))}
           onKeep={keep}
@@ -769,6 +664,35 @@ export function WatchPage({
         />
       )}
     </>
+  );
+}
+
+/** An entry that is not on this server: nothing plays straight from Usenet. */
+function NotHere({ entry }: { entry: number }) {
+  const viewer = useIsViewer();
+  const queryClient = useQueryClient();
+  const keep = useMutation({
+    mutationFn: () => keepOnServer({ id: entry }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY }),
+  });
+  return (
+    <EmptyState
+      title={keep.isSuccess ? "Downloading to this server" : "Not on this server"}
+      action={
+        <div className={s.actions}>
+          {!viewer && !keep.isSuccess && (
+            <Button variant="primary" busy={keep.isPending} onClick={() => keep.mutate()}>
+              Download to this server
+            </Button>
+          )}
+          <BackLink />
+        </div>
+      }
+    >
+      Only a release that was downloaded to this server can be watched. The NZB library shows how
+      far a download is.
+      <ErrorText error={keep.error} />
+    </EmptyState>
   );
 }
 
@@ -798,6 +722,14 @@ export function LibraryWatchPage({ supported }: { supported?: Supported }) {
     refetchOnReconnect: false,
   });
   if (start.data) return <WatchPage supported={supported} streamId={start.data.id} />;
+  if (start.error instanceof ApiError && start.error.code === "not_downloaded") {
+    return (
+      <>
+        <PageHeader title="Watch" />
+        <NotHere entry={number} />
+      </>
+    );
+  }
   if (number === 0 || start.error) {
     return (
       <>

@@ -5,7 +5,6 @@ import { ShownError } from "../../api/client";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import type { Ready, Supported } from "./codec";
-import { loadOrigin, saveOrigin } from "./origin";
 import { savePosition } from "./resume";
 import { progress } from "./steps.fixture";
 import type { StreamInfo } from "./stream";
@@ -103,7 +102,7 @@ function ready(over: Partial<Ready> = {}): Ready {
     ],
     image_subtitles: [],
     chapters: [],
-    health: { verdict: "ok", missing: 0, sampled: 20, mbps: 12, bitrate_mbps: 3, slow: false },
+    health: { verdict: "ok", missing: 0, sampled: 20, bitrate_mbps: 3 },
     video_converted: false,
     previews: false,
     missing_articles: 0,
@@ -123,7 +122,6 @@ const info = (
   phase,
   ready: r ?? null,
   failure: failure ?? null,
-  saveable: false,
   library_id: null,
   library_poster: false,
   file_name: null,
@@ -168,16 +166,10 @@ describe("preparing and failing", () => {
     const steps = await screen.findByRole("list", { name: "Getting the stream ready" });
     expect(
       within(steps)
-        .getByText(/Looking at the files on Usenet/)
+        .getByText(/Looking at the files on this server/)
         .closest("li")
         ?.getAttribute("aria-current"),
     ).toBe("step");
-    expect(
-      within(steps)
-        .getByText(/Getting the release file/)
-        .closest("li")
-        ?.getAttribute("data-state"),
-    ).toBe("done");
     expect(await player()).toBeTruthy();
   });
 
@@ -208,62 +200,15 @@ describe("preparing and failing", () => {
       info("failed", undefined, {
         code: "incomplete",
         message:
-          "The release is incomplete on your Usenet providers (3 of 8 checked articles are missing). Try another result.",
+          "The copy is incomplete (3 of 8 checked articles are missing). Download another release.",
       }),
     );
     expect(await screen.findByText(/3 of 8 checked articles are missing/)).toBeTruthy();
-    expect(screen.getByText("This release cannot be streamed")).toBeTruthy();
+    expect(screen.getByText("This release cannot be played")).toBeTruthy();
     expect(screen.getAllByRole("link", { name: /back/i })[0]?.getAttribute("href")).toBe(
-      "/indexers/search",
+      "/nzb-library",
     );
     expect(document.querySelector("video")).toBeNull();
-  });
-
-  it("tries another copy from the search the stream came from", async () => {
-    const search = "a".repeat(32);
-    saveOrigin("s1", { search, row: 4, tried: [1] });
-    const failed = info("failed", undefined, { code: "incomplete", message: "Gone." });
-    const next = { ...info("probing"), id: "s2" };
-    const api = mockApi({
-      "GET /stream/{id}": (_c, p) => ({ status: 200, body: p.id === "s2" ? next : failed }),
-      "DELETE /stream/{id}": { status: 204 },
-      "POST /stream/{id}/detach": { status: 204 },
-      "POST /stream/{id}/another": { status: 200, body: { stream: next, row: 9 } },
-    });
-    renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
-    await userEvent.click(await screen.findByRole("button", { name: "Try another copy" }));
-    await waitFor(() => expect(currentLocation()).toBe("/watch/s2"));
-    expect(api.find("POST", "/stream/s1/another")[0]?.body).toEqual({ search, row: 4, tried: [1] });
-    // The next one remembers both rows as tried.
-    expect(loadOrigin("s2")).toEqual({ search, row: 9, tried: [1, 4] });
-  });
-
-  it("offers no other copy for a stream not started from a search", async () => {
-    setup(info("failed", undefined, { code: "x", message: "No." }));
-    expect(await screen.findByText("This release cannot be streamed")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Try another copy" })).toBeNull();
-  });
-
-  it("says when no other copy could be found", async () => {
-    saveOrigin("s1", { search: "b".repeat(32), row: 0, tried: [] });
-    mockApi({
-      "GET /stream/{id}": {
-        status: 200,
-        body: info("failed", undefined, { code: "x", message: "No." }),
-      },
-      "DELETE /stream/{id}": { status: 204 },
-      "POST /stream/{id}/detach": { status: 204 },
-      "POST /stream/{id}/another": {
-        status: 404,
-        body: apiError(
-          "no_other_copy",
-          "No other copy of this film or episode in the search could be streamed.",
-        ),
-      },
-    });
-    renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
-    await userEvent.click(await screen.findByRole("button", { name: "Try another copy" }));
-    expect(await screen.findByText(/No other copy of this film or episode/)).toBeTruthy();
   });
 
   it("shows where a failed stream stopped, what it found and the code", async () => {
@@ -272,7 +217,6 @@ describe("preparing and failing", () => {
       file_name: "Film.mkv",
       progress: progress({
         timeline: [
-          { phase: "fetching_nzb", at_ms: 0 },
           { phase: "probing", at_ms: 300 },
           { phase: "checking", at_ms: 900 },
           { phase: "opening", at_ms: 1_000 },
@@ -310,45 +254,13 @@ describe("preparing and failing", () => {
       progress: progress({
         quiet_ms: 30_000,
         work: { what: "files", done: 3, total: 12 },
-        providers: [
-          {
-            name: "news",
-            in_use: 0,
-            max_connections: 20,
-            breaker: "open",
-            retry_in_ms: 4_000,
-            dials_failed: 5,
-          },
-        ],
       }),
     });
     expect(await screen.findByText(/File 3 of 12/)).toBeTruthy();
     expect(screen.getByText(/Nothing has moved for 30 s/).textContent).toContain(
-      "providers are not answering",
+      "Waiting for this server's disk",
     );
-    expect(
-      screen.getByText(/0 of 20 connections in use \(whole server\), not answering/),
-    ).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Film.mkv" })).toBeTruthy();
-  });
-
-  it("says a saved film plays from this server, and leaves the providers out", async () => {
-    setup({
-      ...info("ready", ready()),
-      progress: progress({
-        on_disk: "all",
-        nzb: { files: 1, articles: 10, encoded_bytes: 1 },
-        checked: { verdict: "ok", missing: 0, sampled: 10, mbps: 12 },
-        providers: [
-          { name: "news", in_use: 8, max_connections: 20, breaker: "closed", dials_failed: 0 },
-        ],
-      }),
-    });
-    await player();
-    expect(screen.getByText("About this stream, from this server")).toBeTruthy();
-    expect(screen.getByText("This server's disk, nothing from Usenet")).toBeTruthy();
-    expect(screen.queryByText("Provider news")).toBeNull();
-    expect(screen.queryByText("Download speed")).toBeNull();
   });
 
   it("folds the steps away once the film can play, and tells the file's details", async () => {
@@ -382,54 +294,6 @@ describe("preparing and failing", () => {
     expect(screen.getByText("English · ENG")).toBeTruthy();
   });
 
-  it("saves the NZB once it arrived, whatever became of the stream, and says so", async () => {
-    const user = userEvent.setup();
-    const api = mockApi({
-      "GET /stream/{id}": {
-        status: 200,
-        body: {
-          ...info("failed", undefined, { code: "unsupported", message: "No." }),
-          saveable: true,
-        },
-      },
-      "DELETE /stream/{id}": { status: 204 },
-      "POST /stream/{id}/save": { status: 201, body: { id: 7 } },
-    });
-    renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
-    await user.click(await screen.findByRole("button", { name: "Save NZB" }));
-    expect(await screen.findByText("Saved to the NZB library")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Save NZB" })).toBeNull();
-    expect(api.find("POST", "/stream/s1/save")).toHaveLength(1);
-  });
-
-  it("offers no save before the NZB is there", async () => {
-    setup(info("fetching_nzb"));
-    await screen.findByRole("list", { name: "Getting the stream ready" });
-    expect(screen.queryByRole("button", { name: "Save NZB" })).toBeNull();
-  });
-
-  it("shows an entry that is already saved, and why a save failed", async () => {
-    const user = userEvent.setup();
-    setup({ ...info("ready", ready()), saveable: true, library_id: 3 });
-    expect(await screen.findByText("Saved to the NZB library")).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /Saved/ })).toBeNull();
-    cleanup();
-
-    mockApi({
-      "GET /stream/{id}": { status: 200, body: { ...info("probing"), saveable: true } },
-      "DELETE /stream/{id}": { status: 204 },
-      "POST /stream/{id}/save": {
-        status: 409,
-        body: {
-          error: { code: "library_full", message: "The NZB library is full.", request_id: "r" },
-        },
-      },
-    });
-    renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
-    await user.click(await screen.findByRole("button", { name: "Save NZB" }));
-    expect(await screen.findByText(/The NZB library is full/)).toBeTruthy();
-  });
-
   describe("a frame as the poster", () => {
     const frame = { blob: new Blob([new Uint8Array([0xab])]), url: "data:image/webp;base64,qw==" };
     const running = () => ({
@@ -452,7 +316,6 @@ describe("preparing and failing", () => {
       const api = mockApi({
         "GET /stream/{id}": { status: 200, body: { ...info("ready", ready()), ...over } },
         "DELETE /stream/{id}": { status: 204 },
-        "POST /stream/{id}/save": { status: 201, body: { id: 7 } },
         "PUT /nzb-library/{id}/poster": { status: 200, body: { id: 7 } },
         ...routes,
       });
@@ -475,7 +338,6 @@ describe("preparing and failing", () => {
       await user.click(within(dialog).getByRole("button", { name: "Use as poster and stop" }));
       await waitFor(() => expect(currentLocation()).toBe("/nzb-library"));
       expect(api.find("PUT", "/nzb-library/3/poster")[0]?.body).toEqual({ data: "ab" });
-      expect(api.find("POST", "/stream/s1/save")).toHaveLength(0);
     });
 
     it("can stop without one, or go on watching where it was", async () => {
@@ -499,37 +361,23 @@ describe("preparing and failing", () => {
       expect(film.grab).not.toHaveBeenCalled();
       cleanup();
 
-      // Trying out releases from the search must not ask each time.
-      await watching({ saveable: true });
-      await user.click(stop());
-      await waitFor(() => expect(currentLocation()).toBe("/nzb-library"));
-      expect(screen.queryByRole("dialog")).toBeNull();
-      cleanup();
-
       const blackout = await watching({ library_id: 3 });
       film.grab.mockRejectedValue(new Error("black"));
       await blackout.user.click(stop());
       await waitFor(() => expect(currentLocation()).toBe("/nzb-library"));
     });
 
-    it("takes the frame while paused, saving a release that is not in the library yet", async () => {
-      const { user, api } = await watching({ saveable: true });
+    it("takes the frame while paused", async () => {
+      const { user, api } = await watching({ library_id: 3 });
       await user.click(screen.getByRole("button", { name: "pause button" }));
       const dialog = await screen.findByRole("dialog");
-      expect(within(dialog).getByText(/saved to the library along with it/)).toBeTruthy();
       await user.click(within(dialog).getByRole("button", { name: "Use as poster" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-      expect(api.find("POST", "/stream/s1/save")).toHaveLength(1);
-      expect(api.find("PUT", "/nzb-library/7/poster")).toHaveLength(1);
-      expect(await screen.findByText("Has a poster")).toBeTruthy();
+      expect(api.find("PUT", "/nzb-library/3/poster")).toHaveLength(1);
       expect(currentLocation()).toContain("/watch/s1");
     });
 
-    it("offers no frame where there is nowhere to put it, and says why one failed", async () => {
-      await watching({ saveable: false });
-      expect(screen.queryByRole("button", { name: "pause button" })).toBeNull();
-      cleanup();
-
+    it("says why a frame could not be taken", async () => {
       const { user } = await watching({ library_id: 3 });
       film.grab.mockRejectedValue(new ShownError("This frame is black."));
       await user.click(screen.getByRole("button", { name: "pause button" }));
@@ -554,10 +402,9 @@ describe("preparing and failing", () => {
     });
   });
 
-  it("goes back to the library, and skips the indexer step, for a stream started there", async () => {
+  it("goes back to the library", async () => {
     setup(info("probing"), yes, "/watch/s1?from=library");
-    const steps = await screen.findByRole("list", { name: "Getting the stream ready" });
-    expect(within(steps).queryByText(/Getting the release file/)).toBeNull();
+    await screen.findByRole("list", { name: "Getting the stream ready" });
     expect(screen.getByRole("link", { name: "Stop and go back" }).getAttribute("href")).toBe(
       "/nzb-library",
     );
@@ -699,7 +546,7 @@ describe("banners and live counters", () => {
     expect(screen.queryByText(/converted for your browser/)).toBeNull();
   });
 
-  it("warns about missing articles and a slow provider", async () => {
+  it("warns about articles the copy lacks", async () => {
     setup(
       info(
         "ready",
@@ -708,21 +555,14 @@ describe("banners and live counters", () => {
             verdict: "degraded",
             missing: 2,
             sampled: 20,
-            mbps: 1.5,
             bitrate_mbps: 3.2,
-            slow: true,
           },
         }),
       ),
     );
     expect(
       await screen.findByText(
-        /Some articles are missing from your providers \(2 of 20 checked\); expect short glitches/,
-      ),
-    ).toBeTruthy();
-    expect(
-      screen.getByText(
-        /download at 1\.5 MB\/s but this video needs about 3\.2 MB\/s; expect stalls/,
+        /Some articles are missing from the copy on this server \(2 of 20 checked\); expect short glitches/,
       ),
     ).toBeTruthy();
   });
@@ -743,7 +583,7 @@ describe("banners and live counters", () => {
     });
     await waitFor(() => expect(api.find("GET", "/stream/s1").length).toBeGreaterThan(before));
     expect(
-      await screen.findByText(/So far 3 articles were missing and 1 could not be fetched/),
+      await screen.findByText(/So far 3 articles were missing and 1 could not be read/),
     ).toBeTruthy();
   });
 });
@@ -877,12 +717,6 @@ describe("the way back to the library", () => {
   ])("ignores %s", async (back) => {
     expect(await backTo(back)).toBe("/nzb-library");
   });
-
-  it("does not take a place from a stream not started in the library", async () => {
-    setup(info("probing"), yes, "/watch/s1?back=%2Fnzb-library%3Ffolder%3D7");
-    const link = await screen.findByRole("link", { name: "Stop and go back" });
-    expect(link.getAttribute("href")).toBe("/indexers/search");
-  });
 });
 
 describe("an encrypted release", () => {
@@ -931,7 +765,7 @@ describe("an encrypted release", () => {
       "DELETE /stream/{id}": { status: 204 },
     });
     renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
-    expect(await screen.findByText("This release cannot be streamed")).toBeTruthy();
+    expect(await screen.findByText("This release cannot be played")).toBeTruthy();
     expect(screen.queryByLabelText(/^Password/)).toBeNull();
   });
 });
@@ -958,31 +792,10 @@ describe("the files of a release", () => {
   it("shows the list of a release that has no video, with no failure and no player", async () => {
     withFiles(browsable("browse"));
     expect(await screen.findByText("Files in this release")).toBeTruthy();
-    expect(screen.queryByText("This release cannot be streamed")).toBeNull();
+    expect(screen.queryByText("This release cannot be played")).toBeNull();
     expect(screen.queryByRole("region", { name: "Player" })).toBeNull();
     // Nothing to browse again from the list itself.
     expect(screen.queryByRole("button", { name: "Browse files" })).toBeNull();
-  });
-
-  it("can be saved to the NZB library from its list, and opens as its list from there", async () => {
-    const saved = { ...browsable("browse"), saveable: true };
-    const api = mockApi({
-      "GET /stream/{id}": { status: 200, body: saved },
-      "GET /stream/{id}/files": { status: 200, body: files },
-      "POST /stream/{id}/save": { status: 201, body: { id: 7 } },
-      "DELETE /stream/{id}": { status: 204 },
-    });
-    renderPage(<WatchPage supported={yes} />, {
-      path: "/watch/s1?from=library",
-      route: "/watch/:id",
-    });
-    expect(await screen.findByText("Files in this release")).toBeTruthy();
-    expect(screen.getAllByRole("link", { name: /back/i })[0]?.getAttribute("href")).toBe(
-      "/nzb-library",
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Save NZB" }));
-    await waitFor(() => expect(api.find("POST", "/stream/s1/save")).toHaveLength(1));
-    expect(await screen.findByText("Saved to the NZB library")).toBeTruthy();
   });
 
   it("offers the list on a film that plays and on a release that failed", async () => {
@@ -993,13 +806,13 @@ describe("the files of a release", () => {
     cleanup();
 
     withFiles(browsable("failed", undefined, { code: "unsupported", message: "No." }));
-    expect(await screen.findByText("This release cannot be streamed")).toBeTruthy();
+    expect(await screen.findByText("This release cannot be played")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "Browse files" })).toBeTruthy();
   });
 
   it("does not offer a list nobody read, or one while the film is still being prepared", async () => {
     withFiles(info("failed", undefined, { code: "incomplete", message: "No." }));
-    expect(await screen.findByText("This release cannot be streamed")).toBeTruthy();
+    expect(await screen.findByText("This release cannot be played")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Browse files" })).toBeNull();
     cleanup();
 
@@ -1114,6 +927,26 @@ describe("the library's own address", () => {
     });
     expect(await screen.findByText(/You already have a stream running/)).toBeTruthy();
     expect(screen.getByRole("link", { name: /Back to the NZB library/ })).toBeTruthy();
+  });
+
+  it("offers the download of an entry that is not on this server, and plays nothing", async () => {
+    const api = mockApi({
+      "POST /nzb-library/{id}/stream": {
+        status: 409,
+        body: apiError("not_downloaded", "Download it to this server first."),
+      },
+      "PUT /nzb-library/{id}/offline": { status: 200, body: { id: 7 } },
+    });
+    renderPage(<LibraryWatchPage supported={yes} />, {
+      path: "/watch/library/7",
+      route: "/watch/library/:entry",
+    });
+    expect(await screen.findByText("Not on this server")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Player" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Download to this server" }));
+    expect(await screen.findByText("Downloading to this server")).toBeTruthy();
+    expect(api.find("PUT", "/nzb-library/7/offline")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Download to this server" })).toBeNull();
   });
 });
 

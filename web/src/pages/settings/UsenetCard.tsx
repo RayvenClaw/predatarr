@@ -1,9 +1,8 @@
 import { SecretInput } from "../../components/SecretInput";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { api, ApiError, unwrap, type Schemas } from "../../api/client";
 import {
-  Alert,
   Button,
   Card,
   Checkbox,
@@ -21,7 +20,6 @@ import {
   Table,
 } from "../../components/ui";
 import { AccountEndField, AccountEndNote, accountEndError } from "../../components/AccountEnd";
-import { plural } from "../../lib/format";
 import { wholeText } from "../indexers/queries";
 import { AUDIT } from "./queries";
 import s from "./Usenet.module.css";
@@ -30,7 +28,6 @@ type Provider = Schemas["ProviderOut"];
 type TestOut = Schemas["TestOut"];
 
 export const USENET_PROVIDERS = ["usenet", "providers"] as const;
-export const USENET_GUIDE = ["usenet", "guide"] as const;
 
 const NAME_MAX = 64;
 const CRED_MAX = 256;
@@ -190,7 +187,6 @@ function ProviderModal({
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: USENET_PROVIDERS });
-      void qc.invalidateQueries({ queryKey: USENET_GUIDE });
       void qc.invalidateQueries({ queryKey: AUDIT });
       onClose();
     },
@@ -218,7 +214,7 @@ function ProviderModal({
         if (!o) onClose();
       }}
       title={editing ? `Edit “${editing.name}”` : "Add a Usenet provider"}
-      description="Streams are read over TLS only; the certificate is always checked."
+      description="It is reached over TLS only; the certificate is always checked."
       dirty={dirty}
       busy={save.isPending}
       footer={
@@ -552,7 +548,7 @@ function ProviderRow({ p, onEdit }: { p: Provider; onEdit: (p: Provider) => void
               </Button>
             }
             title={`Delete “${p.name}”?`}
-            description="Streams stop using this provider. The account itself is not touched."
+            description="Downloads and checks stop using this provider. The account itself is not touched."
             confirmLabel="Delete provider"
             onConfirm={async () => {
               try {
@@ -562,105 +558,12 @@ function ProviderRow({ p, onEdit }: { p: Provider; onEdit: (p: Provider) => void
               } finally {
                 void qc.invalidateQueries({ queryKey: AUDIT });
                 await qc.invalidateQueries({ queryKey: USENET_PROVIDERS });
-                await qc.invalidateQueries({ queryKey: USENET_GUIDE });
               }
             }}
           />
         </div>
       </td>
     </tr>
-  );
-}
-
-/** How many connections a number of streams needs, and the shared-account warning. */
-function Guide() {
-  const [speed, setSpeed] = useState("");
-  const n = Number(speed);
-  const mbps = speed.trim() !== "" && Number.isFinite(n) && n >= 0.1 && n <= 50 ? n : undefined;
-  const speedError =
-    speed.trim() !== "" && mbps === undefined ? "Use a speed from 0.1 to 50 MB/s." : undefined;
-  const q = useQuery({
-    queryKey: [...USENET_GUIDE, mbps ?? null],
-    queryFn: ({ signal }) =>
-      unwrap(api.GET("/api/v1/usenet/guide", { params: { query: { mbps } }, signal })),
-    // The numbers stay on screen while a new speed is calculated, so typing is not interrupted.
-    placeholderData: keepPreviousData,
-  });
-  const g = q.data;
-  return (
-    <section className={s.guide} aria-labelledby="usenet-guide-title">
-      <div className={s.guideHead}>
-        <h3 id="usenet-guide-title" className={cx(ui.cardTitle, s.subHead)}>
-          How many connections do you need?
-        </h3>
-        <p className={ui.hint}>
-          A stream reads ahead faster than it plays, so each one needs several connections at once:
-          1.5 × its bit rate ÷ the speed of one connection (Mbit/s ÷ 8 = MB/s), plus 2 spare.
-        </p>
-      </div>
-      <div className={s.speed}>
-        <Field
-          label="Speed of one connection (MB/s)"
-          hint={`Calculated with ${g?.mbps_per_connection ?? 0.75} MB/s; enter what your provider gives you.`}
-          error={speedError}
-        >
-          {(p) => (
-            <input
-              {...p}
-              className={ui.input}
-              inputMode="decimal"
-              placeholder="0.75"
-              value={speed}
-              onChange={(ev) => setSpeed(ev.target.value)}
-            />
-          )}
-        </Field>
-      </div>
-      {q.isPending && <Loading />}
-      {q.isError && (
-        <ErrorState stale={!!q.data} error={q.error} onRetry={() => void q.refetch()} />
-      )}
-      {g && (
-        <>
-          <p>
-            Enabled primary providers give you{" "}
-            <strong>{plural(g.total_connections, "connection")}</strong>
-            {g.backup_connections > 0 &&
-              ` (and ${g.backup_connections} more on backups, used only for missing articles)`}
-            .
-          </p>
-          <div className={ui.tableWrap}>
-            <Table aria-label="Connections per stream">
-              <thead>
-                <tr>
-                  <th scope="col">Quality</th>
-                  <th scope="col">Bit rate</th>
-                  <th scope="col">Connections per stream</th>
-                  <th scope="col">Streams at once</th>
-                </tr>
-              </thead>
-              <tbody>
-                {g.tiers.map((t) => (
-                  <tr key={t.name}>
-                    <td>{t.name}</td>
-                    <td>
-                      {t.mbit_min}–{t.mbit_max} Mbit/s
-                    </td>
-                    <td>
-                      {t.connections_min}–{t.connections_max}
-                    </td>
-                    <td className={s.num}>{t.streams}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-          </div>
-          <Alert tone="warn" icon="!">
-            {g.warning}
-          </Alert>
-        </>
-      )}
-    </section>
   );
 }
 
@@ -742,7 +645,7 @@ const LIMITS = [
     label: "Streams in all",
     min: 1,
     max: 32,
-    hint: "All people together. Each stream holds provider connections.",
+    hint: "All people together.",
   },
   {
     key: "stream_idle_s",
@@ -763,7 +666,7 @@ const LIMITS = [
     label: "Download cap, Mbit/s",
     min: 0,
     max: 100_000,
-    hint: "Limits what predatarr downloads from your providers for streams and checks. 0: no cap.",
+    hint: "Limits what predatarr downloads from your providers: releases for this server, pictures and checks. 0: no cap.",
   },
   {
     key: "serve_limit_mbps",
@@ -860,7 +763,7 @@ function LimitsSetting() {
   );
 }
 
-/** Settings card: the Usenet servers predatarr streams from. */
+/** Settings card: the Usenet servers predatarr downloads from. */
 export function UsenetCard() {
   const [dialog, setDialog] = useState<{ editing: Provider | undefined } | null>(null);
   const q = useQuery({
@@ -875,8 +778,8 @@ export function UsenetCard() {
             Usenet providers
           </h2>
           <p className={ui.hint}>
-            The servers a release is streamed from. Passwords are stored encrypted and never shown
-            again.
+            The servers releases, their pictures and checks are read from. Passwords are stored
+            encrypted and never shown again.
           </p>
         </div>
         <Button onClick={() => setDialog({ editing: undefined })}>
@@ -894,7 +797,8 @@ export function UsenetCard() {
       )}
       {q.data?.length === 0 && (
         <EmptyState title="No Usenet provider yet">
-          Add the server of your Usenet account to stream releases from the search page.
+          Add the server of your Usenet account to download releases to this server from the search
+          page.
         </EmptyState>
       )}
       {q.data && q.data.length > 0 && (
@@ -926,7 +830,6 @@ export function UsenetCard() {
       )}
       <ConvertSetting />
       <LimitsSetting />
-      <Guide />
       {dialog && (
         <ProviderModal
           key={dialog.editing?.id ?? "new"}

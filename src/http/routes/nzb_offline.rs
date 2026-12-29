@@ -12,7 +12,6 @@ use futures_util::stream::{self, StreamExt};
 use serde_json::json;
 
 use super::nzb_library::{NzbEntry, entry_of, open};
-use super::stream::load_providers;
 use super::valid_id;
 use crate::db::auth::audit;
 use crate::db::nzb_library as library;
@@ -24,7 +23,7 @@ use crate::usenet::dialer::TlsDialer;
 use crate::usenet::fetch::{FetchError, Fetcher};
 use crate::usenet::nzb;
 
-/// Articles fetched at once. Prefetch priority, so what is being played comes first.
+/// Articles fetched at once.
 const AT_ONCE: usize = 8;
 /// Waits before an article no provider could be asked for is given up on, and the download with it.
 const RETRIES: [Duration; 3] = [Duration::from_secs(5), Duration::from_secs(30), Duration::from_secs(120)];
@@ -72,8 +71,9 @@ pub async fn remove_offline(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Deletes the files of the entry whose NZB has `digest`.
+/// Deletes the files of the entry whose NZB has `digest`, and ends the streams that read them.
 pub(super) async fn delete_files(st: &AppState, digest: &[u8]) -> Result<(), ApiError> {
+    st.streams.sessions().stop_release(&super::nzb_library::stream_key(digest));
     let (store, entry) = (Arc::clone(&st.offline), st.offline.entry_name(digest));
     tokio::task::spawn_blocking(move || store.remove(&entry)).await?;
     Ok(())
@@ -200,8 +200,7 @@ async fn download(st: &AppState, id: i64) -> Result<(), sqlx::Error> {
     if !st.offline.has_room(left) {
         return fail(progress, "disk_full").await;
     }
-    let Ok(providers) = load_providers(st).await else { return fail(progress, "no_provider").await };
-    let Ok(fetcher) = st.streams.fetcher(&providers).await else { return fail(progress, "no_provider").await };
+    let Ok(fetcher) = super::usenet::download_fetcher(st).await else { return fail(progress, "no_provider").await };
     let mut results = stream::iter(pending)
         .map(|article| one(Arc::clone(&fetcher), Arc::clone(&st.offline), Arc::clone(&entry), article))
         .buffer_unordered(AT_ONCE);
@@ -230,6 +229,10 @@ async fn download(st: &AppState, id: i64) -> Result<(), sqlx::Error> {
             }
             if !st.offline.has_room(0) {
                 return fail(progress, "disk_full").await;
+            }
+            // Other providers or another proxy since: it goes on over connections made for them.
+            if !st.streams.in_use(&fetcher).await {
+                return Ok(());
             }
         }
     }

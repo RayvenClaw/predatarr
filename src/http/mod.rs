@@ -211,7 +211,8 @@ impl AppState {
     pub fn shutdown(&self) {
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             let hub = self.streams.clone();
-            rt.spawn(async move { hub.drop_all().await });
+            hub.sessions().stop_all("shutdown");
+            rt.spawn(async move { hub.drop_connections().await });
         }
         self.shutting_down.send_replace(true);
     }
@@ -380,15 +381,11 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::usenet::update_provider, routes::usenet::delete_provider))
         .routes(routes!(routes::usenet::set_quota))
         .routes(routes!(routes::usenet::test_provider))
-        .routes(routes!(routes::usenet::guide))
         .routes(routes!(routes::stream_status::usenet_status))
         .routes(routes!(routes::usenet::get_settings, routes::usenet::patch_settings))
         .routes(routes!(routes::cast::create_cast))
-        .routes(routes!(routes::stream::start_stream))
-        .routes(routes!(routes::stream_own::start_own_nzb))
         .routes(routes!(routes::stream::get_stream, routes::stream::stop_stream))
         .routes(routes!(routes::stream::detach_stream))
-        .routes(routes!(routes::stream_another::another_copy))
         .routes(routes!(routes::stream::master_playlist))
         .routes(routes!(routes::stream::media_playlist))
         .routes(routes!(routes::stream::init_segment))
@@ -416,14 +413,13 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::stream_files::file_epub))
         .routes(routes!(routes::stream_files::file_epub_chapter))
         .routes(routes!(routes::stream_files::file_epub_resource))
-        .routes(routes!(routes::nzb_library::list_saved_nzbs))
-        .routes(routes!(routes::nzb_library::save_nzb))
+        .routes(routes!(routes::nzb_library::list_saved_nzbs, routes::nzb_add::add_found_nzb))
+        .routes(routes!(routes::nzb_add::add_own_nzb))
         .routes(routes!(routes::nzb_library::rename_saved_nzb, routes::nzb_library::delete_saved_nzb))
         .routes(routes!(routes::nzb_library::download_saved_nzb))
         .routes(routes!(routes::nzb_library::stream_saved_nzb))
         .routes(routes!(routes::nzb_offline::keep_offline, routes::nzb_offline::remove_offline))
         .routes(routes!(routes::kept_nzb::list_kept_nzbs))
-        .routes(routes!(routes::kept_nzb::stream_kept_nzb))
         .routes(routes!(routes::kept_nzb::download_kept_nzb))
         .routes(routes!(routes::kept_nzb::save_kept_nzb))
         .routes(routes!(routes::nzb_replace::replacement_search))
@@ -836,7 +832,7 @@ async fn body_limit(State(st): State<AppState>, req: Request, next: Next) -> Res
     let limit = match rest {
         Some("/api/v1/backup/config") if post => RESTORE_MAX_BYTES,
         Some(p) if post && routes::hooks::is_hook_path(p) => HOOK_MAX_BYTES,
-        Some(routes::stream_own::PATH) if post => routes::stream_own::BODY_MAX_BYTES,
+        Some(routes::nzb_add::PATH) if post => routes::nzb_add::BODY_MAX_BYTES,
         Some(p) if post && routes::stream_subs::is_upload_path(p) => routes::stream_subs::BODY_MAX_BYTES,
         Some(p) if put && routes::nzb_library::is_image_path(p) => routes::nzb_library::IMAGE_BODY_MAX_BYTES,
         Some(p) if (post || put) && p.starts_with("/api/v1/proxies") => PROXY_MAX_BYTES,

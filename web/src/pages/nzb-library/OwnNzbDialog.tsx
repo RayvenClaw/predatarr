@@ -1,13 +1,14 @@
-/** The dialog that plays an NZB of your own: a file, pasted text or an address (spec streaming.md §28). */
+/** The dialog that adds an NZB of your own: a file, pasted text or an address (spec nzb-library.md). */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { api, unwrap } from "../../api/client";
-import { Button, ErrorText, Field, Modal, Select, ui } from "../../components/ui";
+import { Button, Checkbox, ErrorText, Field, Modal, Select, ui } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
+import { keepOnServer } from "./keep";
+import { NZB_LIBRARY_KEY } from "./model";
+import s from "./NzbLibrary.module.css";
 import { NZB_MAX_BYTES, readNzbFile, type Own } from "./ownNzb";
-import { fetchPlayer, keepStarted } from "./start";
-import s from "./Watch.module.css";
 
 type Source = "file" | "text" | "address";
 
@@ -21,7 +22,7 @@ export default function OwnNzbDialog({
   dropped,
   onClose,
 }: {
-  /** A file that was dropped on the page: it starts at once. */
+  /** A file that was dropped on the page: it is added at once. */
   dropped?: File;
   onClose: () => void;
 }) {
@@ -32,6 +33,7 @@ export default function OwnNzbDialog({
   const [url, setUrl] = useState("");
   const [proxy, setProxy] = useState("");
   const [name, setName] = useState("");
+  const [keep, setKeep] = useState(true);
   const [readError, setReadError] = useState<string | null>(null);
   const proxies = useQuery({
     queryKey: ["proxies"],
@@ -40,23 +42,26 @@ export default function OwnNzbDialog({
   });
 
   const queryClient = useQueryClient();
-  const play = useMutation({
-    onMutate: fetchPlayer,
-    mutationFn: (body: { text?: string; url?: string; proxy?: number; name?: string }) =>
-      unwrap(api.POST("/api/v1/stream/nzb", { body })),
-    onSuccess: (stream) => {
-      keepStarted(queryClient, stream);
+  const add = useMutation({
+    mutationFn: async (body: { text?: string; url?: string; proxy?: number; name?: string }) => {
+      const entry = await unwrap(api.POST("/api/v1/nzb-library/own", { body }));
+      if (keep) await keepOnServer(entry);
+      return entry;
+    },
+    // Also after a failure: the entry may be saved although its download was refused.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY }),
+    onSuccess: (entry) => {
       onClose();
-      void navigate(`/watch/${encodeURIComponent(stream.id)}?from=own`);
+      void navigate(`/nzb-library?folder=${entry.folder_id}`);
     },
   });
   const typedName = name.trim() || undefined;
   const send = () => {
     if (source === "file" && file) {
-      play.mutate({ text: file.text, name: typedName ?? (file.name || undefined) });
-    } else if (source === "text") play.mutate({ text, name: typedName });
+      add.mutate({ text: file.text, name: typedName ?? (file.name || undefined) });
+    } else if (source === "text") add.mutate({ text, name: typedName });
     else if (source === "address") {
-      play.mutate({ url: url.trim(), proxy: proxy ? Number(proxy) : undefined, name: typedName });
+      add.mutate({ url: url.trim(), proxy: proxy ? Number(proxy) : undefined, name: typedName });
     }
   };
   const ready =
@@ -75,7 +80,7 @@ export default function OwnNzbDialog({
     setFile(read);
     return read;
   };
-  // A dropped file plays at once; one that cannot be read leaves the dialog open with the reason,
+  // A dropped file is added at once; one that cannot be read leaves the dialog open with the reason,
   // and the next file dropped on the page while it is open is taken the same way.
   const started = useRef<File | null>(null);
   useEffect(() => {
@@ -89,41 +94,41 @@ export default function OwnNzbDialog({
         setReadError(read);
       } else {
         setFile(read);
-        play.mutate({ text: read.text, name: read.name || undefined });
+        add.mutate({ text: read.text, name: read.name || undefined });
       }
     });
-  }, [dropped, play]);
+  }, [dropped, add]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (ready && !play.isPending) send();
+    if (ready && !add.isPending) send();
   };
   return (
     <Modal
       open
       onOpenChange={(open) => !open && onClose()}
-      title="Play your own NZB"
-      description="It plays like a release from the search. You can save it to the NZB library from the watch page."
-      busy={play.isPending}
+      title="Add your own NZB"
+      description="It is saved to the NZB library, where you watch it once it is on this server."
+      busy={add.isPending}
       dirty={text !== "" || url !== "" || file !== null}
       footer={
         <>
-          <Button disabled={play.isPending} onClick={onClose}>
+          <Button disabled={add.isPending} onClick={onClose}>
             Cancel
           </Button>
           <Button
             variant="primary"
             type="submit"
             form="own-nzb"
-            busy={play.isPending}
+            busy={add.isPending}
             disabled={!ready}
           >
-            Play
+            Add
           </Button>
         </>
       }
     >
-      <form id="own-nzb" className={s.password} onSubmit={submit}>
+      <form id="own-nzb" className={s.ownForm} onSubmit={submit}>
         <Field label="Where it is">
           {(p) => (
             <Select {...p} value={source} onChange={(e) => setSource(e.target.value as Source)}>
@@ -217,10 +222,13 @@ export default function OwnNzbDialog({
             />
           )}
         </Field>
-        <p className={ui.hint}>
-          Only one stream runs per user: a stream that is running must be stopped first.
-        </p>
-        <ErrorText error={play.error} />
+        <Checkbox
+          label="Download it to this server"
+          hint="Everything it lists, from your Usenet providers. Without this only the NZB is saved."
+          checked={keep}
+          onChange={setKeep}
+        />
+        <ErrorText error={add.error} />
       </form>
     </Modal>
   );

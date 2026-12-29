@@ -1,23 +1,20 @@
-//! The pre-playback health check (docs/specs/streaming.md §11): sample a release with `STAT`,
-//! measure how fast a few articles download, and give a verdict the UI can show.
+//! The pre-playback health check (docs/specs/streaming.md §11): ask for a sample of a release's
+//! articles and give a verdict the UI can show.
 
 use std::sync::Arc;
-use std::time::Instant;
 
 use futures_util::future::join_all;
 
 use super::layout::FileLayout;
 use super::progress::{Progress, Stage};
 use crate::usenet::fetch::{FetchError, Fetcher};
-use crate::usenet::pool::{Dialer, Priority};
+use crate::usenet::pool::Dialer;
 
 /// Sample size bounds per file.
 pub const MIN_SAMPLE: usize = 8;
 pub const MAX_SAMPLE: usize = 200;
 /// Questions asked at once.
 const PARALLEL: usize = 16;
-/// Articles downloaded by the throughput probe.
-const PROBE_ARTICLES: u32 = 4;
 /// Articles asked about for a release that was whole when it was last played.
 const QUICK_SAMPLE: u64 = 16;
 
@@ -34,8 +31,6 @@ pub struct Health {
     /// Sampled parts that no provider has (or could be asked about).
     pub missing: usize,
     pub sampled: usize,
-    /// Measured download speed in megabytes per second (0 if the probe got nothing).
-    pub mbps: f64,
     pub reasons: Vec<String>,
 }
 
@@ -180,10 +175,10 @@ fn judge(questions: &[Question<'_>], answers: &Answers) -> Judged {
     Judged { missing, critical, reasons }
 }
 
-fn verdict_of(j: &Judged, sampled: usize, probe_failed: bool) -> Verdict {
+fn verdict_of(j: &Judged, sampled: usize) -> Verdict {
     if j.critical || j.missing.saturating_mul(10) > sampled {
         Verdict::Failed
-    } else if j.missing > 0 || probe_failed {
+    } else if j.missing > 0 {
         Verdict::Degraded
     } else {
         Verdict::Ok
@@ -212,7 +207,7 @@ pub fn first_look_parts(parts: u32) -> Vec<u32> {
 /// The first look at a release that has not been played before: both ends of every media file and
 /// a spread of [`QUICK_SAMPLE`] articles over all of them, asked at once, and no download. It
 /// fails what is plainly gone (an end missing, or over a tenth of the spread). The rest of the
-/// sample and the speed come from [`check_with`], which the caller runs after playback has begun.
+/// sample comes from [`check_with`], which the caller runs after playback has begun.
 pub async fn first_look<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<'_>], progress: &Progress) -> Health {
     let mut questions: Vec<Question<'_>> = Vec::new();
     let total = targets.iter().fold(0u64, |n, t| n.saturating_add(u64::from(t.layout.parts())));
@@ -238,8 +233,8 @@ pub async fn first_look<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<
     let answers = ask_all(fetcher, &questions, progress).await;
     let judged = judge(&questions, &answers);
     let sampled = questions.len();
-    let verdict = verdict_of(&judged, sampled, false);
-    Health { verdict, missing: judged.missing, sampled, mbps: 0.0, reasons: judged.reasons }
+    let verdict = verdict_of(&judged, sampled);
+    Health { verdict, missing: judged.missing, sampled, reasons: judged.reasons }
 }
 
 /// Checks `targets` against the providers behind `fetcher`.
@@ -258,31 +253,9 @@ pub async fn check_with<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<
     }
     let sampled = questions.len();
     let answers = ask_all(fetcher, &questions, progress).await;
-    let mut judged = judge(&questions, &answers);
-
-    progress.enter(Stage::Speed, 0);
-    let mbps = probe(fetcher, targets).await;
-    let mut probe_failed = false;
-    if mbps <= 0.0 && !targets.is_empty() {
-        probe_failed = true;
-        judged.reasons.push("a test download did not complete".to_owned());
-    }
-    let verdict = verdict_of(&judged, sampled, probe_failed);
-    Health { verdict, missing: judged.missing, sampled, mbps, reasons: judged.reasons }
-}
-
-/// Downloads [`PROBE_ARTICLES`] consecutive articles from the middle of the largest file.
-async fn probe<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<'_>]) -> f64 {
-    let Some(t) = targets.iter().max_by_key(|t| t.layout.size()) else { return 0.0 };
-    let parts = t.layout.parts();
-    let first = parts.saturating_sub(PROBE_ARTICLES).checked_div(2).unwrap_or(0).saturating_add(1);
-    let ids: Vec<&str> =
-        t.layout.ids_between(first, first.saturating_add(PROBE_ARTICLES.saturating_sub(1))).map(|(_, id)| id).collect();
-    let started = Instant::now();
-    let got = join_all(ids.iter().map(|id| fetcher.article(id, Priority::Blocking))).await;
-    let secs = started.elapsed().as_secs_f64();
-    let bytes: usize = got.iter().filter_map(|r| r.as_ref().ok()).map(|a| a.data.len()).sum();
-    if bytes == 0 || secs <= 0.0 { 0.0 } else { bytes as f64 / 1e6 / secs }
+    let judged = judge(&questions, &answers);
+    let verdict = verdict_of(&judged, sampled);
+    Health { verdict, missing: judged.missing, sampled, reasons: judged.reasons }
 }
 
 #[cfg(test)]
@@ -346,7 +319,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_healthy_release_is_ok_and_reports_a_speed() {
+    async fn a_healthy_release_is_ok_and_costs_no_download() {
         let s = MockServer::new();
         let (_file, layout) = posted(&s, "a-", 60);
         let (f, _) = fetcher(&s);
@@ -354,9 +327,9 @@ mod tests {
         let h = check_with(&f, &[Target { layout: &layout }], &seen).await;
         assert_eq!(h.verdict, Verdict::Ok, "{:?}", h.reasons);
         assert_eq!((h.missing, h.sampled), (0, sample_parts(60).len()));
-        assert_eq!(seen.work().map(|w| w.what), Some("speed"), "the test download comes last");
-        assert!(h.mbps > 0.0 && h.reasons.is_empty());
-        assert_eq!(s.stats.bodies.load(std::sync::atomic::Ordering::SeqCst), 4, "only the probe downloads");
+        assert_eq!(seen.work().map(|w| w.what), Some("articles"));
+        assert!(h.reasons.is_empty());
+        assert_eq!(s.stats.bodies.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
@@ -420,32 +393,6 @@ mod tests {
         let h = check(&f, &[Target { layout: &layout }]).await;
         assert_eq!(h.verdict, Verdict::Failed);
         assert!(h.reasons.iter().any(|r| r.contains("unreachable")), "{:?}", h.reasons);
-        assert_eq!(h.mbps, 0.0);
-    }
-
-    #[tokio::test]
-    async fn a_slow_provider_shows_as_a_lower_speed() {
-        let s = MockServer::new();
-        let (_a, la) = posted(&s, "a-", 30);
-        let (fast_f, _) = fetcher(&s);
-        let fast = check(&fast_f, &[Target { layout: &la }]).await;
-
-        let s2 = MockServer::new();
-        let (_b, lb) = posted(&s2, "b-", 30);
-        let pool = Pool::new(MockDialer::new(&s2), PoolConfig { idle_timeout: Duration::ZERO, ..PoolConfig::new(8) });
-        let slow_f = Fetcher::new(
-            vec![ProviderSlot { name: "p".into(), pool: Arc::clone(&pool) }],
-            FetchConfig {
-                attempts: 2,
-                backoff: Duration::from_millis(10),
-                wait: Duration::from_millis(100),
-                cache_bytes: 8 << 20,
-            },
-        );
-        *pool.dialer_for_test().delay.lock().unwrap() = Duration::from_millis(150);
-        let slow = check(&slow_f, &[Target { layout: &lb }]).await;
-        assert!(slow.mbps > 0.0 && slow.mbps < fast.mbps, "slow {} fast {}", slow.mbps, fast.mbps);
-        assert!(slow.mbps < 0.2, "2000 bytes in at least 150 ms: {}", slow.mbps);
     }
 
     #[tokio::test]

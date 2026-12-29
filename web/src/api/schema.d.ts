@@ -2203,27 +2203,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Saves a kept NZB to the NZB Library without starting a stream. Saving the same NZB again answers
+         * Saves a kept NZB to the NZB Library. Saving the same NZB again answers
          *     with its entry.
          */
         post: operations["save_kept_nzb"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/kept-nzbs/{key}/stream": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Starts a stream of a kept NZB, or joins the one running. No search, no indexer, no grab. */
-        post: operations["stream_kept_nzb"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2690,7 +2673,8 @@ export interface paths {
         };
         get: operations["list_saved_nzbs"];
         put?: never;
-        post?: never;
+        /** Saves the NZB of a release from the manual search. Saving the same NZB again answers with its entry. */
+        post: operations["add_found_nzb"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2814,6 +2798,23 @@ export interface paths {
         put?: never;
         /** Moves NZBs and folders into one folder: all of them, or none when one of them cannot go there. */
         post: operations["move_many_nzbs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nzb-library/own": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Saves an NZB given as text or as an address. Saving the same NZB again answers with its entry. */
+        post: operations["add_own_nzb"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3046,7 +3047,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Starts a stream of an entry, or joins the one running. No search, no indexer, no grab. */
+        /**
+         * Starts a stream of an entry downloaded to this server, or joins the one running. Nothing is read
+         *     from Usenet.
+         */
         post: operations["stream_saved_nzb"];
         delete?: never;
         options?: never;
@@ -3736,40 +3740,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/stream": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Starts preparing a release for playback, or returns the stream already running for it. */
-        post: operations["start_stream"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/stream/nzb": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Starts playing an NZB given as text or as an address. */
-        post: operations["start_own_nzb"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/stream/{id}": {
         parameters: {
             query?: never;
@@ -3783,26 +3753,6 @@ export interface paths {
         post?: never;
         /** Stops a stream and frees its connections. */
         delete: operations["stop_stream"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/stream/{id}/another": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Swaps the stream for another release of the same film or episode from its search, checked for
-         *     completeness first. The old stream stops only once a new one starts.
-         */
-        post: operations["another_copy"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4130,23 +4080,6 @@ export interface paths {
         get: operations["seek_preview"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/stream/{id}/save": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Saves the NZB of a running stream. Saving the same NZB again answers with its entry. */
-        post: operations["save_nzb"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4665,22 +4598,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/usenet/guide": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["guide"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/usenet/providers": {
         parameters: {
             query?: never;
@@ -4972,6 +4889,39 @@ export interface components {
             /** Format: int64 */
             affected: number;
         };
+        AddFoundIn: {
+            /**
+             * @description Other indexers' copies of the same release (`SearchRelease::copies`), tried in order when the
+             *     first one's file cannot be fetched. At most 4.
+             */
+            alternates?: components["schemas"]["FoundCopy"][];
+            /**
+             * Format: int64
+             * @description The indexer the release came from (`/search`).
+             */
+            indexer: number;
+            /** @description The release's token from the search result (the same one the download link carries). */
+            token: string;
+        };
+        AddOwnIn: {
+            /**
+             * @description A name for the entry, 1 to 255 characters. Default: the first
+             *     file's name in the NZB.
+             */
+            name?: string | null;
+            /**
+             * Format: int64
+             * @description A saved proxy to fetch `url` through (Settings, Proxies).
+             */
+            proxy?: number | null;
+            /** @description The NZB itself: an uploaded file's text, or pasted text. Up to 16 MiB. Give this or `url`. */
+            text?: string | null;
+            /**
+             * @description An https address that serves an NZB. It must lead to a public address, and a redirect may only
+             *     stay on its host, as for an indexer's release link.
+             */
+            url?: string | null;
+        };
         /** @enum {string} */
         AddSeriesType: "standard" | "anime" | "daily";
         /**
@@ -5001,26 +4951,6 @@ export interface components {
         AlternativeTrace: {
             clauses: components["schemas"]["ClauseTrace"][];
             result: components["schemas"]["Tri"];
-        };
-        AnotherIn: {
-            /**
-             * Format: int32
-             * @description The row of that search that is playing or failed.
-             */
-            row: number;
-            /** @description The search the stream was started from (`POST /search`). */
-            search: string;
-            /** @description Rows already tried for this film or episode; their copies are skipped too. */
-            tried?: number[];
-        };
-        AnotherOut: {
-            /**
-             * Format: int32
-             * @description The row of the search it plays.
-             */
-            row: number;
-            /** @description The new stream; the old one is stopped. */
-            stream: components["schemas"]["StreamInfo"];
         };
         /** @description One source's answer: a TVDB series and, if known, the season. */
         Answer: {
@@ -7420,6 +7350,12 @@ export interface components {
             /** @description Formats named like predatarr's that it did not make. */
             unmanaged: string[];
         };
+        /** @description Another indexer's copy of the release. */
+        FoundCopy: {
+            /** Format: int64 */
+            indexer: number;
+            token: string;
+        };
         /** @description Usenet releases checked before the *arr got them (spec §5.8). */
         GrabCheckOut: {
             /**
@@ -7503,53 +7439,6 @@ export interface components {
              * @description Season searches the hunt sends, which is also the search units it costs.
              */
             searches: number;
-        };
-        Guide: {
-            /**
-             * Format: int64
-             * @description Connections of enabled backup providers, used only when a primary lacks an article.
-             */
-            backup_connections: number;
-            /** Format: double */
-            mbps_per_connection: number;
-            /** @description Enabled providers. */
-            providers: components["schemas"]["GuideProvider"][];
-            tiers: components["schemas"]["GuideTier"][];
-            /**
-             * Format: int64
-             * @description Connections of the enabled primary providers: what streams run on.
-             */
-            total_connections: number;
-            /** @description Shown next to the connection counts. */
-            warning: string;
-        };
-        GuideProvider: {
-            /** Format: int64 */
-            id: number;
-            /** Format: int64 */
-            max_connections: number;
-            name: string;
-            /** Format: int64 */
-            priority: number;
-        };
-        GuideTier: {
-            /** Format: int32 */
-            connections_max: number;
-            /**
-             * Format: int32
-             * @description Connections one stream of this tier needs, at the lowest and the highest bit rate.
-             */
-            connections_min: number;
-            /** Format: int32 */
-            mbit_max: number;
-            /** Format: int32 */
-            mbit_min: number;
-            name: string;
-            /**
-             * Format: int32
-             * @description Streams of this tier the configured primary connections carry at once (at the highest rate).
-             */
-            streams: number;
         };
         Health: {
             status: string;
@@ -12421,45 +12310,6 @@ export interface components {
             resolved: number;
             sources: components["schemas"]["SourceOut"][];
         };
-        /** @description Another indexer's copy of the release to start. */
-        StartCopy: {
-            /** Format: int64 */
-            indexer: number;
-            token: string;
-        };
-        StartIn: {
-            /**
-             * @description Other indexers' copies of the same release (`SearchRelease::copies`), tried in order when the
-             *     first one's file cannot be fetched. At most 4.
-             */
-            alternates?: components["schemas"]["StartCopy"][];
-            /**
-             * Format: int64
-             * @description The indexer the release came from (`/search`).
-             */
-            indexer: number;
-            /** @description The release's token from the search result (the same one the download link carries). */
-            token: string;
-        };
-        StartNzbIn: {
-            /**
-             * @description A name for the stream and for the library entry, 1 to 255 characters. Default: the first
-             *     file's name in the NZB.
-             */
-            name?: string | null;
-            /**
-             * Format: int64
-             * @description A saved proxy to fetch `url` through (Settings, Proxies).
-             */
-            proxy?: number | null;
-            /** @description The NZB itself: an uploaded file's text, or pasted text. Up to 16 MiB. Give this or `url`. */
-            text?: string | null;
-            /**
-             * @description An https address that serves an NZB. It must lead to a public address, and a redirect may only
-             *     stay on its host, as for an indexer's release link.
-             */
-            url?: string | null;
-        };
         StatDay: {
             /**
              * Format: int64
@@ -12669,8 +12519,6 @@ export interface components {
         };
         /** @description What the check of the articles found, also on a stream it stopped. */
         StreamChecked: {
-            /** Format: double */
-            mbps: number;
             missing: number;
             sampled: number;
             /** @description `ok`, `degraded` or `failed`. */
@@ -12733,22 +12581,15 @@ export interface components {
              * @description The film's average bitrate, megabytes per second.
              */
             bitrate_mbps: number;
-            /**
-             * Format: double
-             * @description Measured download speed, megabytes per second.
-             */
-            mbps: number;
             missing: number;
             sampled: number;
-            /** @description Measured speed is below what playback needs. */
-            slow: boolean;
             /** @description `ok` or `degraded` (a failed check never reaches `ready`). */
             verdict: string;
         };
         StreamInfo: {
             /** @description The release was read, so its files can be listed (`GET /files`) and one of them played. */
             browsable: boolean;
-            /** @description A download was cut because the provider could not deliver part of the file. */
+            /** @description A download was cut because the copy lacks part of the file. */
             download_stopped: boolean;
             failure?: components["schemas"]["StreamFailure"] | null;
             /** @description The media file's name, once it is known. */
@@ -12756,7 +12597,7 @@ export interface components {
             id: string;
             /**
              * Format: int64
-             * @description The NZB Library entry holding this NZB, if it is saved.
+             * @description The NZB Library entry it plays; absent once that was deleted.
              */
             library_id?: number | null;
             /** @description That entry has a poster. */
@@ -12765,8 +12606,6 @@ export interface components {
             phase: string;
             progress: components["schemas"]["StreamProgress"];
             ready?: components["schemas"]["StreamReady"] | null;
-            /** @description The NZB arrived, so it can be saved to the NZB Library. */
-            saveable: boolean;
             /** @description The release is encrypted and waits for a password (`POST /stream/{id}/password`). */
             unlockable: boolean;
         };
@@ -12784,8 +12623,6 @@ export interface components {
         };
         /** @description How far a stream has come, on every answer (docs/specs/streaming.md §19). It names nothing. */
         StreamProgress: {
-            /** @description Articles the server is fetching right now, for every stream together. */
-            articles_in_flight: number;
             /**
              * Format: int64
              * @description Bytes taken from the media file so far.
@@ -12802,18 +12639,11 @@ export interface components {
             last_build_ms: number;
             nzb?: components["schemas"]["StreamNzb"] | null;
             /**
-             * @description Where the articles come from: `all` are read from an offline copy on this server, `part` of
-             *     them (the rest from Usenet) or `none`. Absent until the NZB is known. Looked at when the
-             *     stream starts and again once it is ready.
-             */
-            on_disk?: string | null;
-            providers: components["schemas"]["StreamProvider"][];
-            /**
              * Format: int64
              * @description Milliseconds since anything moved.
              */
             quiet_ms: number;
-            /** @description The start used what an earlier one learned, so the speed is the one measured then. */
+            /** @description The start used what an earlier one learned. */
             remembered: boolean;
             segments_building: number;
             /** Format: int64 */
@@ -12823,26 +12653,6 @@ export interface components {
             /** @description When each step began; the last one is running unless the stream failed. */
             timeline: components["schemas"]["StreamStep"][];
             work?: components["schemas"]["StreamWork"] | null;
-        };
-        /** @description A provider as the stream sees it. Its last error stays with the AI API. */
-        StreamProvider: {
-            /** @description `closed` (working), `open` (not asked for now) or `half_open` (trying again). */
-            breaker: string;
-            /** Format: int64 */
-            dials_failed: number;
-            /**
-             * Format: int64
-             * @description While a "try later" answer holds back new connections: milliseconds left.
-             */
-            hold_ms?: number | null;
-            in_use: number;
-            max_connections: number;
-            name: string;
-            /**
-             * Format: int64
-             * @description While open: milliseconds until it is tried again.
-             */
-            retry_in_ms?: number | null;
         };
         StreamReady: {
             audio: components["schemas"]["StreamAudio"][];
@@ -12916,7 +12726,10 @@ export interface components {
              * @description When it ended; absent while it runs.
              */
             ended_at?: number | null;
-            /** @description `stopped`, `idle`, `left`, `replaced`, `settings_changed`, `access_ended` or `retried`; absent while it runs. */
+            /**
+             * @description `stopped`, `idle`, `left`, `replaced`, `copy_removed`, `shutdown`, `access_ended` or `retried`;
+             *     absent while it runs.
+             */
             ended_by?: string | null;
             /** @description The failure's stable code and the text the player showed. */
             failure_code?: string | null;
@@ -12926,11 +12739,6 @@ export interface components {
             id: string;
             /** @description Started by whoever asks: only those open in the player, every other answers not found. */
             mine: boolean;
-            /**
-             * @description How much is read from an offline copy on this server instead of Usenet: `all`, `part` or
-             *     `none`; absent until the NZB is known.
-             */
-            on_disk?: string | null;
             /** @description How the media is posted: `file`, `split`, `rar`, `7z` or `zip`. */
             packing?: string | null;
             /** @description `fetching_nzb`, `probing`, `checking`, `opening`, `ready`, `browse` or `failed`. */
@@ -12966,7 +12774,7 @@ export interface components {
             library_check_days: number;
             /**
              * Format: int64
-             * @description The saved proxy every Usenet connection takes, and a stream's NZB fetch when its indexer has
+             * @description The saved proxy every Usenet connection takes, and an NZB's fetch when its indexer has
              *     no proxy of its own; `null` = direct.
              */
             proxy_id?: number | null;
@@ -13041,7 +12849,7 @@ export interface components {
             done: number;
             /** Format: int64 */
             total: number;
-            /** @description `files`, `volumes`, `password`, `contents`, `articles`, `speed` or `index`. */
+            /** @description `files`, `volumes`, `password`, `contents`, `articles` or `index`. */
             what: string;
         };
         StuckCause: {
@@ -13691,14 +13499,14 @@ export interface components {
             queries_per_day?: number | null;
         };
         UsenetStatus: {
-            /** @description Connections are set up on the first stream. */
+            /** @description Connections are set up on the first download or check. */
             built: boolean;
             /** Format: int64 */
             built_at?: number | null;
             /** @description Newest first, since the server last started: this is kept in memory only. */
             ended: components["schemas"]["StreamRow"][];
             fetch?: components["schemas"]["FetchStatus"] | null;
-            /** @description The connections use the provider settings saved now; if not, the next start renews them. */
+            /** @description The connections use the provider settings saved now; if not, the next download renews them. */
             matches_settings: boolean;
             providers: components["schemas"]["ProviderStatus"][];
             running: components["schemas"]["StreamRow"][];
@@ -19429,53 +19237,6 @@ export interface operations {
             };
         };
     };
-    stream_kept_nzb: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                key: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StreamInfo"];
-                };
-            };
-            /** @description No usable Usenet provider is set up */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The stream limit is reached */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
     languages: {
         parameters: {
             query?: never;
@@ -20694,6 +20455,92 @@ export interface operations {
             };
         };
     };
+    add_found_nzb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddFoundIn"];
+            };
+        };
+        responses: {
+            /** @description This NZB was already saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NzbEntry"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NzbEntry"];
+                };
+            };
+            /** @description Not a Usenet release */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The release link expired */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The library is full */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The indexer's file is not a usable NZB */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The indexer's download limit for today is spent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The indexer did not deliver the file */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     delete_many_nzbs: {
         parameters: {
             query?: never;
@@ -21111,6 +20958,83 @@ export interface operations {
             };
             /** @description Past four levels, inside itself, or the default folder */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_own_nzb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddOwnIn"];
+            };
+        };
+        responses: {
+            /** @description This NZB was already saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NzbEntry"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NzbEntry"];
+                };
+            };
+            /** @description Neither or both of text and address, or an address that may not be fetched */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The library is full */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The text is larger than 16 MiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not a usable NZB */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The address did not deliver a file */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21751,8 +21675,7 @@ export interface operations {
                     "application/json": components["schemas"]["StreamInfo"];
                 };
             };
-            /** @description No usable Usenet provider is set up, and the entry has no copy on this server */
-            400: {
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21760,7 +21683,8 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            404: {
+            /** @description The release is not downloaded to this server */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -23193,106 +23117,6 @@ export interface operations {
             };
         };
     };
-    start_stream: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["StartIn"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StreamInfo"];
-                };
-            };
-            /** @description Not a Usenet release, or no usable Usenet provider is set up */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The release link expired */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The stream limit is reached */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    start_own_nzb: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["StartNzbIn"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StreamInfo"];
-                };
-            };
-            /** @description Neither or both of text and address, an address that may not be fetched, or no Usenet provider */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The text is larger than 16 MiB */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The stream limit is reached */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
     get_stream: {
         parameters: {
             query?: never;
@@ -23340,58 +23164,6 @@ export interface operations {
                 content?: never;
             };
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    another_copy: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AnotherIn"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnotherOut"];
-                };
-            };
-            /** @description The release's name says no film or episode */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The stream or the search is gone, or no other copy could be used */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The stream limit is reached */
-            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24226,53 +23998,6 @@ export interface operations {
                 };
             };
             502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    save_nzb: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description This NZB was already saved */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NzbEntry"];
-                };
-            };
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NzbEntry"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The NZB has not arrived yet, or the library is full */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25328,36 +25053,6 @@ export interface operations {
                 };
             };
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    guide: {
-        parameters: {
-            query?: {
-                /** @description Measured throughput of one connection in MB/s (0.1–50); default 0.75. */
-                mbps?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Guide"];
-                };
-            };
-            400: {
                 headers: {
                     [name: string]: unknown;
                 };

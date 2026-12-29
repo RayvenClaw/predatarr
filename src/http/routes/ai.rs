@@ -71,7 +71,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     (
         "/streams",
         "",
-        "Native NZB streaming, live: the registry (built or not, its providers, limits, the fetcher's counters) and every running session with owner, indexer, phase, failure code, message and internal detail, phase timeline, NZB / release / health summaries and counters.",
+        "Playing library entries from their copies on this server, live: the limits, the Usenet connections downloads and checks use (built or not, their providers, the fetcher's counters) and every running session with owner, indexer, phase, failure code, message and internal detail, phase timeline, NZB / release / health summaries and counters.",
     ),
     (
         "/streams/{id}",
@@ -81,7 +81,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     (
         "/streams/history",
         "",
-        "The last 100 streams that ended (failed, stopped, idle, settings_changed, retried), newest first, with the same detail. In memory: only since the last start.",
+        "The last 100 streams that ended (stopped, idle, left, replaced, copy_removed, shutdown, access_ended, retried), newest first, with the same detail. In memory: only since the last start.",
     ),
     (
         "/nzb-library",
@@ -94,11 +94,6 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "Download clients releases can be sent to (SABnzbd, NZBGet): kind, whether on, whether a proxy and a category are set, https or http, the last send and its failure code, and how many instances have the release push on. No names, addresses, keys or categories.",
     ),
     ("/usenet/providers", "", "Usenet provider settings (password and CA never returned)."),
-    (
-        "/usenet/guide",
-        "mbps=<0.1-50>",
-        "The connection guide: connections needed for each quality and how many streams the settings allow.",
-    ),
     (
         "/usenet/runtime",
         "",
@@ -414,7 +409,6 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/nzb-library"), get(super::ai_streams::nzb_library))
         .route(&format!("{BASE}/download-clients"), get(super::ai_streams::download_clients))
         .route(&format!("{BASE}/usenet/providers"), get(super::ai_streams::providers))
-        .route(&format!("{BASE}/usenet/guide"), get(super::usenet::guide))
         .route(&format!("{BASE}/usenet/runtime"), get(super::ai_streams::usenet_runtime))
         .route(&format!("{BASE}/system/status"), get(system::status))
         .route(&format!("{BASE}/system/problems"), get(system::problems))
@@ -710,7 +704,7 @@ async fn index(principal: Principal) -> Json<Value> {
             "Every endpoint is GET and nothing here changes state. These read live from the *arr with its stored key (and answer 502 when it can't be reached): /instances/{id}/preflight, /tags, /formats, /health, /delay, /extra-files, /propers, /indexer-sync/preview, /webhook/preview, /discovery/sonarr/{id}/options, /discovery/radarr/{id}/options, /discovery/candidates/{id}/tvdb-suggestions and /discovery/candidates/{id}/tmdb-suggestions.",
             "Previews (/targets/{id}/preview, /discovery/rules/{id}/preview, /titles/match) run the GUI's dry runs against stored definitions; they never apply anything.",
             "Stored credentials (*arr, Bazarr and indexer API keys, outbound proxy URLs, passwords, session tokens) are never returned; only `*_set` flags. Anything that looks like a credential in a log line or error text is replaced by [redacted].",
-            "Streaming: /streams* show the native NZB streaming flow (the internal failure detail, the phase timeline, what the NZB and the release contained) and /usenet/runtime the provider pools; none of them plays or changes anything.",
+            "Streaming: /streams* show library entries playing from their copies on this server (the internal failure detail, the phase timeline, what the NZB and the release contained) and /usenet/runtime the provider pools; none of them plays or changes anything.",
             "Timestamps are Unix seconds, except log `ts` (Unix milliseconds).",
             "Logs live in memory (10 000 entries, lost on restart); successful requests are not logged.",
             "Full schemas of the shared endpoints: GET /api/v1/ai/openapi.json (the same document as /api/v1/openapi.json).",

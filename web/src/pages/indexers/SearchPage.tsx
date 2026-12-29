@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
-import { OwnNzbButton } from "../watch/OwnNzb";
+import { OwnNzbButton } from "../nzb-library/OwnNzb";
 import { CheckMenu } from "../../components/CheckMenu";
 import { Menu, MenuItem, MenuSeparator } from "../../components/Menu";
 import { SearchBox } from "../../components/SearchBox";
@@ -200,7 +200,7 @@ function ColumnsMenu({
 export function SearchPage() {
   const indexers = useIndexers();
   const enabled = (indexers.data ?? []).filter((ix) => ix.enabled);
-  // The page as it was left (a stream opened, another page visited): see savedSearch.ts.
+  // The page as it was left (the NZB library opened, another page visited): see savedSearch.ts.
   // A link from Add a title names the text and the kind: it starts that search, whatever was left.
   const [params] = useSearchParams();
   const [linked] = useState(() => {
@@ -269,7 +269,7 @@ export function SearchPage() {
     if (body) startSearch(body);
   }, [linked, startSearch, indexers.isPending]);
 
-  // Back from a stream (or another page) lands on the rows that were scrolled to, not the top.
+  // Back from another page lands on the rows that were scrolled to, not the top.
   const scrolled = useRef(0);
   useEffect(() => {
     const y = saved ? takeScroll() : null;
@@ -660,7 +660,6 @@ export function SearchPage() {
                   dir={view.dir}
                   onSort={sortBy}
                   busy={search.refreshing}
-                  searchId={search.id}
                   pictures={pictures}
                   chosen={chosenRows}
                   onChoose={(r, on) => {

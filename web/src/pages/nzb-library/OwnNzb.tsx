@@ -1,6 +1,6 @@
 /**
- * The button that plays an NZB of your own, and the page-wide drop for a file (spec streaming.md
- * §28). The dialog is its own chunk: it loads when the button is pressed or a file is dropped.
+ * The button that adds an NZB of your own, and the page-wide drop for a file (spec
+ * nzb-library.md). The dialog is its own chunk: it loads when the button is pressed or a file is dropped.
  */
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Button } from "../../components/ui";
@@ -38,7 +38,7 @@ export function OwnNzbButton() {
   };
   return (
     <>
-      <Button onClick={() => setOpen(true)}>Play your own NZB</Button>
+      <Button onClick={() => setOpen(true)}>Add your own NZB</Button>
       {open && (
         <Suspense fallback={null}>
           <Dialog dropped={dropped} onClose={close} />

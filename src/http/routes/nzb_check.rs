@@ -13,7 +13,6 @@ use axum::extract::{Path, State};
 use tokio::sync::{Mutex, MutexGuard};
 
 use super::nzb_library::{NzbEntry, entry_of, open};
-use super::stream::load_providers;
 use super::valid_id;
 use crate::db::nzb_library as db;
 use crate::http::auth::Principal;
@@ -96,10 +95,7 @@ pub async fn check_entry(st: &AppState, id: i64, wait: Option<Duration>) -> Resu
         db::set_posted_at(&st.db, id, at).await?;
     }
     let parsed = parsed.ok_or(ApiError::INTERNAL)?;
-    let providers = load_providers(st).await?;
-    let fetcher = st
-        .streams
-        .fetcher(&providers)
+    let fetcher = super::usenet::download_fetcher(st)
         .await
         .map_err(|_| ApiError::invalid("Set up a Usenet provider in the settings first."))?;
     let _one_at_a_time = take_turn(gate(), wait).await.ok_or_else(|| {

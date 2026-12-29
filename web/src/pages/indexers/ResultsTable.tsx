@@ -1,15 +1,13 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
 import { Button, Chip, ErrorText, ReleaseName, RelTime, cx, ui } from "../../components/ui";
 import { formatBytes, formatCount, NO_VALUE, formatEpisode } from "../../lib/format";
 import { askOf, canLoad, PictureStrip, tokenOf, type Ask, type Pictures } from "./releaseImages";
 import { COLUMNS, type Column } from "./searchColumns";
 import type { Dir, FoundRelease, SortKey } from "./searchModel";
+import { useKeep } from "../nzb-library/keep";
 import { useSendTargets } from "../nzb-library/sendTargets";
-import { saveOrigin } from "../watch/origin";
-import { fetchPlayer, keepStarted } from "../watch/start";
 import s from "./Search.module.css";
 
 // Rarely opened: its own chunk, shared with the NZB library.
@@ -107,7 +105,7 @@ function Title({ r }: { r: FoundRelease }) {
             {r.copies.length > 0 && (
               <Chip
                 tone="neutral"
-                title={`Also on ${r.copies.map((c) => c.indexer).join(", ")}. Play falls back to them.`}
+                title={`Also on ${r.copies.map((c) => c.indexer).join(", ")}. Saving it falls back to them.`}
               >
                 on {r.copies.length + 1} indexers
               </Chip>
@@ -131,6 +129,7 @@ const ACTION_ICON = {
   magnet: "M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4zM6 8h4M14 8h4",
   details: "M14 5h5v5M19 5l-8 8M10 5H5v14h14v-5",
   send: "M5 12h14M13 6l6 6-6 6",
+  server: "M12 3v8M8.5 7.5 12 11l3.5-3.5M4 14h16v6H4zM7.5 17h.01",
 };
 
 function ActionIcon({ name }: { name: keyof typeof ACTION_ICON }) {
@@ -154,38 +153,27 @@ const actionLink = cx(ui.button, ui.ghost, ui.sm, ui.iconButton);
 
 /** What the rows share: the pictures of the page and the chosen releases. */
 interface RowTools {
-  searchId?: string | null;
   pictures?: Pictures;
   chosen?: ReadonlyMap<number, Ask>;
   onChoose?: (r: FoundRelease, on: boolean) => void;
 }
 
-function Actions({ r, searchId, pictures }: { r: FoundRelease } & RowTools) {
-  const navigate = useNavigate();
+function Actions({ r, pictures }: { r: FoundRelease } & RowTools) {
   const token = tokenOf(r.download);
-  // The same release on other indexers: the stream falls back to them in this order.
+  // The same release on other indexers: the save falls back to them in this order.
   const alternates = r.copies.flatMap((c) => {
     const t = tokenOf(c.download);
     return t ? [{ indexer: c.indexer_id, token: t }] : [];
   });
   const sendTargets = useSendTargets();
   const [sending, setSending] = useState(false);
-  const queryClient = useQueryClient();
-  const play = useMutation({
-    onMutate: fetchPlayer,
-    mutationFn: () =>
-      unwrap(
-        api.POST("/api/v1/stream", {
-          body: { indexer: r.indexer_id, token: token ?? "", alternates: alternates.slice(0, 4) },
-        }),
-      ),
-    onSuccess: (stream) => {
-      // For "Try another copy" on the watch page: which search and row this is.
-      if (searchId) saveOrigin(stream.id, { search: searchId, row: r.id, tried: [] });
-      keepStarted(queryClient, stream);
-      void navigate(`/watch/${encodeURIComponent(stream.id)}`);
-    },
-  });
+  const keep = useKeep(() =>
+    unwrap(
+      api.POST("/api/v1/nzb-library", {
+        body: { indexer: r.indexer_id, token: token ?? "", alternates: alternates.slice(0, 4) },
+      }),
+    ),
+  );
   return (
     <>
       <div className={s.actions}>
@@ -193,22 +181,14 @@ function Actions({ r, searchId, pictures }: { r: FoundRelease } & RowTools) {
           <Button
             size="sm"
             icon
-            busy={play.isPending}
-            onClick={() => play.mutate()}
-            title="Play"
-            aria-label={`Play ${r.title}`}
+            busy={keep.isPending}
+            disabled={keep.isSuccess}
+            onClick={() => keep.mutate(undefined)}
+            title="Download to this server, to watch it from the NZB library"
+            aria-label={`Download ${r.title} to this server`}
           >
-            {!play.isPending && (
-              <svg
-                className={cx(s.icon, s.playIcon)}
-                viewBox="0 0 24 24"
-                fill="currentColor"
-                aria-hidden="true"
-              >
-                <path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z" />
-              </svg>
-            )}
-            <span className={s.actionText}>Play</span>
+            {!keep.isPending && <ActionIcon name="server" />}
+            <span className={s.actionText}>To this server</span>
           </Button>
         )}
         {pictures && askOf(r) && canLoad(pictures.stateOf(r)) && (
@@ -231,11 +211,13 @@ function Actions({ r, searchId, pictures }: { r: FoundRelease } & RowTools) {
             className={actionLink}
             href={`${baseUrl()}${r.download}`}
             download
-            title="Download"
+            title={r.protocol === "usenet" ? "Download the NZB file" : "Download"}
             aria-label={`Download ${r.title}`}
           >
             <ActionIcon name="download" />
-            <span className={s.actionText}>Download</span>
+            <span className={s.actionText}>
+              {r.protocol === "usenet" ? "NZB file" : "Download"}
+            </span>
           </a>
         )}
         {r.protocol === "usenet" && token && sendTargets.any && (
@@ -272,10 +254,15 @@ function Actions({ r, searchId, pictures }: { r: FoundRelease } & RowTools) {
           </a>
         )}
       </div>
-      {play.error && (
-        <div className={s.playError}>
-          <ErrorText error={play.error} />
+      {keep.error && (
+        <div className={s.keepNote}>
+          <ErrorText error={keep.error} />
         </div>
+      )}
+      {keep.data && (
+        <p role="status" className={s.keepNote}>
+          Downloading to this server. <Link to="/nzb-library">Open the NZB library</Link>
+        </p>
       )}
       {sending && token && sendTargets.targets && (
         <Suspense fallback={null}>
@@ -409,7 +396,7 @@ function Cell({ column, r, ...tools }: { column: Column; r: FoundRelease } & Row
     default:
       return (
         <td className={cx(s.get, s.stickyEnd)}>
-          <Actions r={r} searchId={tools.searchId} pictures={tools.pictures} />
+          <Actions r={r} pictures={tools.pictures} />
         </td>
       );
   }
