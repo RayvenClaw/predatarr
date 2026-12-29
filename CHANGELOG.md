@@ -6,6 +6,24 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A notification that could not be sent, because the network, the receiver or a VPN was away, is sent again up to four
+  times within about two and a half hours. Until now it was lost, often the one that told of the outage
+  ([spec](docs/specs/notifications.md)).
+
+### Fixed
+
+- With more than 20 finished downloads waiting in Radarr's or Sonarr's queue, those after the twentieth were never
+  judged while the first ones stayed. They now take turns ([spec §5](docs/specs/queue-automation.md)).
+- Automatic imports and removals could exceed *Automatic actions per day* when more were approved than one scan runs.
+- A failed download that Radarr or Sonarr replaced at once counted as a failed attempt, and the new download was not
+  followed ([spec §5.4](docs/SPEC.md)).
+- A Bazarr that stopped answering while it looked for a subtitle counted as one that found none, which used up an
+  attempt ([spec](docs/specs/bazarr.md)).
+- In the Android app, *Start it again* and *Try again* in the player left most buttons of the app greyed out until it was
+  restarted, and a restarted stream began at the start of the film.
+
 ## [6.7.0] - 2026-12-28
 
 ### Added
