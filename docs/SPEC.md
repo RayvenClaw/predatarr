@@ -451,6 +451,9 @@ attempt ≥ max_attempts → exhausted   (auto-retry after exhausted_retry_after
 loop_imports imports without a fix → looping   (auto-retry after loop_retry_after; manual reset anytime)
 ```
 
+A `downloadFailed` followed by a new grab in the same read of the history (the *arr replaces a failed download
+by itself) counts nothing: the item stays `grabbed` and follows the new download.
+
 **Searches that find nothing wait longer.** Most searches bring nothing, and an item searched every
 `item_cooldown` forever spends search units on the same empty answer. So each item counts its searches
 in a row that ended without a grab (`item_hunt.empty_searches`), and the wait after such a search is

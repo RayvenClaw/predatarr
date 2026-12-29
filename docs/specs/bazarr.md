@@ -105,7 +105,8 @@ Runs in the instance worker, next to the *arr hunt. It sends nothing to the *arr
      `subtitle`);
    - otherwise a failed attempt with a cooldown, and a note: `bazarr_no_subtitle` (Bazarr did not
      get one) or `bazarr_not_visible` (Bazarr has it, the *arr does not list it: for Radarr turn
-     on Import Extra Files).
+     on Import Extra Files). A Bazarr that did not answer by the end of `bazarr_wait` has said nothing
+     about the subtitles: a cooldown without a failed attempt, note `bazarr_unreachable`.
    After `max_attempts` the item is exhausted, as for any hunt.
 
 The hunt's outcome records `items`, `still_violating`, and `bazarr.{asked, downloaded, fixed,
