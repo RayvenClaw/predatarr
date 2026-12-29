@@ -175,6 +175,8 @@ mod queue_client;
 mod reference_api;
 #[path = "../rekey.rs"]
 mod rekey;
+#[path = "../relinfo_corpus.rs"]
+mod relinfo_corpus;
 #[path = "../reset_exhausted.rs"]
 mod reset_exhausted;
 #[path = "../retention.rs"]

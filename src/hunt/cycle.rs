@@ -18,7 +18,7 @@ use crate::db::library::{self as db, InstanceRow};
 use crate::db::outcomes;
 use crate::db::probes;
 use crate::notify;
-use crate::rules::{FileEvidence, kinds};
+use crate::rules::kinds;
 use crate::settings::{InstanceSettings, Order, SubtitleFix};
 
 /// History is re-read with this overlap so events written while the previous
@@ -357,12 +357,7 @@ pub async fn track(
     // 3. Refetch what changed, then re-evaluate.
     if !touched_movies.is_empty() || !touched_series.is_empty() {
         report.refetched = refetch(deps, inst, client, settings, &touched_movies, &touched_series, now).await?;
-        let movies: Vec<i64> = touched_movies.iter().copied().collect();
-        let series: Vec<i64> = touched_series.iter().copied().collect();
-        let changed = hdb::item_ids_of_arr(&deps.db, inst.id, &movies, &series).await?;
-        super::evaluate::items(deps, inst.id, &changed)
-            .await
-            .map_err(|e| SyncError::Db(sqlx::Error::Protocol(e.to_string())))?;
+        reevaluate(deps, inst, &touched_movies, &touched_series).await?;
         report.items_changed = true;
     }
     // Only ids still within the read window can come back.
@@ -578,6 +573,22 @@ pub(crate) async fn refetch(
     refetch_with(deps, inst, client, settings, movies, series, now, false).await
 }
 
+/// Judge the items of these movies and series again, after a refetch of just those.
+pub(crate) async fn reevaluate(
+    deps: &Deps,
+    inst: &InstanceRow,
+    movies: &HashSet<i64>,
+    series: &HashSet<i64>,
+) -> Result<(), SyncError> {
+    let movies: Vec<i64> = movies.iter().copied().collect();
+    let series: Vec<i64> = series.iter().copied().collect();
+    let changed = hdb::item_ids_of_arr(&deps.db, inst.id, &movies, &series).await?;
+    super::evaluate::items(deps, inst.id, &changed)
+        .await
+        .map_err(|e| SyncError::Db(sqlx::Error::Protocol(e.to_string())))?;
+    Ok(())
+}
+
 /// Like `refetch`, but a movie's external subtitles are read again even if they were
 /// fetched recently: for when a subtitle was just added next to the file.
 pub(crate) async fn refetch_fresh(
@@ -723,18 +734,18 @@ pub struct Gain {
 }
 
 pub fn gain(c: &Candidate, profiles: &HashMap<i64, QualityProfile>) -> Gain {
-    let file: Option<FileEvidence> = c.file_json.as_deref().and_then(|j| serde_json::from_str(j).ok());
     let profile = c.quality_profile_id.and_then(|id| profiles.get(&id));
-    let resolution_steps = match (&file, profile.and_then(QualityProfile::cutoff_resolution)) {
+    let resolution = c.file_resolution.and_then(|r| u32::try_from(r).ok());
+    let resolution_steps = match (resolution, profile.and_then(QualityProfile::cutoff_resolution)) {
         // An unknown resolution (0) can't claim a gain.
-        (Some(f), Some(cutoff)) => match (rung(f.quality.resolution), rung(cutoff)) {
+        (Some(have), Some(cutoff)) => match (rung(have), rung(cutoff)) {
             (Some(have), Some(want)) if want > have => (want - have) as u32,
             _ => 0,
         },
         _ => 0,
     };
-    let format_score = match (&file, profile) {
-        (Some(f), Some(p)) => (p.cutoff_format_score - f.cf_score).max(0),
+    let format_score = match (c.file_score, profile) {
+        (Some(score), Some(p)) => (p.cutoff_format_score - score).max(0),
         _ => 0,
     };
     let problems = (c.kinds as u8 & !kinds::MISSING).count_ones();
@@ -751,7 +762,9 @@ pub fn series_done(c: &Candidate, progress: &HashMap<i64, (i64, i64)>) -> u8 {
     }
 }
 
-/// One unit of selection: a single item, or a whole season (Sonarr).
+/// One unit of selection: a single item, or a whole season (Sonarr). Nearly all are single items, so
+/// the room a season wastes is little, and boxing each item would cost more.
+#[allow(clippy::large_enum_variant)]
 enum Pick {
     One(Candidate),
     Season { series: i64, season: i64, items: Vec<i64>, upgrade: bool },
@@ -907,14 +920,7 @@ fn pick_items(p: &Pick) -> i64 {
 /// The file a candidate episode shares with others, if it has one (a multi-episode file: one
 /// episode file lists several episodes). Movies and episodes without a file have none.
 fn shared_file(c: &Candidate) -> Option<(i64, i64)> {
-    #[derive(serde::Deserialize)]
-    struct File {
-        #[serde(default)]
-        file_id: i64,
-    }
-    let series = c.series_arr_id?;
-    let file: File = serde_json::from_str(c.file_json.as_deref()?).ok()?;
-    (file.file_id > 0).then_some((series, file.file_id))
+    Some((c.series_arr_id?, c.file_id.filter(|&f| f > 0)?))
 }
 
 fn pick_units(p: &Pick) -> u32 {
@@ -1466,7 +1472,9 @@ mod tests {
             last_searched_at: searched,
             hunt_state: "idle".into(),
             quality_profile_id: None,
-            file_json: None,
+            file_id: None,
+            file_resolution: None,
+            file_score: None,
             target_id: None,
             queued_scope: None,
             original_lang: None,
@@ -1549,17 +1557,12 @@ mod tests {
         }))
         .unwrap();
         let profiles = HashMap::from([(1, profile)]);
-        let with_file = |id: i64, res: u32, cf: i64, k: u8| {
-            let f = FileEvidence {
-                quality: crate::rules::QualityInfo { name: "x".into(), resolution: res, source: "x".into() },
-                cf_score: cf,
-                ..FileEvidence::default()
-            };
-            Candidate {
-                quality_profile_id: Some(1),
-                file_json: Some(serde_json::to_string(&f).unwrap()),
-                ..cand(id, None, None, i64::from(k), None, None)
-            }
+        let with_file = |id: i64, res: i64, cf: i64, k: u8| Candidate {
+            quality_profile_id: Some(1),
+            file_id: Some(id),
+            file_resolution: Some(res),
+            file_score: Some(cf),
+            ..cand(id, None, None, i64::from(k), None, None)
         };
         let mut c = [
             with_file(1, 1080, 0, kinds::AUDIO),  // no resolution gain, CF gap 100
