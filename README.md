@@ -30,7 +30,7 @@ has, in any language. It compares your whole library with that, asks Radarr and 
 a few titles at a time, and checks that the new file really fixed it.
 
 Around that it also looks after the download queue, the indexers and what is coming, shows the whole library in one
-place, and plays Usenet releases in the browser.
+place, and downloads Usenet releases that you can watch in the browser.
 
 ## What it can do
 
@@ -97,13 +97,13 @@ place, and plays Usenet releases in the browser.
   </tr>
   <tr>
     <td valign="top">
-      <a href="docs/streaming.md"><picture>
+      <a href="docs/player.md"><picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/watch-dark.webp">
         <img src="docs/screenshots/watch-light.webp" alt="The player with subtitles, chapters and a picture of the scene under the pointer" width="100%">
       </picture></a>
-      <p><b><a href="docs/streaming.md">Watch before you download</a></b><br>
-      Usenet releases play in the browser while they arrive, with subtitles, chapters and pictures on the seek bar. Keep
-      the good ones in a library.</p>
+      <p><b><a href="docs/player.md">Watch what you downloaded</a></b><br>
+      Download Usenet releases to the server and watch them in the browser, with subtitles, chapters and pictures on the
+      seek bar. A library keeps them.</p>
     </td>
     <td valign="top">
       <a href="docs/discovery.md"><picture>
@@ -234,7 +234,7 @@ off until you switch it on, and most features can first only propose or record w
 |---|---|
 | **Set up** | [Quickstart](docs/quickstart.md) · [Unraid](docs/unraid.md) · [Configuration](docs/configuration.md) · [HTTPS and the phone app](docs/https.md) · [Android app](docs/android.md) · [Reverse proxy](docs/reverse-proxy.md) |
 | **Hunt** | [Targets and findings](docs/targets.md) · [Hunting](docs/hunting.md) · [Download queue](docs/downloads.md) · [Subtitles](docs/subtitles.md) · [Radarr and Sonarr](docs/radarr-sonarr.md) |
-| **Find and watch** | [Library](docs/library.md) · [Upcoming titles](docs/discovery.md) · [Indexers](docs/indexers.md) · [Language titles](docs/language-titles.md) · [Release filter](docs/release-filter.md) · [Streaming](docs/streaming.md) |
+| **Find and watch** | [Library](docs/library.md) · [Upcoming titles](docs/discovery.md) · [Indexers](docs/indexers.md) · [Language titles](docs/language-titles.md) · [Release filter](docs/release-filter.md) · [Player and NZB library](docs/player.md) |
 | **Run** | [Users, sign-in and keys](docs/accounts.md) · [Notifications, media servers, proxies](docs/connections.md) · [Backups](docs/backups.md) · [Upgrading](docs/upgrading.md) · [Troubleshooting](docs/troubleshooting.md) |
 | **How it works** | [Specification](docs/SPEC.md) · [Feature specifications](docs/specs/) · [Design](docs/design/DESIGN.md) · [Development](docs/development.md) |
 

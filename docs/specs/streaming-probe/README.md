@@ -1,11 +1,12 @@
 # Streaming probes
 
-Runnable checks of the streaming feature against independent software, kept so they can be repeated.
+Runnable checks of the player against independent software, kept so they can be repeated.
 Everything runs in throwaway containers (`--rm`, capabilities dropped); nothing is installed on the host.
 
 All of them talk to the demo server (`examples/stream_demo.rs`): the real router with an in-memory
 database, a mock Newznab indexer offering an AV1+FLAC film, the same with two audio tracks (FLAC, Opus) and a
 subtitle (`player.cjs`), and an H.264+AAC/AC-3 film (with a subtitle track), and a mock news server behind TLS holding both.
+The scripts first download a release to the server (`watch.cjs`): nothing plays straight from Usenet (spec 46).
 
 ```sh
 # 1. The GUI (once per change to web/): build into a directory with the pinned Playwright image.
@@ -22,7 +23,7 @@ docker run -d --name stream-demo --network host -u 0:0 --cap-drop ALL --security
   -v /tmp/webdist:/dist:ro,Z -e CARGO_TARGET_DIR=/target/demo -e DEMO_PORT=18797 -e WEB_DIST=/dist \
   predatarr-dev:local cargo run -q --example stream_demo
 
-# 3a. Real browser: log in, search, press Play, watch, seek, leave (Chromium from the Playwright image).
+# 3a. Real browser: log in, search, download to the server, watch, seek, leave (Chromium from the Playwright image).
 mkdir -p /tmp/shots
 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -u 0:0 \
   -v $PWD/docs/specs/streaming-probe:/e2e:ro,Z -v /tmp/nm:/nm:ro,Z -v /tmp/shots:/shots:Z -e NODE_PATH=/nm \
@@ -42,12 +43,11 @@ docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -
 # 3f. Posters of the NZB Library: a frame while paused, in full screen and on stopping, an uploaded file,
 #     the list, a phone. Same docker run as 3c with `node /e2e/poster.cjs`. Restart the demo first.
 
-# 3g. Subtitles while streaming (spec 10): the default track shows by itself at the right time, after a
+# 3g. Subtitles while playing (spec 10): the default track shows by itself at the right time, after a
 #     seek too, a zlib-compressed ASS track, and no second read of the film. The film comes from the real
 #     mkvmerge (subs_film.sh, its header has the docker run); start the demo with
 #     `-v <dir>:/film:ro,Z -e DEMO_FILM=/film/subs_film.mkv`. Same docker run as 3c with
 #     `node /e2e/subtitles.cjs`. Restart the demo first: one stream per user.
-#     `-e DEMO_ARTICLE_MS=300` makes every article that slow, for what only a slow provider shows.
 
 # 3g. AC-3 sound in a browser without an AC-3 decoder (spec 21): the tone measured after the decoder, before
 #     and after a seek. Same docker run as 3c with `node /e2e/ac3.cjs`. Restart the demo first.
@@ -78,12 +78,9 @@ docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -
 #     `-e BROWSER=firefox`, or with `-e CHANNEL=chrome` in an image built from the pinned one plus
 #     `RUN npx --yes playwright@1.64.1 install chrome` (a throwaway image: remove it afterwards).
 
-# 3l. How long a viewer waits (spec 45). In the browser, from the click on Play to the first moving
-#     picture and from a seek to the picture there, over a link with a delay: start the demo as in 3k with
-#     `-e DEMO_LINE=30,2500,40000` (a provider 30 ms away, 2.5 MB/s per connection, 40 MB/s in all), then
-#     the same docker run as 3c with `node /e2e/start.cjs`. On the server alone, for a film in 32 RAR
-#     volumes and as Matroska: `cargo run --example stream_perf` (its header has the settings), in an
-#     optimised build and with two versions of the code one after the other on the same machine.
+# 3l. How long a viewer waits (spec 45): in the browser, from the click on Watch to the first moving picture and
+#     from a seek to the picture there. Start the demo as in 3k, then the same docker run as 3c with
+#     `node /e2e/start.cjs`.
 
 # 3b. ffmpeg's own HLS demuxer over real HTTP: every frame of both releases, both audio tracks.
 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -u 0:0 \
@@ -132,7 +129,7 @@ codec and group), honouring `offset` and `limit` and reporting `total`, like a r
 checks in a real Chromium that all 344 are collected (4 pages), that the table pages (50 a page, 7
 pages, 100 a page and a last page of 44), sorts by size both ways, applies a text query with an
 exclusion and a facet filter on the server (88 releases at 1080p), clears the filters, and keeps its
-view over a visit to a stream and back; then, on a 390 px phone, that the page does not scroll sideways
+view over a visit to another page and back; then, on a 390 px phone, that the page does not scroll sideways
 and the row actions are touch-sized. Also: no CSP violation or console error.
 
 ## The AC-3 decoder against ffmpeg (spec 21)

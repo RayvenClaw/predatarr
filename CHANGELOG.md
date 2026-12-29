@@ -43,6 +43,18 @@ All notable changes are listed here, newest first. The format follows
 
 ### Removed
 
+- **Streaming from Usenet.** Nothing plays, opens or shows files straight from Usenet any more, in the browser, in the
+  Android app or through the API: several indexers forbid it. Releases, their videos, pictures and other files can still
+  be downloaded, and what was downloaded to the server can be watched ([docs](docs/player.md)). What this changes:
+  - The play button of the manual search is now **Download to this server**. The release appears in the NZB library and
+    can be watched once it is there. *Play your own NZB* is now *Add your own NZB*.
+  - A saved NZB that is not on the server has a **Download** button instead of **Watch**. Viewers see only what can be
+    watched.
+  - Gone: *Try another copy*, *Save NZB* in the player, the *Playable only* filter, and the guide to connections per
+    stream.
+  - API: `POST /stream`, `POST /stream/nzb`, `POST /stream/{id}/another`, `POST /stream/{id}/save`,
+    `POST /kept-nzbs/{key}/stream` and `GET /usenet/guide` are gone. `POST /nzb-library` and `POST /nzb-library/own` add
+    an entry. `POST /nzb-library/{id}/stream` answers 409 `not_downloaded` unless the release is on the server.
 - *Identify as Sonarr* on an indexer (in the Android app *Call itself Sonarr*). predatarr names itself to every indexer
   now, so one that lets only Sonarr in will refuse it. A backup that holds the setting can still be restored
   ([spec §9.1](docs/specs/indexer-proxy.md)).
@@ -145,7 +157,7 @@ it. The image of this version has everything listed under 6.5.0.
 - The NZB library works like a file browser. Folders and NZBs share one list; several are picked with Ctrl, Shift or
   their checkboxes and are then moved, dragged, cut and pasted, or deleted together. There is a right-click menu, keys
   such as F2 and Delete, a top level to go up to, and Undo after a move. The folder tree stays in view beside a long
-  list ([docs](docs/streaming.md#the-nzb-library)).
+  list ([docs](docs/player.md#the-nzb-library)).
 
 ### Fixed
 

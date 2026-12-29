@@ -17,7 +17,6 @@ use utoipa::ToSchema;
 
 use super::kept_nzb::{link_key, manual_grab, valid_key};
 use super::search::SearchRelease;
-use super::stream::load_providers;
 use super::valid_id;
 use crate::db::indexers::{self as indexer_db, IndexerRow};
 use crate::db::search_images::{self as db, ImageRow, NewImage};
@@ -27,7 +26,6 @@ use crate::http::search_images::{
     may_pack_pictures, packed_pictures, picture_kind,
 };
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
-use crate::stream::hub::HubError;
 use crate::usenet::dialer::TlsDialer;
 use crate::usenet::fetch::{FetchError, Fetcher};
 use crate::usenet::nzb::{self, NzbFile};
@@ -330,10 +328,7 @@ fn spawn(st: AppState, key: String, ix: IndexerRow, url: String, title: Option<S
 
 /// Fetches the NZB, then its pictures, and stores them as the release's set.
 async fn load(st: &AppState, key: &str, ix: &IndexerRow, url: &str, title: Option<&str>) -> Result<(), &'static str> {
-    let providers = load_providers(st).await.map_err(|_| "internal")?;
-    let fetcher = st.streams.fetcher(&providers).await.map_err(|e| match e {
-        HubError::NoProviders | HubError::Unusable => "no_provider",
-    })?;
+    let fetcher = super::usenet::download_fetcher(st).await?;
     let routed = super::proxies::usenet_route(st, ix.clone()).await.map_err(|_| "internal")?;
     // A `{{key}}` at the end of the title opens encrypted archives; `manual_grab` keeps it out of the
     // request log.

@@ -32,7 +32,7 @@ For people who run predatarr. A tour with pictures is in the [README](../README.
 | [Indexers](indexers.md) | Replacing Prowlarr, limits, request log, manual search |
 | [Language titles](language-titles.md) | Finding and renaming releases with a translated title |
 | [Release filter](release-filter.md) | Leaving out what Radarr and Sonarr would reject |
-| [Streaming from Usenet](streaming.md) | The player, what plays, the NZB library |
+| [Player and NZB library](player.md) | Downloading releases to the server, watching them, what plays |
 
 ## Run
 

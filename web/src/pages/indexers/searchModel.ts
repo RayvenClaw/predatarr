@@ -80,7 +80,6 @@ export interface Filters {
   minSeeders: string;
   minGrabs: string;
   password: PasswordFilter;
-  playable: boolean;
   /** Only releases whose download costs nothing. */
   freeleech: boolean;
 }
@@ -104,7 +103,6 @@ export const EMPTY_FILTERS: Filters = {
   minSeeders: "",
   minGrabs: "",
   password: "any",
-  playable: false,
   freeleech: false,
 };
 
@@ -184,7 +182,6 @@ export function releaseQuery(v: View): ReleasesParams {
   const grabs = amount(f.minGrabs);
   if (grabs !== null) q.min_grabs = whole(grabs);
   if (f.password !== "any") q.password = f.password;
-  if (f.playable) q.playable = true;
   if (f.freeleech) q.freeleech = true;
   return q;
 }
@@ -198,7 +195,6 @@ export function activeCount(f: Filters): number {
   if (amount(f.minSeeders) !== null) n++;
   if (amount(f.minGrabs) !== null) n++;
   if (f.password !== "any") n++;
-  if (f.playable) n++;
   if (f.freeleech) n++;
   return n;
 }
@@ -275,13 +271,6 @@ export function filterChips(v: View, facets: Facets | undefined): FilterChip[] {
       id: "password",
       label: f.password === "no" ? "Not password protected" : "Password protected",
       remove: (x) => withFilters(x, { password: "any" }),
-    });
-  }
-  if (f.playable) {
-    chips.push({
-      id: "playable",
-      label: "Playable only",
-      remove: (x) => withFilters(x, { playable: false }),
     });
   }
   if (f.freeleech) {

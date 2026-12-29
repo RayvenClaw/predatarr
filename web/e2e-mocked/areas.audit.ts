@@ -86,8 +86,8 @@ audit("library", () => ({ "GET /kept-nzbs": KEPT }), [
   {
     name: "own nzb dialog",
     route: "/nzb-library",
-    expect: (p) => expect(p.getByRole("button", { name: "Play your own NZB" })).toBeVisible(),
-    dialog: { open: (p) => p.getByRole("button", { name: "Play your own NZB" }).click() },
+    expect: (p) => expect(p.getByRole("button", { name: "Add your own NZB" })).toBeVisible(),
+    dialog: { open: (p) => p.getByRole("button", { name: "Add your own NZB" }).click() },
   },
   {
     name: "send dialog",

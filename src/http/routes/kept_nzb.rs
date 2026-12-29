@@ -1,8 +1,8 @@
-//! NZBs the manual search fetched, kept for good (docs/specs/indexer-proxy.md §8.8): Play, Download,
-//! Send, Replace, Try another copy and Load images all ask [`manual_grab`], which answers from the
+//! NZBs the manual search fetched, kept for good (docs/specs/indexer-proxy.md §8.8): Save, Download,
+//! Send, Replace and Load images all ask [`manual_grab`], which answers from the
 //! kept copy before it asks the indexer. A release is known by its link (`link_key`). The body is
 //! sealed like the NZB Library's, and so are its title and the key in it; no log line names the
-//! release. The NZB Library's search lists what is kept, plays it and hands it out ("Finding them again").
+//! release. The NZB Library's search lists what is kept, saves it and hands it out ("Finding them again").
 
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -16,21 +16,18 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use zeroize::Zeroizing;
 
-use super::nzb_library::{NzbEntry, UNNAMED, download_name, entry_of, existing, keeper, name_from_title};
+use super::nzb_add::save_answer;
+use super::nzb_library::{NzbEntry, UNNAMED, download_name, existing, name_from_title};
 use super::search_images::{ReleaseImage, image_of};
-use super::stream::{begin, info_of};
 use super::torznab::{Grabbed, grab, served};
-use crate::db::auth::audit;
 use crate::db::indexers::{IndexerRow, RequestAdd};
-use crate::db::nzb_library::{self as library, Inserted, NewEntry};
 use crate::db::search_images::{self as db, KeptRow, NewInfo};
 use crate::http::auth::Principal;
 use crate::http::{ApiError, AppState, ErrorBody};
 use crate::indexers::stats;
 use crate::indexers::upstream::MAGNET_TYPE;
 use crate::secrets::SecretKey;
-use crate::stream::session::{StreamFailure, StreamInfo};
-use crate::stream::source::{Fetched, NzbSource};
+use crate::stream::source::NzbSource;
 use crate::usenet::nzb::{self, MAX_NZB_BYTES, Password};
 
 /// Kept NZBs one list holds at most, the newest; the NZB Library's own cap.
@@ -311,47 +308,6 @@ pub async fn list_kept_nzbs(State(st): State<AppState>, _: Principal) -> Result<
     Ok(Json(list))
 }
 
-/// Builds the session's NZB from the kept copy. It runs inside the session, like a grab from the indexer.
-async fn load(st: AppState, row: KeptRow) -> Result<Fetched, StreamFailure> {
-    let failure =
-        |detail: &str| StreamFailure::new("kept_unreadable", "This kept NZB cannot be read.").with_detail(detail);
-    let body = kept(&st, &row.link_key).await.ok_or_else(|| failure("the sealed NZB does not open"))?;
-    let name = open_name(&st.key, &row.link_key, &row.name_enc);
-    let password = row.password_enc.as_deref().and_then(|p| open_password(&st.key, &row.link_key, p));
-    let parsed = tokio::task::spawn_blocking(move || nzb::parse(&body).map(|p| (p, body)))
-        .await
-        .map_err(|_| failure("the parser stopped"))?;
-    let (mut parsed, body) = parsed.map_err(|e| failure(&e.to_string()))?;
-    if let Some(p) = password.clone() {
-        parsed.offer_password(p);
-    }
-    let source = NzbSource::new(body, &parsed, name, password, Some(row.indexer));
-    let keep = Some(keeper(&st, source.digest));
-    Ok(Fetched { nzb: parsed, source: Some(Arc::new(source)), recall: None, keep, unlocked: None })
-}
-
-/// Starts a stream of a kept NZB, or joins the one running. No search, no indexer, no grab.
-#[utoipa::path(
-    post, path = "/api/v1/kept-nzbs/{key}/stream", tag = "nzb-library",
-    params(("key" = String, Path)),
-    responses(
-        (status = 200, body = StreamInfo),
-        (status = 400, body = ErrorBody, description = "No usable Usenet provider is set up"),
-        (status = 404, body = ErrorBody),
-        (status = 429, body = ErrorBody, description = "The stream limit is reached"),
-    ),
-)]
-pub async fn stream_kept_nzb(
-    State(st): State<AppState>,
-    p: Principal,
-    Path(key): Path<String>,
-) -> Result<Json<StreamInfo>, ApiError> {
-    let row = row_of(&st, &key).await?;
-    // One stream per kept NZB and user.
-    let session = begin(&st, &p, row.indexer_id, &format!("kept:{key}"), load(st.clone(), row)).await?;
-    Ok(Json(info_of(&st, &session).await?))
-}
-
 /// The NZB as the indexer delivered it.
 #[utoipa::path(
     get, path = "/api/v1/kept-nzbs/{key}/download", tag = "nzb-library",
@@ -371,7 +327,7 @@ pub async fn download_kept_nzb(
     Ok(served(body, NZB_TYPE, &download_name(&name, password.as_ref())))
 }
 
-/// Saves a kept NZB to the NZB Library without starting a stream. Saving the same NZB again answers
+/// Saves a kept NZB to the NZB Library. Saving the same NZB again answers
 /// with its entry.
 #[utoipa::path(
     post, path = "/api/v1/kept-nzbs/{key}/save", tag = "nzb-library",
@@ -393,43 +349,16 @@ pub async fn save_kept_nzb(
         return existing(&st, saved).await;
     }
     let body = kept(&st, &key).await.ok_or(ApiError::NOT_FOUND)?;
-    let digest = crate::secrets::sha256(&body);
-    if let Some(saved) = library::id_of(&st.db, &digest).await? {
-        return existing(&st, saved).await;
-    }
-    let password = row.password_enc.as_deref().and_then(|e| open_password(&st.key, &key, e));
-    let name = name_from_title(open_name(&st.key, &key, &row.name_enc).as_deref());
-    let (secret, sealing) = (Arc::clone(&st.key), body.clone());
-    let body_enc = tokio::task::spawn_blocking(move || crate::stream::source::seal_body(&secret, &digest, &sealing))
-        .await?
-        .ok_or(ApiError::INTERNAL)?;
-    let password_enc = password.as_ref().map(|pw| crate::stream::source::seal_password(&st.key, &digest, pw));
-    let new = NewEntry {
-        name: &name,
-        indexer: Some(&row.indexer),
-        digest: &digest,
-        files: row.files,
-        posted_bytes: row.posted_bytes,
-        nzb_bytes: i64::try_from(body.len()).unwrap_or(i64::MAX),
-        password_enc: password_enc.as_deref(),
-        body_enc: &body_enc,
+    let source = NzbSource {
+        digest: crate::secrets::sha256(&body),
+        title: open_name(&st.key, &key, &row.name_enc),
+        title_password: row.password_enc.as_deref().and_then(|e| open_password(&st.key, &key, e)),
+        indexer: Some(row.indexer),
+        files: usize::try_from(row.files).unwrap_or(0),
+        posted_bytes: u64::try_from(row.posted_bytes).unwrap_or(0),
+        bytes: zeroize::Zeroizing::new(body),
     };
-    let now = crate::now();
-    match library::insert(&st.db, &new, now).await? {
-        Inserted::New(entry) => {
-            audit(&st.db, now, &p.actor(), "nzb_library.save", Some(&entry.to_string()), serde_json::json!({})).await?;
-            if let Some(at) = nzb::oldest_post_date(&body, now) {
-                library::set_posted_at(&st.db, entry, at).await?;
-            }
-            Ok((StatusCode::CREATED, Json(entry_of(&st, entry).await?)))
-        }
-        Inserted::Existing(entry) => existing(&st, entry).await,
-        Inserted::Full => Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "library_full",
-            "The NZB library is full. Delete some entries first.",
-        )),
-    }
+    save_answer(&st, &p, &Arc::new(source)).await
 }
 
 #[cfg(test)]

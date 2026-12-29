@@ -31,7 +31,7 @@ Radarr and Sonarr know whether a file is there and how good its quality is. They
 | **[Language titles](https://github.com/RayvenClaw/predatarr/wiki/Language-titles)** | Find releases named by a translated title |
 | **[Release filter](https://github.com/RayvenClaw/predatarr/wiki/Release-filter)** | Leave out what Radarr and Sonarr would reject anyway |
 | **[Library](https://github.com/RayvenClaw/predatarr/wiki/Library)** and **[Upcoming titles](https://github.com/RayvenClaw/predatarr/wiki/Upcoming-titles)** | Browse everything in one place, and add what is announced |
-| **[Streaming](https://github.com/RayvenClaw/predatarr/wiki/Streaming)** | Play Usenet releases in the browser before downloading them |
+| **[NZB library](https://github.com/RayvenClaw/predatarr/wiki/NZB-library)** and **[player](https://github.com/RayvenClaw/predatarr/wiki/Player)** | Download Usenet releases to the server and watch them in the browser |
 
 ## What it does not do
 

@@ -57,7 +57,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     id: "usenet",
     title: "Usenet providers",
     description:
-      "The servers predatarr streams and checks releases from: logins, connections, limits.",
+      "The servers predatarr downloads and checks releases from: logins, connections, limits.",
     keywords:
       "nntp news server ssl tls connections speed stream cache retention completion ac3 convert",
   },

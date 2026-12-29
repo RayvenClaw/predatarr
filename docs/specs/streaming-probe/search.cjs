@@ -90,16 +90,16 @@ async function desktop(browser) {
   await page.waitForTimeout(900);
   check((await rows(page)) === 44, "the last page holds the remaining 44", await rows(page));
 
-  // A visit to a stream and back keeps the whole view.
+  // A visit to another page and back keeps the whole view.
   await page.getByRole("combobox", { name: /rows per page/i }).selectOption("50");
   await page.getByRole("searchbox", { name: "Search the results" }).fill("AV1");
   await page.waitForTimeout(1200);
-  await page.getByRole("button", { name: /^Play Demo\.Film\.2020\.1080p\.WEB\.AV1-FLAC/ }).first().click();
-  await page.waitForURL(/\/watch\//, { timeout: 20000 });
+  await page.getByRole("link", { name: "NZB library" }).first().click();
+  await page.waitForURL(/\/nzb-library/, { timeout: 20000 });
   await page.goBack();
   await page.getByRole("searchbox", { name: "Search the results" }).waitFor({ timeout: 20000 });
   await page.waitForTimeout(1500);
-  check((await page.getByRole("searchbox", { name: "Search the results" }).inputValue()) === "AV1", "back from a stream the text filter is still there");
+  check((await page.getByRole("searchbox", { name: "Search the results" }).inputValue()) === "AV1", "back from another page the text filter is still there");
   check((await rows(page)) > 0 && /of \d+/.test(await text(page)), "and the table is back");
 
   check((await page.evaluate(() => window.__viol)).length === 0, "no Content Security Policy violation");

@@ -1,15 +1,15 @@
-//! `/usenet/providers` and `/usenet/guide`: the Usenet servers predatarr streams from
-//! (docs/specs/streaming.md §6.4, §3). The password and the CA are accepted on write and never
+//! `/usenet/providers` and `/usenet/settings`: the Usenet servers predatarr downloads from
+//! (docs/specs/streaming.md §6.4). The password and the CA are accepted on write and never
 //! returned; every principal is an admin in v1, so a valid session or API key is the whole check.
 
 use std::time::{Duration, Instant};
 
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
-use utoipa::{IntoParams, ToSchema};
+use utoipa::ToSchema;
 
 use super::valid_id;
 use crate::db::auth::audit;
@@ -352,7 +352,7 @@ pub async fn update_provider(
         crate::accounts::set(&st.db, crate::accounts::Account::Usenet, row.id, day).await?;
     }
     if connection_changed {
-        st.streams.drop_all().await;
+        st.streams.drop_connections().await;
     }
     audit(
         &st.db,
@@ -379,7 +379,7 @@ pub async fn delete_provider(
     if !db::delete(&st.db, row.id).await? {
         return Err(ApiError::NOT_FOUND);
     }
-    st.streams.drop_all().await;
+    st.streams.drop_connections().await;
     audit(
         &st.db,
         crate::now(),
@@ -499,108 +499,6 @@ pub async fn test_provider(
     Ok(Json(out))
 }
 
-// ---- the connection guide --------------------------------------------------------------------
-
-/// A quality tier with the bit rates it spans, in Mbit/s.
-const TIERS: [(&str, u32, u32); 3] = [("1080p WEB-DL", 8, 15), ("1080p remux", 25, 40), ("4K remux", 60, 80)];
-/// Readahead must outrun playback, so fetching targets this multiple of the bit rate.
-const HEADROOM: f64 = 1.5;
-/// Connections kept spare for hedged (repeated) requests.
-const SPARE: u32 = 2;
-/// A typical single-connection rate when none was measured, in MB/s.
-const DEFAULT_MBPS: f64 = 0.75;
-
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct GuideQuery {
-    /// Measured throughput of one connection in MB/s (0.1–50); default 0.75.
-    pub mbps: Option<f64>,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct GuideProvider {
-    pub id: i64,
-    pub name: String,
-    pub priority: i64,
-    pub max_connections: i64,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct GuideTier {
-    pub name: String,
-    pub mbit_min: u32,
-    pub mbit_max: u32,
-    /// Connections one stream of this tier needs, at the lowest and the highest bit rate.
-    pub connections_min: u32,
-    pub connections_max: u32,
-    /// Streams of this tier the configured primary connections carry at once (at the highest rate).
-    pub streams: u32,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct Guide {
-    /// Enabled providers.
-    pub providers: Vec<GuideProvider>,
-    /// Connections of the enabled primary providers: what streams run on.
-    pub total_connections: i64,
-    /// Connections of enabled backup providers, used only when a primary lacks an article.
-    pub backup_connections: i64,
-    pub mbps_per_connection: f64,
-    pub tiers: Vec<GuideTier>,
-    /// Shown next to the connection counts.
-    pub warning: String,
-}
-
-/// connections = ceil(1.5 × bit rate ÷ throughput of one connection) + 2 spare for hedging.
-fn needed(mbit: u32, mbps: f64) -> u32 {
-    let per_connection_mbit = mbps * 8.0;
-    let n = (HEADROOM * f64::from(mbit) / per_connection_mbit).ceil();
-    (n as u32).saturating_add(SPARE)
-}
-
-#[utoipa::path(
-    get, path = "/api/v1/usenet/guide", tag = "usenet", params(GuideQuery),
-    responses((status = 200, body = Guide), (status = 400, body = ErrorBody)),
-)]
-pub async fn guide(
-    State(st): State<AppState>,
-    _: Principal,
-    Query(q): Query<GuideQuery>,
-) -> Result<Json<Guide>, ApiError> {
-    let mbps = q.mbps.unwrap_or(DEFAULT_MBPS);
-    if !mbps.is_finite() || !(0.1..=50.0).contains(&mbps) {
-        return Err(invalid("Throughput per connection must be between 0.1 and 50 MB/s."));
-    }
-    let rows: Vec<ProviderRow> = db::list(&st.db).await?.into_iter().filter(|r| r.enabled).collect();
-    let total: i64 = rows.iter().filter(|r| r.priority == 0).map(|r| r.max_connections).sum();
-    let backup: i64 = rows.iter().filter(|r| r.priority != 0).map(|r| r.max_connections).sum();
-    let tiers = TIERS
-        .iter()
-        .map(|&(name, lo, hi)| {
-            let max = needed(hi, mbps);
-            GuideTier {
-                name: name.to_owned(),
-                mbit_min: lo,
-                mbit_max: hi,
-                connections_min: needed(lo, mbps),
-                connections_max: max,
-                streams: u32::try_from(total).unwrap_or(0).checked_div(max).unwrap_or(0),
-            }
-        })
-        .collect();
-    Ok(Json(Guide {
-        providers: rows.into_iter().map(|r| GuideProvider { id: r.id, name: r.name, priority: r.priority, max_connections: r.max_connections }).collect(),
-        total_connections: total,
-        backup_connections: backup,
-        mbps_per_connection: mbps,
-        tiers,
-        warning: "predatarr and SABnzbd (and any other downloader) share your Usenet account. Your provider's connection limit \
-                  applies to all of them together: if a download keeps every connection busy, streams stall. Keep the connections \
-                  set here plus the ones SABnzbd uses at or below the limit of your account."
-            .to_owned(),
-    }))
-}
-
 /// How streaming behaves (docs/specs/streaming.md §17.4).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct StreamSettings {
@@ -614,7 +512,7 @@ pub struct StreamSettings {
     /// A cast link also works over plain http: for a TV on the local network that cannot trust
     /// predatarr's own certificate. The film then crosses the network unencrypted.
     pub cast_http: bool,
-    /// The saved proxy every Usenet connection takes, and a stream's NZB fetch when its indexer has
+    /// The saved proxy every Usenet connection takes, and an NZB's fetch when its indexer has
     /// no proxy of its own; `null` = direct.
     pub proxy_id: Option<i64>,
     /// Streams one user may run at once (1 to 10).
@@ -716,13 +614,7 @@ pub async fn patch_settings(
     }
     if limits != before {
         db::set_stream_limits(&st.db, &limits).await?;
-        if let Some(sessions) = st.streams.current().await {
-            super::stream::apply_limits(&st, &sessions).await?;
-        } else {
-            // No registry yet: the serving cap does not wait for one.
-            let bytes = u64::try_from(limits.serve_mbps).unwrap_or(0).saturating_mul(125_000);
-            st.streams.serve().set_rate(bytes);
-        }
+        super::stream::apply_limits(&st).await?;
         audit(
             &st.db,
             crate::now(),
@@ -775,8 +667,8 @@ pub async fn patch_settings(
     }
     if let Some(proxy) = req.proxy_id {
         proxies::set_usenet_proxy(&st.db, proxy).await?;
-        // A running stream must not keep the old path: that may be the direct one.
-        st.streams.drop_all().await;
+        // Nothing may keep the old path: that may be the direct one.
+        st.streams.drop_connections().await;
         audit(
             &st.db,
             crate::now(),
@@ -790,20 +682,22 @@ pub async fn patch_settings(
     Ok(Json(settings(&st).await?))
 }
 
-/// The enabled providers with their passwords opened, for the `/dl` completeness check
-/// (indexer-proxy spec §5.8). `None` when there is none or one cannot be opened: the check is then
-/// skipped, never the grab. Matches what a stream uses, so the registry is shared.
-pub(crate) async fn provider_configs(st: &AppState) -> Option<Vec<crate::usenet::dialer::ProviderConfig>> {
-    let proxy = super::proxies::usenet_endpoint(st).await.ok()?;
+/// The providers as configured, with their passwords opened.
+async fn load_providers(st: &AppState) -> Result<Vec<crate::usenet::dialer::ProviderConfig>, ApiError> {
+    let proxy = super::proxies::usenet_endpoint(st).await?;
     let mut out = Vec::new();
-    for r in db::list(&st.db).await.ok()?.into_iter().filter(|r| r.enabled) {
-        let plain = st.key.decrypt(&r.password_enc, &db::password_aad(r.id)).ok()?;
-        let password = crate::secrets::SecretString::from(String::from_utf8(plain.to_vec()).ok()?);
+    for r in db::list(&st.db).await?.into_iter().filter(|r| r.enabled) {
+        let plain = st.key.decrypt(&r.password_enc, &db::password_aad(r.id)).map_err(|_| {
+            tracing::error!(provider = r.id, "a provider password cannot be decrypted");
+            ApiError::INTERNAL
+        })?;
+        let password =
+            crate::secrets::SecretString::from(String::from_utf8(plain.to_vec()).map_err(|_| ApiError::INTERNAL)?);
         let quota = r.quota_config();
         out.push(crate::usenet::dialer::ProviderConfig {
             name: r.name,
             host: r.host,
-            port: u16::try_from(r.port).ok()?,
+            port: u16::try_from(r.port).map_err(|_| ApiError::INTERNAL)?,
             username: r.username,
             password,
             ca_pem: r.ca_pem,
@@ -814,5 +708,22 @@ pub(crate) async fn provider_configs(st: &AppState) -> Option<Vec<crate::usenet:
             quota,
         });
     }
-    (!out.is_empty()).then_some(out)
+    Ok(out)
+}
+
+/// The connections to the providers as they are configured now, under the saved bandwidth cap: what
+/// downloads run on. The error says why there are none, as a code.
+pub(super) async fn download_fetcher(
+    st: &AppState,
+) -> Result<std::sync::Arc<crate::usenet::fetch::Fetcher<crate::usenet::dialer::TlsDialer>>, &'static str> {
+    super::stream::apply_limits(st).await.map_err(|_| "internal")?;
+    let providers = load_providers(st).await.map_err(|_| "internal")?;
+    st.streams.fetcher(&providers).await.map_err(|_| "no_provider")
+}
+
+/// The enabled providers with their passwords opened, for the `/dl` completeness check
+/// (indexer-proxy spec §5.8). `None` when there is none or one cannot be opened: the check is then
+/// skipped, never the grab. Matches what a download uses, so the connections are shared.
+pub(crate) async fn provider_configs(st: &AppState) -> Option<Vec<crate::usenet::dialer::ProviderConfig>> {
+    load_providers(st).await.ok().filter(|p| !p.is_empty())
 }

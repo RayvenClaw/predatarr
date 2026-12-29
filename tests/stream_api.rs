@@ -1,6 +1,6 @@
-//! `/api/v1/stream`: a release found with the manual search plays through predatarr
-//! (docs/specs/streaming.md §9.3). The chain is real: a mock Newznab indexer, a mock news server
-//! behind TLS, the provider settings, the search token, the session, then the HLS routes.
+//! `/api/v1/stream`: a release found with the manual search is saved, downloaded to this server and
+//! played from there (docs/specs/streaming.md §9.3). The chain is real: a mock Newznab indexer, a mock
+//! news server behind TLS, the provider settings, the search token, the copy, then the HLS routes.
 
 use crate::common;
 
@@ -98,6 +98,16 @@ struct Rig {
     tokens: Vec<String>,
     _newznab: MockServer,
     news: std::sync::Arc<News>,
+    /// Where the copies on this server lie.
+    dir: predatarr::testutil::TempDir,
+}
+
+/// An app that keeps copies in a directory of its own.
+async fn app_with_downloads() -> (TestApp, predatarr::testutil::TempDir) {
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let app = app_with_user(&[("PREDATARR_OFFLINE_DIR", dir.path().to_str().unwrap())]).await;
+    run_downloads(&app);
+    (app, dir)
 }
 
 async fn rig(with_provider: bool) -> Rig {
@@ -106,7 +116,7 @@ async fn rig(with_provider: bool) -> Rig {
     let b = post_film(&news, "b-", "Film.B.mkv", FILM);
     let (port, ca) = serve_tls(&news).await;
     let indexer_server = newznab([a, b]).await;
-    let app = app_with_user(&[]).await;
+    let (app, dir) = app_with_downloads().await;
     let cookie = app.login().await;
     let created = app
         .send(
@@ -139,14 +149,51 @@ async fn rig(with_provider: bool) -> Rig {
         .iter()
         .map(|r| r["download"].as_str().unwrap().rsplit('/').next().unwrap().to_owned())
         .collect();
-    Rig { app, cookie, indexer, tokens, _newznab: indexer_server, news }
+    Rig { app, cookie, indexer, tokens, _newznab: indexer_server, news, dir }
 }
 
 impl Rig {
+    /// Saves the search's release, downloads it to this server and starts it from there.
     async fn start(&self, token: &str) -> Resp {
-        self.app
-            .send(post("/api/v1/stream", json!({ "indexer": self.indexer, "token": token })).cookie(&self.cookie))
-            .await
+        let saved = self.save(json!({ "indexer": self.indexer, "token": token })).await;
+        self.start_saved(&saved).await
+    }
+
+    /// The same for an NZB of the user's own.
+    async fn start_own(&self, nzb: &str) -> Resp {
+        let own = post("/api/v1/nzb-library/own", json!({ "text": nzb })).cookie(&self.cookie);
+        let saved = self.app.send(own).await;
+        self.start_saved(&saved).await
+    }
+
+    async fn save(&self, body: Value) -> Resp {
+        self.app.send(post("/api/v1/nzb-library", body).cookie(&self.cookie)).await
+    }
+
+    async fn start_saved(&self, saved: &Resp) -> Resp {
+        assert!(saved.status.is_success(), "{}", saved.raw);
+        self.start_entry(&self.cookie, saved.body["id"].as_i64().unwrap()).await
+    }
+
+    async fn start_entry(&self, cookie: &str, entry: i64) -> Resp {
+        assert_eq!(keep_on_server(&self.app, &self.cookie, entry).await["state"], "done");
+        self.app.send(post(&format!("/api/v1/nzb-library/{entry}/stream"), json!({})).cookie(cookie)).await
+    }
+
+    /// The library entry a stream plays.
+    async fn entry_of(&self, id: &str) -> Value {
+        let entry = self.get(&format!("/api/v1/stream/{id}")).await.body["library_id"].clone();
+        let listed = self.get("/api/v1/nzb-library").await;
+        listed.body.as_array().unwrap().iter().find(|e| e["id"] == entry).unwrap().clone()
+    }
+
+    /// Takes every article off the disk, as if the copy had none of them.
+    fn lose_the_copies(&self) {
+        for entry in std::fs::read_dir(self.dir.path()).unwrap() {
+            for file in std::fs::read_dir(entry.unwrap().path()).unwrap() {
+                std::fs::remove_file(file.unwrap().path()).unwrap();
+            }
+        }
     }
 
     async fn get(&self, path: &str) -> Resp {
@@ -296,7 +343,7 @@ async fn the_video_downloads_whole_and_in_ranges_under_the_release_title() {
 }
 
 #[tokio::test]
-async fn a_download_is_cut_where_the_provider_has_nothing_and_the_page_can_tell() {
+async fn a_download_is_cut_where_the_copy_has_nothing_and_the_page_can_tell() {
     // Padding after the film's end: nothing plays it, so no article of it is cached before the download.
     let mut padded = FILM.to_vec();
     padded.resize(FILM.len() + 20 * PART, 7);
@@ -304,9 +351,7 @@ async fn a_download_is_cut_where_the_provider_has_nothing_and_the_page_can_tell(
     let started = r.start(&r.tokens[0]).await;
     let id = started.body["id"].as_str().unwrap().to_owned();
     assert_eq!(r.until_done(&id).await["phase"], "ready");
-    for n in 15..=25 {
-        r.news.fault(&format!("a-{n}@t"), Fault::Missing);
-    }
+    r.lose_the_copies();
 
     let request = axum::http::Request::get(format!("/api/v1/stream/{id}/download"))
         .header("cookie", &r.cookie)
@@ -340,9 +385,9 @@ async fn starting_the_same_release_again_joins_it_and_a_second_one_is_limited() 
 }
 
 #[tokio::test]
-async fn it_needs_a_login_a_provider_and_a_usenet_release() {
+async fn it_needs_a_login_a_copy_on_this_server_and_a_usenet_release() {
     let r = rig(false).await;
-    let anon = r.app.send(post("/api/v1/stream", json!({ "indexer": r.indexer, "token": r.tokens[0] }))).await;
+    let anon = r.app.send(post("/api/v1/nzb-library", json!({ "indexer": r.indexer, "token": r.tokens[0] }))).await;
     assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
     for p in [
         "/api/v1/stream/abc",
@@ -354,9 +399,19 @@ async fn it_needs_a_login_a_provider_and_a_usenet_release() {
     }
     assert_eq!(r.app.send(req(Method::DELETE, "/api/v1/stream/abc")).await.status, StatusCode::UNAUTHORIZED);
 
-    let none = r.start(&r.tokens[0]).await;
-    assert_eq!(none.status, StatusCode::BAD_REQUEST, "{}", none.raw);
-    assert!(none.raw.contains("provider"), "{}", none.raw);
+    // Saved, but not on this server: nothing plays from Usenet.
+    let found = json!({ "indexer": r.indexer, "token": r.tokens[0] });
+    let saved = r.save(found.clone()).await;
+    assert_eq!(saved.status, StatusCode::CREATED, "{}", saved.raw);
+    let entry = saved.body["id"].as_i64().unwrap();
+    assert_eq!(r.save(found).await.status, StatusCode::OK, "saved already");
+    let play = post(&format!("/api/v1/nzb-library/{entry}/stream"), json!({})).cookie(&r.cookie);
+    let none = r.app.send(play).await;
+    assert_eq!((none.status, none.code()), (StatusCode::CONFLICT, "not_downloaded"), "{}", none.raw);
+    assert_eq!(keep_on_server(&r.app, &r.cookie, entry).await["state"], "failed", "no provider to download from");
+    let gone =
+        r.app.send(post("/api/v1/stream", json!({ "indexer": r.indexer, "token": "ab" })).cookie(&r.cookie)).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND, "no way to play a search result");
 
     for bad in [
         json!({ "indexer": r.indexer, "token": "" }),
@@ -364,13 +419,14 @@ async fn it_needs_a_login_a_provider_and_a_usenet_release() {
         json!({ "indexer": r.indexer, "token": "ab", "extra": 1 }),
     ] {
         assert_eq!(
-            r.app.send(post("/api/v1/stream", bad.clone()).cookie(&r.cookie)).await.status,
+            r.app.send(post("/api/v1/nzb-library", bad.clone()).cookie(&r.cookie)).await.status,
             StatusCode::BAD_REQUEST,
             "{bad}"
         );
     }
-    assert_eq!(r.start("00ff").await.status, StatusCode::NOT_FOUND, "a forged token");
-    let zero = r.app.send(post("/api/v1/stream", json!({ "indexer": 0, "token": "ab" })).cookie(&r.cookie)).await;
+    let forged = r.save(json!({ "indexer": r.indexer, "token": "00ff" })).await;
+    assert_eq!(forged.status, StatusCode::NOT_FOUND);
+    let zero = r.app.send(post("/api/v1/nzb-library", json!({ "indexer": 0, "token": "ab" })).cookie(&r.cookie)).await;
     assert_eq!(zero.status, StatusCode::NOT_FOUND, "an id that cannot exist");
 
     // Unknown or malformed ids are 404, never an error that tells more.
@@ -389,7 +445,7 @@ async fn an_unusable_release_fails_with_a_code_and_no_internal_detail() {
     let started = r.start(&r.tokens[1]).await;
     let info = r.until_done(started.body["id"].as_str().unwrap()).await;
     assert_eq!(info["phase"], "failed", "{info}");
-    assert_eq!(info["failure"]["code"], "incomplete");
+    assert_eq!(info["failure"]["code"], "copy_missing");
     let text = info.to_string();
     assert!(!text.contains("b-1@t") && !text.contains("Film.B"), "no message ids or file names: {text}");
     // The media routes of a stream that is not ready say so.
@@ -398,7 +454,7 @@ async fn an_unusable_release_fails_with_a_code_and_no_internal_detail() {
 }
 
 #[tokio::test]
-async fn a_provider_that_says_try_later_is_waited_out_and_the_stream_still_starts() {
+async fn a_provider_that_says_try_later_is_waited_out_and_the_download_still_finishes() {
     let r = rig(true).await;
     // The provider turns the first request away with its connection-limit status, then recovers.
     r.news.limit_next(1, 502);
@@ -411,13 +467,10 @@ async fn a_provider_that_says_try_later_is_waited_out_and_the_stream_still_start
     let made = r.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&r.cookie)).await;
     let rt = ai(&r, made.body["key"].as_str().unwrap(), "/usenet/runtime").await;
     let fetch = &rt.body["fetch"];
-    assert!(fetch["waits"].as_u64().unwrap() >= 1, "{fetch}");
+    assert!(fetch["fetched"].as_u64().unwrap() >= 1, "the download is counted: {fetch}");
     let pool = &fetch["providers"][0];
     assert!(pool["throttled"].as_u64().unwrap() >= 1 && pool["breaker"] == "closed", "{pool}");
     assert!(pool["last_error"]["error"].as_str().unwrap().contains("502"), "{pool}");
-    // The person watching sees neither the status text nor any error.
-    let seen = r.get(&format!("/api/v1/stream/{id}")).await;
-    assert!(seen.body["progress"]["providers"][0].get("last_error").is_none(), "{}", seen.raw);
 }
 
 #[tokio::test]
@@ -446,7 +499,7 @@ async fn the_streams_page_shows_streams_and_providers_without_names_or_error_tex
     let provider = &s.body["providers"][0];
     assert!(provider["throttled"].as_u64().unwrap() >= 1, "{provider}");
     assert!(provider["last_error_at"].is_i64(), "{provider}");
-    assert!(s.body["fetch"]["waits"].as_u64().unwrap() >= 1, "{}", s.raw);
+    assert!(s.body["fetch"]["fetched"].as_u64().unwrap() >= 1, "{}", s.raw);
     // The text of the error stays with the AI API (a status code in a string, not a digit run inside a
     // number such as a byte count or a timestamp), and no row names what was watched.
     assert!(provider.get("last_error").is_none() && !s.raw.contains("\"502") && !s.raw.contains("502 "), "{}", s.raw);
@@ -503,10 +556,7 @@ async fn the_ai_api_shows_the_whole_streaming_flow_without_secrets() {
     assert_eq!(progress["file"]["container"], "ebml");
     assert_eq!(progress["file"]["packing"], "file");
     assert_eq!(progress["segments_built"], 1);
-    assert_eq!(progress["providers"][0]["name"], "local");
-    assert_eq!(progress["providers"][0]["breaker"], "closed");
-    assert_eq!(progress["providers"][0]["hold_ms"], Value::Null, "{}", seen.raw);
-    assert!(progress["providers"][0].get("last_error").is_none(), "{}", seen.raw);
+    assert!(progress.get("providers").is_none(), "nothing is asked of a provider: {}", seen.raw);
     let live = ai(&r, &key, "/streams").await;
     assert_eq!((live.body["built"].as_bool(), live.body["providers"][0].as_str()), (Some(true), Some("local")));
     let s = &live.body["sessions"][0];
@@ -514,7 +564,6 @@ async fn the_ai_api_shows_the_whole_streaming_flow_without_secrets() {
         (s["id"].as_str(), s["owner"].as_str(), s["phase"].as_str()),
         (Some(ok_id.as_str()), Some("user:admin"), Some("ready"))
     );
-    assert_eq!(s["indexer_id"], r.indexer);
     let phases: Vec<&str> = s["timeline"].as_array().unwrap().iter().map(|p| p["phase"].as_str().unwrap()).collect();
     assert_eq!(phases, ["fetching_nzb", "probing", "checking", "opening", "ready"]);
     assert_eq!(s["nzb"]["files"], 1);
@@ -545,7 +594,8 @@ async fn the_ai_api_shows_the_whole_streaming_flow_without_secrets() {
         r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{ok_id}")).cookie(&r.cookie)).await.status,
         StatusCode::NO_CONTENT
     );
-    for n in 1..=FILM.len().div_ceil(PART) {
+    // Its two ends arrived, the middle did not.
+    for n in 2..FILM.len().div_ceil(PART) {
         r.news.fault(&format!("b-{n}@t"), predatarr::usenet::mock::Fault::Missing);
     }
     let bad = r.start(&r.tokens[1]).await;
@@ -554,7 +604,7 @@ async fn the_ai_api_shows_the_whole_streaming_flow_without_secrets() {
     let failed = ai(&r, &key, &format!("/streams/{bad_id}")).await;
     let f = &failed.body["session"];
     assert_eq!(f["failure"]["code"], "incomplete");
-    assert!(f["failure"]["message"].as_str().unwrap().contains("Try another result"));
+    assert!(f["failure"]["message"].as_str().unwrap().contains("another release"));
     let detail = f["failure"]["detail"].as_str().unwrap_or("");
     assert!(!detail.is_empty(), "the internal detail is there: {f}");
     assert_eq!(f["nzb"]["files"], 1);
@@ -601,8 +651,7 @@ async fn the_ai_api_shows_the_whole_streaming_flow_without_secrets() {
         (Some(true), Some(true))
     );
     assert_eq!(ai(&r, &key, "/usenet/providers").await.body[0]["has_password"], true);
-    assert_eq!(ai(&r, &key, "/usenet/guide").await.status, StatusCode::OK);
-    for path in ["/streams", "/streams/history", "/usenet/runtime", "/usenet/providers", "/usenet/guide"] {
+    for path in ["/streams", "/streams/history", "/usenet/runtime", "/usenet/providers"] {
         let resp = ai(&r, &key, path).await;
         for secret in [UPSTREAM_KEY, key.as_str(), r.tokens[0].as_str(), r.tokens[1].as_str(), "BEGIN CERTIFICATE"] {
             assert!(!resp.raw.contains(secret), "{path} leaks {secret}");
@@ -629,7 +678,6 @@ async fn the_ai_api_shows_the_whole_streaming_flow_without_secrets() {
         "/api/v1/ai/streams/history",
         "/api/v1/ai/usenet/runtime",
         "/api/v1/ai/usenet/providers",
-        "/api/v1/ai/usenet/guide",
     ] {
         assert!(paths.contains(&p), "{p} is listed in the index");
     }
@@ -637,11 +685,11 @@ async fn the_ai_api_shows_the_whole_streaming_flow_without_secrets() {
     // The AI view of the settings omits the account name.
     assert!(ai(&r, &key, "/usenet/providers").await.body[0].get("username").is_none());
 
-    // Deleting the provider ends the stream that runs on it.
+    // Deleting the provider leaves the stream alone: it plays from the copy.
     let gone = r.app.send(req(Method::DELETE, "/api/v1/usenet/providers/1").cookie(&r.cookie)).await;
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.raw);
-    let hist = ai(&r, &key, "/streams/history").await;
-    assert_eq!(hist.body["history"][0]["ended_by"], "settings_changed");
+    let live = ai(&r, &key, "/streams").await;
+    assert_eq!(live.body["sessions"][0]["id"], again.body["id"], "{}", live.raw);
 }
 
 // ---- an MP4 release plays through the same chain (docs/specs/streaming.md §14) ----
@@ -655,7 +703,7 @@ async fn an_mp4_release_plays_through_the_hls_routes_and_shows_in_the_ai_api() {
     let b = post_film(&news, "b-", "Film.B.mp4", MP4_FILM);
     let (port, ca) = serve_tls(&news).await;
     let indexer_server = newznab([a, b]).await;
-    let app = app_with_user(&[]).await;
+    let (app, dir) = app_with_downloads().await;
     let cookie = app.login().await;
     let created = app
         .send(
@@ -679,7 +727,7 @@ async fn an_mp4_release_plays_through_the_hls_routes_and_shows_in_the_ai_api() {
     assert_eq!(p.status, StatusCode::CREATED, "{}", p.raw);
     let found = run_search(&app, &cookie, json!({ "q": "Some Movie" })).await;
     let token = found.body["releases"][0]["download"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
-    let r = Rig { app, cookie, indexer, tokens: vec![token.clone()], _newznab: indexer_server, news };
+    let r = Rig { app, cookie, indexer, tokens: vec![token.clone()], _newznab: indexer_server, news, dir };
 
     let id = r.start(&token).await.body["id"].as_str().unwrap().to_owned();
     let info = r.until_done(&id).await;
@@ -718,13 +766,9 @@ async fn rig_for(files: [(&str, &[u8]); 2]) -> Rig {
 
 /// A rig over ready-made NZBs (so a test can give one a password) and a title for the first release.
 async fn rig_nzbs(news: std::sync::Arc<News>, nzbs: [String; 2], title0: &str) -> Rig {
-    rig_nzbs_env(news, nzbs, title0, &[]).await
-}
-
-async fn rig_nzbs_env(news: std::sync::Arc<News>, nzbs: [String; 2], title0: &str, env: &[(&str, &str)]) -> Rig {
     let (port, ca) = serve_tls(&news).await;
     let indexer_server = newznab_titled(nzbs, title0).await;
-    let app = app_with_user(env).await;
+    let (app, dir) = app_with_downloads().await;
     let cookie = app.login().await;
     let created = app
         .send(
@@ -748,7 +792,7 @@ async fn rig_nzbs_env(news: std::sync::Arc<News>, nzbs: [String; 2], title0: &st
     assert_eq!(p.status, StatusCode::CREATED, "{}", p.raw);
     let found = run_search(&app, &cookie, json!({ "q": "Some Movie" })).await;
     let token = found.body["releases"][0]["download"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
-    Rig { app, cookie, indexer, tokens: vec![token], _newznab: indexer_server, news }
+    Rig { app, cookie, indexer, tokens: vec![token], _newznab: indexer_server, news, dir }
 }
 
 #[tokio::test]
@@ -793,7 +837,7 @@ async fn an_mpeg_ts_release_plays_through_the_hls_routes_and_shows_in_the_ai_api
     let b = post_film(&news, "b-", "Film.B.ts", TS_FILM);
     let (port, ca) = serve_tls(&news).await;
     let indexer_server = newznab([a, b]).await;
-    let app = app_with_user(&[]).await;
+    let (app, dir) = app_with_downloads().await;
     let cookie = app.login().await;
     let created = app
         .send(
@@ -817,7 +861,7 @@ async fn an_mpeg_ts_release_plays_through_the_hls_routes_and_shows_in_the_ai_api
     assert_eq!(p.status, StatusCode::CREATED, "{}", p.raw);
     let found = run_search(&app, &cookie, json!({ "q": "Some Movie" })).await;
     let token = found.body["releases"][0]["download"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
-    let r = Rig { app, cookie, indexer, tokens: vec![token.clone()], _newznab: indexer_server, news };
+    let r = Rig { app, cookie, indexer, tokens: vec![token.clone()], _newznab: indexer_server, news, dir };
 
     let id = r.start(&token).await.body["id"].as_str().unwrap().to_owned();
     let info = r.until_done(&id).await;
@@ -1005,7 +1049,7 @@ async fn encrypted_releases_play_with_the_key_from_the_nzb_or_the_title_and_say_
     let nid = none.start(&none.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
     let failed = none.until_done(&nid).await;
     assert_eq!(failed["failure"]["code"], "needs_password");
-    assert!(failed["failure"]["message"].as_str().unwrap().contains("offered no password"), "{failed}");
+    assert!(failed["failure"]["message"].as_str().unwrap().contains("came without a password"), "{failed}");
 }
 
 #[tokio::test]
@@ -1056,12 +1100,11 @@ async fn a_typed_password_opens_an_encrypted_release_after_a_wrong_one() {
         assert!(!answer.raw.contains("s3cret") && !answer.raw.contains("not-the-key"), "{path} leaks it");
     }
 
-    // Saved, the entry plays without being asked again.
-    let saved = r.app.send(post(&format!("/api/v1/stream/{id}/save"), json!({})).cookie(&r.cookie)).await;
-    assert!(saved.status.is_success(), "{}", saved.raw);
+    // The entry plays without being asked again.
+    let entry = r.entry_of(&id).await["id"].as_i64().unwrap();
     let stop = r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{id}")).cookie(&r.cookie)).await;
     assert!(stop.status.is_success(), "{}", stop.raw);
-    let info = play_entry(&r, saved.body["id"].as_i64().unwrap()).await;
+    let info = play_entry(&r, entry).await;
     assert_eq!(info["phase"], "ready", "{info}");
 }
 
@@ -1078,13 +1121,12 @@ async fn sealed_password(r: &Rig) -> Option<Vec<u8>> {
 }
 
 #[tokio::test]
-async fn an_entry_saved_before_the_password_gets_it_once_it_worked() {
+async fn an_entry_gets_the_password_once_it_worked() {
     let r = encrypted_rig("Film.7z", ENC_7Z_LZMA2, None, "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
     let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
     r.until_done(&id).await;
     let unlock = format!("/api/v1/stream/{id}/password");
-    let saved = r.app.send(post(&format!("/api/v1/stream/{id}/save"), json!({})).cookie(&r.cookie)).await;
-    assert!(saved.status.is_success(), "{}", saved.raw);
+    let entry = r.entry_of(&id).await["id"].as_i64().unwrap();
 
     // A wrong guess is not stored: the entry still asks.
     r.app.send(post(&unlock, json!({ "password": "not-the-key" })).cookie(&r.cookie)).await;
@@ -1106,21 +1148,8 @@ async fn an_entry_saved_before_the_password_gets_it_once_it_worked() {
     assert!(!sealed.windows(6).any(|w| w == b"s3cret"), "it is sealed");
     let stop = r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{id}")).cookie(&r.cookie)).await;
     assert!(stop.status.is_success(), "{}", stop.raw);
-    let info = play_entry(&r, saved.body["id"].as_i64().unwrap()).await;
+    let info = play_entry(&r, entry).await;
     assert_eq!(info["phase"], "ready", "{info}");
-}
-
-#[tokio::test]
-async fn a_wrong_password_never_goes_into_a_save() {
-    let r = encrypted_rig("Film.7z", ENC_7Z_LZMA2, None, "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
-    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
-    r.until_done(&id).await;
-    let unlock = format!("/api/v1/stream/{id}/password");
-    r.app.send(post(&unlock, json!({ "password": "not-the-key" })).cookie(&r.cookie)).await;
-    r.until_done(&id).await;
-    let saved = r.app.send(post(&format!("/api/v1/stream/{id}/save"), json!({})).cookie(&r.cookie)).await;
-    assert!(saved.status.is_success(), "{}", saved.raw);
-    assert!(sealed_password(&r).await.is_none(), "a guess that failed was saved with the NZB");
 }
 
 #[tokio::test]
@@ -1686,44 +1715,37 @@ async fn plain_http_casting_is_off_until_the_setting_allows_it() {
 }
 
 #[tokio::test]
-async fn an_nzb_given_as_text_plays_joins_itself_and_can_be_saved() {
+async fn an_nzb_given_as_text_is_saved_once_under_its_files_name_and_plays() {
     let r = rig(true).await;
     let nzb = post_film(&r.news, "own-", "Own.Film.mkv", FILM);
-    let start = |body: Value| r.app.send(post("/api/v1/stream/nzb", body).cookie(&r.cookie));
-    let started = start(json!({ "text": nzb })).await;
+    let add = |body: Value| r.app.send(post("/api/v1/nzb-library/own", body).cookie(&r.cookie));
+    let saved = add(json!({ "text": nzb })).await;
+    assert_eq!(saved.status, StatusCode::CREATED, "{}", saved.raw);
+    assert_eq!((&saved.body["name"], &saved.body["indexer"]), (&json!("Own.Film.mkv"), &Value::Null));
+    let again = add(json!({ "text": nzb, "name": "Another name" })).await;
+    assert_eq!((again.status, &again.body["id"]), (StatusCode::OK, &saved.body["id"]), "the same file, one entry");
+    let named = add(json!({ "text": post_film(&r.news, "own2-", "x.mkv", FILM), "name": " My film " })).await;
+    assert_eq!((named.status, &named.body["name"]), (StatusCode::CREATED, &json!("My film")), "{}", named.raw);
+
+    let started = r.start_saved(&saved).await;
     assert_eq!(started.status, StatusCode::OK, "{}", started.raw);
     let id = started.body["id"].as_str().unwrap().to_owned();
-    let again = start(json!({ "text": nzb })).await;
-    assert_eq!(again.body["id"], started.body["id"], "the same file joins the running stream");
-
     let info = r.until_done(&id).await;
     assert_eq!(info["phase"], "ready", "{info}");
-    assert_eq!(info["saveable"], true);
     let master = r.get(&format!("/api/v1/stream/{id}/master.m3u8?audio=0")).await;
     assert_eq!(master.status, StatusCode::OK, "{}", master.raw);
-
-    // The name defaults to the first file's, and saving works as for any stream.
-    let saved = r.app.send(post(&format!("/api/v1/stream/{id}/save"), json!({})).cookie(&r.cookie)).await;
-    assert_eq!(saved.status, StatusCode::CREATED, "{}", saved.raw);
-    assert_eq!(saved.body["name"], "Own.Film.mkv");
-
-    // The per-user limit counts it like any other stream.
-    let other = post_film(&r.news, "own2-", "Other.mkv", FILM);
-    let limited = start(json!({ "text": other })).await;
-    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS, "{}", limited.raw);
-    assert_eq!(limited.code(), "stream_limit");
 }
 
 #[tokio::test]
-async fn an_nzb_start_is_checked_before_anything_is_fetched_or_played() {
+async fn an_own_nzb_is_checked_before_anything_is_fetched_or_saved() {
     let r = rig(true).await;
-    let start = |body: Value| r.app.send(post("/api/v1/stream/nzb", body).cookie(&r.cookie));
+    let add = |body: Value| r.app.send(post("/api/v1/nzb-library/own", body).cookie(&r.cookie));
     // Needs a login.
-    let anon = r.app.send(post("/api/v1/stream/nzb", json!({ "text": "<nzb/>" }))).await;
+    let anon = r.app.send(post("/api/v1/nzb-library/own", json!({ "text": "<nzb/>" }))).await;
     assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
     // Exactly one of text and address.
     for body in [json!({}), json!({ "text": "<nzb/>", "url": "https://example.org/a.nzb" }), json!({ "text": "  " })] {
-        assert_eq!(start(body).await.status, StatusCode::BAD_REQUEST);
+        assert_eq!(add(body).await.status, StatusCode::BAD_REQUEST);
     }
     // Addresses that may not be fetched: clear text, credentials, local and link-local literals.
     for url in [
@@ -1735,26 +1757,22 @@ async fn an_nzb_start_is_checked_before_anything_is_fetched_or_played() {
         "https://[::1]/a.nzb",
         "file:///etc/passwd",
     ] {
-        let refused = start(json!({ "url": url })).await;
+        let refused = add(json!({ "url": url })).await;
         assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{url}: {}", refused.raw);
         assert!(!refused.raw.contains(url), "the address is not echoed");
     }
-    assert_eq!(
-        start(json!({ "url": "https://example.org/a.nzb", "proxy": 9999 })).await.status,
-        StatusCode::BAD_REQUEST
-    );
+    assert_eq!(add(json!({ "url": "https://example.org/a.nzb", "proxy": 9999 })).await.status, StatusCode::BAD_REQUEST);
     // Unknown fields and bad names.
-    assert_eq!(start(json!({ "text": "<nzb/>", "x": 1 })).await.status, StatusCode::BAD_REQUEST);
-    assert_eq!(start(json!({ "text": "<nzb/>", "name": "a\nb" })).await.status, StatusCode::BAD_REQUEST);
-    // Text that is not an NZB starts a stream that fails with a fixed text.
-    let junk = start(json!({ "text": "<html>not an nzb</html>" })).await;
-    assert_eq!(junk.status, StatusCode::OK, "{}", junk.raw);
-    let info = r.until_done(junk.body["id"].as_str().unwrap()).await;
-    assert_eq!((info["phase"].as_str(), info["failure"]["code"].as_str()), (Some("failed"), Some("bad_nzb")), "{info}");
-    assert!(!info.to_string().contains("not an nzb"), "{info}");
+    assert_eq!(add(json!({ "text": "<nzb/>", "x": 1 })).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(add(json!({ "text": "<nzb/>", "name": "a\nb" })).await.status, StatusCode::BAD_REQUEST);
+    // Text that is not an NZB is refused with a fixed text.
+    let junk = add(json!({ "text": "<html>not an nzb</html>" })).await;
+    assert_eq!((junk.status, junk.code()), (StatusCode::UNPROCESSABLE_ENTITY, "bad_nzb"), "{}", junk.raw);
+    assert!(!junk.raw.contains("not an nzb"), "{}", junk.raw);
+    assert_eq!(r.get("/api/v1/nzb-library").await.body, json!([]), "nothing was saved");
     // A text over the limit is refused unread.
     let huge = "x".repeat(16 * 1024 * 1024 + 1);
-    assert_eq!(start(json!({ "text": huge })).await.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(add(json!({ "text": huge })).await.status, StatusCode::PAYLOAD_TOO_LARGE);
 }
 
 #[tokio::test]
@@ -1831,10 +1849,7 @@ async fn stream_limits_and_caps_are_settings_with_ranges_that_take_effect_at_onc
     );
     // The server-wide limit refuses a third and names where to change it.
     assert_eq!(patch(json!({ "stream_total": 2 })).await.status, StatusCode::OK);
-    let third = r
-        .app
-        .send(post("/api/v1/stream/nzb", json!({ "text": post_film(&r.news, "z-", "Z.mkv", FILM) })).cookie(&r.cookie))
-        .await;
+    let third = r.start_own(&post_film(&r.news, "z-", "Z.mkv", FILM)).await;
     assert_eq!(third.status, StatusCode::TOO_MANY_REQUESTS, "{}", third.raw);
     assert!(third.raw.contains("Settings, Usenet") || third.code() == "stream_limit", "{}", third.raw);
 }
@@ -1843,13 +1858,12 @@ async fn stream_limits_and_caps_are_settings_with_ranges_that_take_effect_at_onc
 async fn a_saved_nzb_is_checked_against_the_providers_and_says_ok_partly_or_expired() {
     let r = rig(true).await;
     let nzb = post_film(&r.news, "chk-", "Chk.mkv", FILM);
-    let started = r.app.send(post("/api/v1/stream/nzb", json!({ "text": nzb })).cookie(&r.cookie)).await;
+    let started = r.start_own(&nzb).await;
     let id = started.body["id"].as_str().unwrap().to_owned();
     assert_eq!(r.until_done(&id).await["phase"], "ready");
-    let saved = r.app.send(post(&format!("/api/v1/stream/{id}/save"), json!({})).cookie(&r.cookie)).await;
-    assert_eq!(saved.status, StatusCode::CREATED, "{}", saved.raw);
-    let entry = saved.body["id"].as_i64().unwrap();
-    assert_eq!(saved.body["availability"], serde_json::Value::Null, "never checked");
+    let saved = r.entry_of(&id).await;
+    let entry = saved["id"].as_i64().unwrap();
+    assert_eq!(saved["availability"], serde_json::Value::Null, "never checked");
     let check = || r.app.send(post(&format!("/api/v1/nzb-library/{entry}/check"), json!({})).cookie(&r.cookie));
 
     let ok = check().await;
@@ -1874,12 +1888,12 @@ async fn a_saved_nzb_is_checked_against_the_providers_and_says_ok_partly_or_expi
     r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{id}")).cookie(&r.cookie)).await;
     let old_day = predatarr::now() - 4000 * 86_400;
     let old = post_film(&r.news, "old-", "Old.mkv", FILM).replace("date=\"1\"", &format!("date=\"{old_day}\""));
-    let started = r.app.send(post("/api/v1/stream/nzb", json!({ "text": old })).cookie(&r.cookie)).await;
+    let started = r.start_own(&old).await;
     let sid = started.body["id"].as_str().unwrap().to_owned();
     assert_eq!(r.until_done(&sid).await["phase"], "ready");
-    let saved = r.app.send(post(&format!("/api/v1/stream/{sid}/save"), json!({})).cookie(&r.cookie)).await;
-    assert_eq!((saved.body["posted_at"].as_i64(), saved.body["age_days"].as_i64()), (Some(old_day), Some(4000)));
-    assert_eq!(saved.body["beyond_retention"], false, "no provider states a retention yet");
+    let saved = r.entry_of(&sid).await;
+    assert_eq!((saved["posted_at"].as_i64(), saved["age_days"].as_i64()), (Some(old_day), Some(4000)));
+    assert_eq!(saved["beyond_retention"], false, "no provider states a retention yet");
     let provider = r.get("/api/v1/usenet/providers").await.body[0]["id"].as_i64().unwrap();
     let quota = |body: Value| {
         r.app.send(
@@ -1895,8 +1909,8 @@ async fn a_saved_nzb_is_checked_against_the_providers_and_says_ok_partly_or_expi
         list.body.as_array().unwrap().iter().map(|e| e["beyond_retention"].as_bool().unwrap()).collect();
     assert_eq!(beyond.iter().filter(|b| **b).count(), 1, "only the 4000-day-old entry is past 3000 days: {beyond:?}");
     // Every answer that hands back the entry carries the same hint as the list.
-    let old_entry = saved.body["id"].as_i64().unwrap();
-    let again = r.app.send(post(&format!("/api/v1/stream/{sid}/save"), json!({})).cookie(&r.cookie)).await;
+    let old_entry = saved["id"].as_i64().unwrap();
+    let again = r.app.send(post("/api/v1/nzb-library/own", json!({ "text": old })).cookie(&r.cookie)).await;
     assert_eq!((again.status, again.body["beyond_retention"].clone()), (StatusCode::OK, json!(true)), "{}", again.raw);
     let renamed = r
         .app
@@ -1926,7 +1940,7 @@ async fn a_saved_nzb_is_checked_against_the_providers_and_says_ok_partly_or_expi
 async fn subtitle_files_are_uploaded_converted_saved_listed_and_forgotten() {
     let r = rig(true).await;
     let nzb = post_many(&r.news, "own-", &[("Film.2020.mkv", FILM)]);
-    let started = r.app.send(post("/api/v1/stream/nzb", json!({ "text": nzb })).cookie(&r.cookie)).await;
+    let started = r.start_own(&nzb).await;
     let sid = started.body["id"].as_str().unwrap().to_owned();
     assert_eq!(r.until_done(&sid).await["phase"], "ready");
     let path = format!("/api/v1/stream/{sid}/subtitle-file");
@@ -1963,11 +1977,7 @@ async fn subtitle_files_are_uploaded_converted_saved_listed_and_forgotten() {
         .await;
     assert_eq!(nothing.status, StatusCode::NOT_FOUND);
 
-    // Keeping it needs the NZB in the library.
-    let early = up("Film.2020.de.srt", srt.as_bytes(), true).await;
-    assert_eq!((early.status, early.code()), (StatusCode::CONFLICT, "not_saved"));
-    let saved = r.app.send(post(&format!("/api/v1/stream/{sid}/save"), json!({})).cookie(&r.cookie)).await;
-    assert!(saved.status.is_success(), "{}", saved.raw);
+    let entry = r.entry_of(&sid).await["id"].as_i64().unwrap();
     let kept = up("Film.2020.de.srt", srt.as_bytes(), true).await;
     assert_eq!(kept.status, StatusCode::OK, "{}", kept.raw);
     let sub_id = kept.body["id"].as_i64().unwrap();
@@ -2009,7 +2019,6 @@ async fn subtitle_files_are_uploaded_converted_saved_listed_and_forgotten() {
     );
 
     // They go with the entry, and the AI API sees no text of them.
-    let entry = saved.body["id"].as_i64().unwrap();
     let gone = r.app.send(req(Method::DELETE, &format!("/api/v1/nzb-library/{entry}")).cookie(&r.cookie)).await;
     assert!(gone.status.is_success(), "{}", gone.raw);
     let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM nzb_subtitle").fetch_one(&r.app.state.db).await.unwrap();
@@ -2039,79 +2048,23 @@ async fn search_rows(r: &Rig) -> (String, Vec<(u64, String, String)>) {
 }
 
 #[tokio::test]
-async fn try_another_copy_moves_a_failed_stream_to_another_release_of_the_film() {
-    let news = News::new();
-    // The first release's articles were never posted to the provider: it cannot play.
-    let ghost = News::new();
-    let a = post_film(&ghost, "a-", "Film.A.mkv", FILM);
-    let b = post_film(&news, "b-", "Film.B.mkv", FILM);
-    let r = rig_nzbs(news, [a, b], "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
-    let (search, rows) = search_rows(&r).await;
-    let by = |end: &str| rows.iter().find(|(_, t, _)| t.ends_with(end)).cloned().unwrap();
-    let (row0, _, token0) = by("GRP0");
-    let (row1, _, _) = by("GRP1");
-
-    let started = r.start(&token0).await;
-    let id = started.body["id"].as_str().unwrap().to_owned();
-    let info = r.until_done(&id).await;
-    assert_eq!(info["phase"], "failed", "{info}");
-
-    let another = |stream: String, row: u64, tried: Vec<u64>| {
-        let body = json!({ "search": search, "row": row, "tried": tried });
-        let cookie = r.cookie.clone();
-        let app = &r.app;
-        async move { app.send(post(&format!("/api/v1/stream/{stream}/another"), body).cookie(&cookie)).await }
-    };
-    let moved = another(id.clone(), row0, vec![]).await;
-    assert_eq!(moved.status, StatusCode::OK, "{}", moved.raw);
-    assert_eq!(moved.body["row"].as_u64(), Some(row1));
-    let new_id = moved.body["stream"]["id"].as_str().unwrap().to_owned();
-    assert_ne!(new_id, id);
-    assert_eq!(r.until_done(&new_id).await["phase"], "ready");
-    assert_eq!(r.get(&format!("/api/v1/stream/{id}")).await.status, StatusCode::NOT_FOUND, "the old one stopped");
-
-    // Nothing else is left; the playing stream stays.
-    let none = another(new_id.clone(), row1, vec![row0]).await;
-    assert_eq!((none.status, none.body["error"]["code"].as_str()), (StatusCode::NOT_FOUND, Some("no_other_copy")));
-    assert_eq!(r.get(&format!("/api/v1/stream/{new_id}")).await.status, StatusCode::OK);
-    // A search that is gone, and a body that is not one.
-    let gone = r
-        .app
-        .send(
-            post(&format!("/api/v1/stream/{new_id}/another"), json!({ "search": "0".repeat(32), "row": 0 }))
-                .cookie(&r.cookie),
-        )
-        .await;
-    assert_eq!(gone.body["error"]["code"], "search_gone", "{}", gone.raw);
-    let bad = r
-        .app
-        .send(post(&format!("/api/v1/stream/{new_id}/another"), json!({ "search": "x", "row": 0 })).cookie(&r.cookie))
-        .await;
-    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
-}
-
-#[tokio::test]
-async fn a_start_falls_back_to_another_indexers_copy_when_the_first_file_is_no_nzb() {
+async fn a_save_falls_back_to_another_indexers_copy_when_the_first_file_is_no_nzb() {
     let news = News::new();
     let b = post_film(&news, "b-", "Film.B.mkv", FILM);
     let r = rig_nzbs(news, ["not an nzb".to_owned(), b], "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
     let (_, rows) = search_rows(&r).await;
     let token = |end: &str| rows.iter().find(|(_, t, _)| t.ends_with(end)).unwrap().2.clone();
-    let alone = r.start(&token("GRP0")).await;
-    let failed = r.until_done(alone.body["id"].as_str().unwrap()).await;
-    assert_eq!(failed["phase"], "failed", "{failed}");
-    r.app
-        .send(req(Method::DELETE, &format!("/api/v1/stream/{}", failed["id"].as_str().unwrap())).cookie(&r.cookie))
-        .await;
+    let alone = r.save(json!({ "indexer": r.indexer, "token": token("GRP0") })).await;
+    assert_eq!((alone.status, alone.code()), (StatusCode::BAD_GATEWAY, "nzb_unreachable"), "{}", alone.raw);
 
     let body = json!({ "indexer": r.indexer, "token": token("GRP0"),
         "alternates": [{ "indexer": r.indexer, "token": token("GRP1") }] });
-    let started = r.app.send(post("/api/v1/stream", body).cookie(&r.cookie)).await;
+    let started = r.start_saved(&r.save(body).await).await;
     assert_eq!(started.status, StatusCode::OK, "{}", started.raw);
     assert_eq!(r.until_done(started.body["id"].as_str().unwrap()).await["phase"], "ready");
     let many =
         json!({ "indexer": r.indexer, "token": "t", "alternates": vec![json!({ "indexer": 1, "token": "t" }); 5] });
-    assert_eq!(r.app.send(post("/api/v1/stream", many).cookie(&r.cookie)).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(r.save(many).await.status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -2186,28 +2139,20 @@ async fn a_saved_nzb_whose_articles_are_gone_is_replaced_by_another_release_of_t
     let ghost = News::new();
     let a = post_film(&ghost, "a-", "Some.Movie.2020.1080p.WEB.x264-GRP0.mkv", FILM);
     let b = post_film(&news, "b-", "Some.Movie.2020.720p.HDTV-GRP1.mkv", FILM);
-    let dir = predatarr::testutil::tempdir().unwrap();
-    let env = [("PREDATARR_OFFLINE_DIR", dir.path().to_str().unwrap())];
-    let r = rig_nzbs_env(news, [a, b], "Some.Movie.2020.1080p.WEB.x264-GRP0", &env).await;
-    let started = r.start(&r.tokens[0]).await;
-    let sid = started.body["id"].as_str().unwrap().to_owned();
-    r.until_done(&sid).await;
-    let saved = r.app.send(post(&format!("/api/v1/stream/{sid}/save"), json!({})).cookie(&r.cookie)).await;
+    let r = rig_nzbs(news, [a, b], "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
+    let saved = r.save(json!({ "indexer": r.indexer, "token": r.tokens[0] })).await;
     assert_eq!(saved.status, StatusCode::CREATED, "{}", saved.raw);
     let entry = saved.body["id"].as_i64().unwrap();
     let name = saved.body["name"].clone();
-    r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{sid}")).cookie(&r.cookie)).await;
     let before = r.get(&format!("/api/v1/nzb-library/{entry}/download")).await.bytes;
 
     // It is kept on this server, as far as there was anything to download: nothing.
-    r.app.state.offline.set_min_free(0); // CI's /tmp is smaller than what the server keeps free
-    predatarr::http::routes::nzb_offline::spawn_worker(r.app.state.clone());
     let keep = req(Method::PUT, &format!("/api/v1/nzb-library/{entry}/offline")).cookie(&r.cookie);
     assert_eq!(r.app.send(keep).await.status, StatusCode::OK);
     let copy = offline_done(&r).await;
     assert!(copy["total"].as_i64().unwrap() > 0 && copy["missing"] == copy["total"], "{copy}");
     let old_digest = predatarr::db::nzb_library::digest(&r.app.state.db, entry).await.unwrap().unwrap();
-    let old_files = dir.path().join(r.app.state.offline.entry_name(&old_digest));
+    let old_files = r.dir.path().join(r.app.state.offline.entry_name(&old_digest));
     assert!(old_files.exists());
 
     let begun =
@@ -2245,7 +2190,7 @@ async fn a_saved_nzb_whose_articles_are_gone_is_replaced_by_another_release_of_t
     assert!(copy["bytes"].as_i64().unwrap() > FILM.len() as i64);
     assert!(!old_files.exists());
     let digest = predatarr::db::nzb_library::digest(&r.app.state.db, entry).await.unwrap().unwrap();
-    assert!(dir.path().join(r.app.state.offline.entry_name(&digest)).exists());
+    assert!(r.dir.path().join(r.app.state.offline.entry_name(&digest)).exists());
     // A download of the old NZB still running then has no say over the new copy.
     use predatarr::db::nzb_offline::{Progress, update};
     let late = |digest: Vec<u8>| {
@@ -2357,8 +2302,10 @@ async fn a_cast_link_ends_with_the_key_or_user_it_was_made_by() {
     // An API key's stream.
     let key = r.app.send(post("/api/v1/api-keys", json!({ "name": "tv" })).cookie(&r.cookie)).await;
     let secret = key.body["key"].as_str().unwrap().to_owned();
-    let body = json!({ "indexer": r.indexer, "token": r.tokens[0] });
-    let started = r.app.send(post("/api/v1/stream", body).header("x-api-key", &secret)).await;
+    let entry = r.save(json!({ "indexer": r.indexer, "token": r.tokens[0] })).await.body["id"].as_i64().unwrap();
+    keep_on_server(&r.app, &r.cookie, entry).await;
+    let play_entry = format!("/api/v1/nzb-library/{entry}/stream");
+    let started = r.app.send(post(&play_entry, json!({})).header("x-api-key", &secret)).await;
     assert_eq!(started.status, StatusCode::OK, "{}", started.raw);
     let id = started.body["id"].as_str().unwrap().to_owned();
     let mut link = None;
@@ -2383,9 +2330,7 @@ async fn a_cast_link_ends_with_the_key_or_user_it_was_made_by() {
     let guest_id = made.await.body["id"].as_i64().unwrap();
     for change in ["role", "delete"] {
         let guest = app.login_as("guest", PASSWORD).await;
-        let body = json!({ "indexer": r.indexer, "token": r.tokens[1] });
-        let started = app.send(post("/api/v1/stream", body).cookie(&guest)).await;
-        // A viewer may not start one from a search, so the second round begins as an admin again.
+        let started = app.send(post(&play_entry, json!({})).cookie(&guest)).await;
         assert_eq!(started.status, StatusCode::OK, "{change}: {}", started.raw);
         let id = started.body["id"].as_str().unwrap().to_owned();
         let mut link = None;

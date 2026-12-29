@@ -1,4 +1,4 @@
-//! `/api/v1/usenet/*`: provider settings and the connection guide (docs/specs/streaming.md §6.4).
+//! `/api/v1/usenet/*`: provider settings (docs/specs/streaming.md §6.4).
 
 use crate::common;
 
@@ -50,12 +50,7 @@ fn provider(name: &str) -> Value {
 #[tokio::test]
 async fn every_endpoint_needs_a_login() {
     let app = app_with_user(&[]).await;
-    for r in [
-        get(BASE),
-        get("/api/v1/usenet/guide"),
-        post(BASE, provider("a")),
-        post("/api/v1/usenet/providers/1/test", json!({})),
-    ] {
+    for r in [get(BASE), post(BASE, provider("a")), post("/api/v1/usenet/providers/1/test", json!({}))] {
         assert_eq!(app.send(r).await.status, StatusCode::UNAUTHORIZED);
     }
     assert_eq!(app.send(patch("/api/v1/usenet/providers/1", json!({}))).await.status, StatusCode::UNAUTHORIZED);
@@ -304,49 +299,6 @@ async fn the_test_endpoint_logs_in_over_verified_tls_and_reports_failures_in_wor
     );
 
     assert_eq!(c.post(&format!("{BASE}/999/test"), json!({})).await.status, StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
-async fn the_guide_computes_connections_and_streams() {
-    let c = Ctx::new().await;
-    let g = c.get("/api/v1/usenet/guide").await;
-    assert_eq!(g.status, StatusCode::OK, "{}", g.raw);
-    assert_eq!((g.body["total_connections"].as_i64(), g.body["backup_connections"].as_i64()), (Some(0), Some(0)));
-    assert_eq!(g.body["mbps_per_connection"], 0.75);
-    let tier = |g: &Resp, i: usize| {
-        let t = &g.body["tiers"][i];
-        (
-            t["name"].as_str().unwrap().to_owned(),
-            t["connections_min"].as_u64().unwrap(),
-            t["connections_max"].as_u64().unwrap(),
-            t["streams"].as_u64().unwrap(),
-        )
-    };
-    // ceil(1.5 × Mbit/s ÷ (0.75 MB/s × 8)) + 2 spare, at the low and the high bit rate of each tier.
-    assert_eq!(tier(&g, 0), ("1080p WEB-DL".into(), 4, 6, 0));
-    assert_eq!(tier(&g, 1), ("1080p remux".into(), 9, 12, 0));
-    assert_eq!(tier(&g, 2), ("4K remux".into(), 17, 22, 0));
-    let warning = g.body["warning"].as_str().unwrap();
-    assert!(warning.contains("SABnzbd") && warning.contains("share"));
-
-    c.create(json!({ "name": "main", "host": "a.example", "username": "u", "password": "p", "max_connections": 30 }))
-        .await;
-    c.create(json!({ "name": "backup", "host": "b.example", "username": "u", "password": "p", "max_connections": 10, "priority": 1 })).await;
-    c.create(json!({ "name": "off", "host": "c.example", "username": "u", "password": "p", "max_connections": 50, "enabled": false })).await;
-    let g = c.get("/api/v1/usenet/guide").await;
-    assert_eq!((g.body["total_connections"].as_i64(), g.body["backup_connections"].as_i64()), (Some(30), Some(10)));
-    assert_eq!(g.body["providers"].as_array().unwrap().len(), 2, "disabled providers are left out");
-    assert_eq!((tier(&g, 0).3, tier(&g, 1).3, tier(&g, 2).3), (5, 2, 1), "30 / 6, 30 / 12, 30 / 22");
-
-    // A measured rate of 3 MB/s per connection (24 Mbit/s) needs far fewer.
-    let g = c.get("/api/v1/usenet/guide?mbps=3").await;
-    assert_eq!(tier(&g, 0), ("1080p WEB-DL".into(), 3, 3, 10));
-    assert_eq!(tier(&g, 2), ("4K remux".into(), 6, 7, 4));
-
-    for bad in ["mbps=0", "mbps=-1", "mbps=51", "mbps=abc", "mbps=NaN"] {
-        let r = c.get(&format!("/api/v1/usenet/guide?{bad}")).await;
-        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.raw);
-    }
 }
 
 #[tokio::test]

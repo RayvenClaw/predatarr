@@ -2,8 +2,9 @@
 // player must reach the first picture, the steps must fold away, the file's format must show, and
 // no phone-sized layout may scroll sideways. Exit code 1 when a check fails.
 const { chromium } = require("@playwright/test");
+const { watch } = require("./watch.cjs");
 const BASE = process.env.BASE || "http://127.0.0.1:18797";
-const DUAL = /Play Demo.Film.2020.1080p.WEB.AV1-DUAL/;
+const DUAL = "Demo.Film.2020.1080p.WEB.AV1-DUAL";
 const fails = [];
 const check = (ok, what, extra) => {
   console.log(ok ? "ok  " : "FAIL", what, extra === undefined ? "" : JSON.stringify(extra));
@@ -26,17 +27,12 @@ const check = (ok, what, extra) => {
     data: { username: "admin", password: "demo-password-123" },
     headers: { Origin: BASE },
   });
-  await page.goto("/indexers/search");
-  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
-  await page.getByRole("button", { name: "Search" }).first().click();
-  await page.getByRole("button", { name: DUAL }).waitFor({ timeout: 20000 });
-  await page.getByRole("button", { name: DUAL }).click();
-  await page.waitForURL(/\/watch\//, { timeout: 20000 });
+  await watch(page, DUAL);
 
   // The list is up from the start and stays until the film can play.
   const list = page.getByRole("list", { name: "Getting the stream ready" });
   await list.waitFor({ timeout: 20000 });
-  check((await list.getByRole("listitem").count()) === 7, "the list has all seven steps");
+  check((await list.getByRole("listitem").count()) === 6, "the list has all six steps");
   await page.screenshot({ path: "/shots/steps-preparing.png", fullPage: true });
 
   await page.waitForFunction(

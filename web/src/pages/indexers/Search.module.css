@@ -734,11 +734,8 @@
   flex: none;
 }
 
-.playIcon {
-  color: var(--accent-text);
-}
-
-.playError {
+.keepNote {
+  margin: 0;
   max-width: 12rem;
   white-space: normal;
 }
@@ -859,7 +856,7 @@
     display: inline;
   }
 
-  .playError {
+  .keepNote {
     max-width: none;
   }
 

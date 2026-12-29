@@ -114,7 +114,7 @@ async fn continue_watching_lists_at_most_eight_unfinished_entries_of_this_viewer
     app.add_user("other", PASSWORD).await;
     let cookie = app.login().await;
     let other = app.login_as("other", PASSWORD).await;
-    for id in 1..=10 {
+    for id in 1..=12 {
         sqlx::query(
             "INSERT INTO nzb_library (id, name, digest, files, posted_bytes, nzb_bytes, created_at, body_enc)
              VALUES (?, ?, randomblob(32), 1, 1, 1, 1, zeroblob(1))",
@@ -125,6 +125,15 @@ async fn continue_watching_lists_at_most_eight_unfinished_entries_of_this_viewer
         .await
         .unwrap();
     }
+    // Film 11 is on its way and 12 was never downloaded: neither can be watched, so neither is listed.
+    for id in 1..=11 {
+        sqlx::query("INSERT INTO nzb_offline (entry_id, state, queued_at) VALUES (?, ?, 1)")
+            .bind(id)
+            .bind(if id == 11 { "downloading" } else { "done" })
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+    }
     let save = |who: &str, id: i64, seconds: i64| {
         let key = format!("{id:064x}");
         app.send(
@@ -134,7 +143,7 @@ async fn continue_watching_lists_at_most_eight_unfinished_entries_of_this_viewer
         )
     };
     assert_eq!(app.send(get("/api/v1/watch/continue").cookie(&cookie)).await.body, json!([]));
-    for id in 1..=10 {
+    for id in 1..=12 {
         assert_eq!(save(&cookie, id, 100 + id).await.status, StatusCode::NO_CONTENT);
     }
     // Finished (nine tenths) and not started are not shown; another viewer's are not either.
@@ -145,6 +154,7 @@ async fn continue_watching_lists_at_most_eight_unfinished_entries_of_this_viewer
     let items = list.body.as_array().unwrap();
     assert_eq!(items.len(), 8, "{}", list.raw);
     assert!(items.iter().all(|i| i["library_id"] != 3), "a finished entry is not on the shelf");
+    assert!(items.iter().all(|i| i["library_id"].as_i64() <= Some(10)), "{}", list.raw);
     assert_eq!(items[0]["name"].as_str().map(|n| n.starts_with("Film ")), Some(true));
     assert_eq!(items[0]["duration"], 1000);
     let theirs = app.send(get("/api/v1/watch/continue").cookie(&other)).await;

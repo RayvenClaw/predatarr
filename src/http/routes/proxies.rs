@@ -408,7 +408,7 @@ pub async fn update_proxy(
         proxy::link_backups(&st.db, &st.key, None).await?;
         // Unless some may still go through the backup it no longer has.
         if row.usenet && row.backup_id.is_some() && row.backup_id != backup {
-            st.streams.drop_all().await;
+            st.streams.drop_connections().await;
         }
     } else {
         // A proxy reads a plain http request whole, its key or password included. Choosing a proxy
@@ -422,7 +422,7 @@ pub async fn update_proxy(
         // Its old tunnel must not carry on: what uses this proxy now goes the new way or fails.
         proxy::link_backups(&st.db, &st.key, Some(&row.url_enc)).await?;
         if row.usenet || row.backs_usenet {
-            st.streams.drop_all().await;
+            st.streams.drop_connections().await;
         }
     }
     audit(&st.db, now, &principal.actor(), "proxy_updated", Some(&format!("proxy:{id}")), json!({ "name": name }))

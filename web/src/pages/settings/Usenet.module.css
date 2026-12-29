@@ -24,29 +24,6 @@
   font-size: var(--fs-sm);
 }
 
-.guide {
-  display: grid;
-  gap: var(--sp-3);
-  margin-top: var(--sp-5);
-}
-
-.guideHead {
-  display: grid;
-  gap: var(--sp-1);
-}
-
-/* As wide as one column of the stream limits above, so its hint fits on a line or two instead of
-   wrapping in a 14rem strip beside empty space. */
-.speed {
-  max-width: calc((100% - var(--sp-4)) / 2);
-}
-
-@media (max-width: 639px) {
-  .speed {
-    max-width: none;
-  }
-}
-
 .num {
   text-align: right;
   font-variant-numeric: tabular-nums;

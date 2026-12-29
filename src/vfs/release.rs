@@ -1263,8 +1263,7 @@ mod tests {
         assert!(matches!(e, ReleaseError::Unavailable(_)), "{e}");
         // The log line and the failure shown say so without a release name, and the code is its own.
         let shown = crate::stream::session::StreamFailure::from(&e);
-        assert_eq!(shown.code, "usenet_unavailable");
-        assert!(shown.message.contains("try again"), "{}", shown.message);
+        assert_eq!(shown.code, "copy_unreadable");
         assert!(!e.to_string().contains("incomplete"), "{e}");
     }
 

@@ -98,22 +98,21 @@ private fun rememberProviders() = rememberLoaded<List<ProviderOut>>("providers",
 internal fun ColumnScope.UsenetSettings() {
     val loaded = rememberProviders()
     val now = now
-    Note("The servers a release is streamed from. Their passwords are stored encrypted.")
+    Note("The servers releases are downloaded from. Their passwords are stored encrypted.")
     ServiceList("usenet", loaded, loaded.value.orEmpty().map { p ->
         val quota = if (p.quotaGb > 0) "${size(p.quotaUsedBytes)} of ${number(p.quotaGb)} GB used" else null
         Served(p.id, p.name, parts("${p.host}:${p.port}", count(p.maxConnections, "connection"), quota, p.accountEndsOn?.let { "account ends on $it" }), p.enabled, if (p.priority == 0L) "Primary" else "Backup", if (p.priority == 0L) Mood.GOOD else Mood.BUSY)
-    }, "Add the server of your Usenet account to stream releases.", "Add a provider")
+    }, "Add the server of your Usenet account to download releases to the server.", "Add a provider")
     StreamSettings()
-    StreamGuide()
 }
 
 private class Limit(val key: String, val label: String, val hint: String, val least: Long, val most: Long, val of: (StreamSettings) -> Long)
 private val limits = listOf(
     Limit("stream_per_user", "Streams per user", "How many a person may run at once.", 1, 10) { it.streamPerUser },
-    Limit("stream_total", "Streams in all", "All people together. Each one holds connections to your providers.", 1, 32) { it.streamTotal },
+    Limit("stream_total", "Streams in all", "All people together.", 1, 32) { it.streamTotal },
     Limit("stream_idle_s", "Seconds idle before a stream ends", "One nobody asks about is stopped after this long.", 30, 3600) { it.streamIdleS },
     Limit("stream_detach_s", "Seconds a closed page keeps its stream", "Whoever comes back within this time finds the stream still there.", 5, 300) { it.streamDetachS },
-    Limit("download_limit_mbps", "Download cap, Mbit/s", "For what is read from your providers for streams and checks. 0 is no cap.", 0, 100_000) { it.downloadLimitMbps },
+    Limit("download_limit_mbps", "Download cap, Mbit/s", "For what is read from your providers for downloads and checks. 0 is no cap.", 0, 100_000) { it.downloadLimitMbps },
     Limit("serve_limit_mbps", "Sending cap, Mbit/s", "For what is sent to players and downloads. 0 is no cap.", 0, 100_000) { it.serveLimitMbps },
     Limit("library_check_days", "Check saved NZBs every so many days", "Asks for a few articles of one saved NZB every few minutes, and tells you when one has gone. 0 is only when you ask for it.", 0, 365) { it.libraryCheckDays },
 )
@@ -149,21 +148,6 @@ private fun StreamSettings() {
 }
 
 /** How many connections a number of streams takes. */
-@Composable
-private fun StreamGuide() = Card(title = "How many connections do you need?") {
-    var speed by rememberSaveable { mutableStateOf<Double?>(null) }
-    val asked = speed?.takeIf { it in 0.1..50.0 }
-    Muted("A stream reads ahead faster than it plays, so each takes several connections at once.")
-    NumberField(speed, "Speed of one connection, MB/s", hint = "0.75 unless you know better.", whole = false, least = 0.1, most = 50.0, empty = "0.75") { speed = it }
-    Await(rememberLoaded<Guide>("usenet guide $asked", Topic.SETUP) { get("usenet/guide", "mbps" to asked) }) { g ->
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Your primary providers give you ${count(g.totalConnections, "connection")}${if (g.backupConnections > 0) ", and ${number(g.backupConnections)} more on backups for articles that are missing" else ""}.")
-            for (t in g.tiers) Lines("${t.name}, ${t.mbitMin} to ${t.mbitMax} Mbit/s", "${t.connectionsMin} to ${t.connectionsMax} connections for each stream, so ${count(t.streams, "stream")} at once")
-            Muted(g.warning)
-        }
-    }
-}
-
 @Serializable
 private data class ProviderDraft(val name: String = "", val host: String = "", val port: Long? = 563, val user: String = "", val password: String = "", val connections: Long? = 8, val depth: Long = 2, val backup: Boolean = false, val on: Boolean = true, val ca: String = "", val noCa: Boolean = false, val end: String = "")
 
@@ -181,7 +165,7 @@ private fun ProviderForm(p: ProviderOut?) {
     val badPassword = if (d.password.length > 256) "At most 256 characters." else if (d.password.isNotEmpty()) null else if (p == null) "Enter the password of the account." else if (moved) "Enter it again, as the server, the name or the certificate changed." else null
     val badEnd = "Write it like 2027-01-31.".takeIf { d.end.isNotBlank() && runCatching { LocalDate.parse(d.end.trim()) }.isFailure }
     val wrong = nameFault(d.name) != null || badHost != null || badUser != null || badPassword != null || badEnd != null || d.port == null || d.port !in 1L..65535L || d.connections == null || d.connections !in 1L..100L
-    ServiceForm(p?.name ?: "New provider", "usenet/providers", p?.id, d.name, "Streams stop using this provider. The account itself is not touched.", d != start, wrong, what = {
+    ServiceForm(p?.name ?: "New provider", "usenet/providers", p?.id, d.name, "Downloads stop using this provider. The account itself is not touched.", d != start, wrong, what = {
         val all = mutableMapOf<String, Any?>("name" to d.name.trim(), "host" to host, "port" to d.port, "username" to d.user, "max_connections" to d.connections, "pipeline_depth" to d.depth, "priority" to if (d.backup) 1 else 0, "enabled" to d.on, "account_ends_on" to d.end.trim().ifEmpty { null })
         if (d.password.isNotEmpty()) all["password"] = d.password
         if (d.noCa) all["ca_pem"] = null else if (d.ca.isNotBlank()) all["ca_pem"] = d.ca.trim()
@@ -237,7 +221,7 @@ internal fun ColumnScope.ProxySettings() {
     }, "Everything goes out directly until you add one.", "Add a proxy")
     val set = rememberStreamSettings()
     if (all.isNotEmpty()) set.value?.let { s ->
-        Card { ProxyField("Usenet traffic goes through", s.proxyId, "Every stream reads from your providers through it. If it is down they fail, and never go direct. Changing it stops running streams.") { to -> shell.run { set.value = shell.api.send("PATCH", "usenet/settings", body("proxy_id" to to)); shell.app.live.bump(Topic.SETUP); shell.say("Saved.") } } }
+        Card { ProxyField("Usenet traffic goes through", s.proxyId, "Every download and check goes through it. If it is down they fail, and never go direct.") { to -> shell.run { set.value = shell.api.send("PATCH", "usenet/settings", body("proxy_id" to to)); shell.app.live.bump(Topic.SETUP); shell.say("Saved.") } } }
     }
 }
 

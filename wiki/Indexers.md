@@ -55,10 +55,10 @@ An indexer can go through its own [proxy or VPN](https://github.com/RayvenClaw/p
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/RayvenClaw/predatarr/main/docs/screenshots/search-dark.webp">
-  <img src="https://raw.githubusercontent.com/RayvenClaw/predatarr/main/docs/screenshots/search-light.webp" alt="Manual search: releases from all indexers in one table, each with play and download buttons" width="100%">
+  <img src="https://raw.githubusercontent.com/RayvenClaw/predatarr/main/docs/screenshots/search-light.webp" alt="Manual search: releases from all indexers in one table, each with download buttons" width="100%">
 </picture>
 
-**Indexing → Manual search** asks every indexer at once. From a result you can [play a Usenet release](https://github.com/RayvenClaw/predatarr/wiki/Streaming), download it, or send it to a download client. `{TvdbId:81189}`, `{TmdbId:603}` and `{ImdbId:tt0133093}` search by id.
+**Indexing → Manual search** asks every indexer at once. From a result you can [download a Usenet release to the server](https://github.com/RayvenClaw/predatarr/wiki/NZB-library), load the pictures posted in it, save its NZB or torrent, or send it to a download client. `{TvdbId:81189}`, `{TmdbId:603}` and `{ImdbId:tt0133093}` search by id.
 
 ## Other tools
 

@@ -6,7 +6,7 @@ There is no default password and no way in without signing in. The first user is
 ## Users and viewers
 
 **Settings → Users and keys.** An administrator can do everything. A **viewer** can watch the
-[NZB library](streaming.md#the-nzb-library) and look after their own sign-in, and nothing else, so the player can be
+[NZB library](player.md#the-nzb-library) and look after their own sign-in, and nothing else, so the player can be
 shared with a household. Changing a role ends the user's sessions. The last administrator cannot be removed.
 
 Five wrong passwords lock a name from that address for 15 minutes. **Settings → Account** lists the devices you are

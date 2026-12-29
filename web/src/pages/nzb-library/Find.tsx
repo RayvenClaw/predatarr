@@ -1,11 +1,11 @@
 /**
- * "Search all NZBs": every NZB predatarr holds in one list, to find by name and to watch or download
+ * "Search all NZBs": every NZB predatarr holds in one list, to find by name, and to watch or download
  * (spec nzb-library.md, Searching everything stored). That is the library's entries in all folders and
  * the NZBs the manual search kept (indexer-proxy.md §8.8), which no page showed before.
  */
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router";
+import { Link, useLocation } from "react-router";
 import { api, baseUrl, unwrap, type Schemas } from "../../api/client";
 import {
   Button,
@@ -32,8 +32,8 @@ import {
   SOURCE_ORDER,
   type SizeId,
 } from "./facts";
-import { fetchPlayer, keepStarted } from "../watch/start";
 import { Gallery } from "./Gallery";
+import { onItsWay, onServer, useKeep } from "./keep";
 import { named, pathTo, type NzbEntry, type NzbFolder } from "./model";
 import s from "./NzbLibrary.module.css";
 
@@ -83,6 +83,12 @@ export function stored(entries: NzbEntry[], kept: KeptNzb[]): Stored[] {
   return all.sort((a, b) => b.at - a.at);
 }
 
+/** The library entry of a stored NZB: one kept from a search is saved first. */
+export const entryFor = (n: Stored) =>
+  n.kind === "library"
+    ? n.entry
+    : unwrap(api.POST("/api/v1/kept-nzbs/{key}/save", { params: { path: { key: n.kept.key } } }));
+
 /** What the dialog had on screen when a watch page was opened from it. */
 type FindMemory = {
   /** The page's history entry: Back returns to the same key, a fresh visit never does. */
@@ -119,7 +125,6 @@ export function FindDialog({
   folders: NzbFolder[];
   onClose: () => void;
 }) {
-  const navigate = useNavigate();
   const here = useLocation().key;
   const back = memory?.key === here ? memory : null;
   const kept = useQuery({
@@ -169,18 +174,7 @@ export function FindDialog({
     },
     [],
   );
-  const queryClient = useQueryClient();
-  const play = useMutation({
-    onMutate: fetchPlayer,
-    mutationFn: (key: string) =>
-      unwrap(api.POST("/api/v1/kept-nzbs/{key}/stream", { params: { path: { key } } })),
-    onSuccess: (stream) => {
-      keepStarted(queryClient, stream);
-      leaveForWatch();
-      onClose();
-      void navigate(`/watch/${encodeURIComponent(stream.id)}?from=library`);
-    },
-  });
+  const keep = useKeep(entryFor);
   const all = stored(entries, kept.data ?? []);
   const rows = all.map((n) => ({
     n,
@@ -231,9 +225,6 @@ export function FindDialog({
       CODEC_ORDER,
     ),
   };
-  const watch = (n: Stored) => {
-    if (n.kind === "kept") play.mutate(n.kept.key);
-  };
   const folderOf = (id: number) =>
     pathTo(folders, id)
       .map((f) => f.name)
@@ -246,12 +237,7 @@ export function FindDialog({
       onOpenChange={(open) => !open && onClose()}
       title="Search all NZBs"
       description="Everything predatarr holds: the library's entries in every folder, and the NZBs your manual searches fetched."
-      busy={play.isPending}
-      footer={
-        <Button disabled={play.isPending} onClick={onClose}>
-          Close
-        </Button>
-      }
+      footer={<Button onClick={onClose}>Close</Button>}
     >
       <div className={s.find}>
         <label htmlFor="nzb-find" className="visually-hidden">
@@ -355,22 +341,20 @@ export function FindDialog({
           onRetry={() => void kept.refetch()}
         />
       )}
-      {play.error && <ErrorText error={play.error} />}
+      {keep.error && <ErrorText error={keep.error} />}
       {kept.isPending && entries.length === 0 ? (
         <Loading />
       ) : found.length === 0 ? (
         <p className={s.findEmpty}>
           {all.length === 0
-            ? "Nothing is stored yet. Play or download a release from the manual search and it is kept here."
+            ? "Nothing is stored yet. Download a release from the manual search and it is kept here."
             : "No stored NZB matches these words and filters."}
         </p>
       ) : view === "gallery" ? (
         <Gallery
           found={found}
-          busyKey={play.isPending ? (play.variables ?? null) : null}
           at={at}
           setAt={setAt}
-          onWatch={watch}
           onClose={() => {
             leaveForWatch();
             onClose();
@@ -401,7 +385,7 @@ export function FindDialog({
                   )}
                 </span>
                 <span className={s.findActions}>
-                  {n.kind === "library" ? (
+                  {n.kind === "library" && onServer(n.entry) ? (
                     <Link
                       className={buttonClass("primary", "sm")}
                       to={`/watch/library/${n.entry.id}`}
@@ -414,12 +398,13 @@ export function FindDialog({
                     <Button
                       variant="primary"
                       size="sm"
-                      busy={play.isPending && play.variables === n.kept.key}
-                      disabled={play.isPending}
-                      onClick={() => play.mutate(n.kept.key)}
-                      aria-label={`Watch ${n.name}`}
+                      busy={keep.isPending && keep.variables?.name === n.name}
+                      disabled={keep.isPending || (n.kind === "library" && onItsWay(n.entry))}
+                      onClick={() => keep.mutate(n)}
+                      title="Download to this server, to watch it here"
+                      aria-label={`Download ${n.name} to this server`}
                     >
-                      Watch
+                      Download
                     </Button>
                   )}
                   <a
@@ -430,9 +415,9 @@ export function FindDialog({
                         : `${baseUrl()}/api/v1/kept-nzbs/${n.kept.key}/download`
                     }
                     download
-                    aria-label={`Download ${n.name}`}
+                    aria-label={`Download the NZB file of ${n.name}`}
                   >
-                    Download
+                    NZB file
                   </a>
                 </span>
                 {n.images.length > 0 && (

@@ -26,7 +26,6 @@ const INFO: StreamInfo = {
   phase: "ready",
   ready: null,
   failure: null,
-  saveable: false,
   library_id: null,
   library_poster: false,
   file_name: "Show.S01E01.mkv",

@@ -230,11 +230,6 @@ export function FilterPanel({
         </label>
         <div className={s.switchRow}>
           <Checkbox
-            label="Playable only (Usenet, with a Play button)"
-            checked={f.playable}
-            onChange={(playable) => set({ playable })}
-          />
-          <Checkbox
             label="Freeleech only"
             checked={f.freeleech}
             onChange={(freeleech) => set({ freeleech })}

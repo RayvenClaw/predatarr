@@ -10,7 +10,7 @@ For Newznab and Torznab indexers it can. Trackers that exist only as Prowlarr de
 No. Hunting works without it. [Language titles](https://github.com/RayvenClaw/predatarr/wiki/Language-titles), the [release filter](https://github.com/RayvenClaw/predatarr/wiki/Release-filter) and the detection of languages nobody released need it.
 
 **Does it work without Usenet?**
-Yes. Hunting works with torrents as well. Only [streaming](https://github.com/RayvenClaw/predatarr/wiki/Streaming), the [NZB library](https://github.com/RayvenClaw/predatarr/wiki/NZB-library) and the checks of Usenet releases need a Usenet provider.
+Yes. Hunting works with torrents as well. Only the [NZB library](https://github.com/RayvenClaw/predatarr/wiki/NZB-library), its [player](https://github.com/RayvenClaw/predatarr/wiki/Player) and the checks of Usenet releases need a Usenet provider.
 
 **Does it run on a Raspberry Pi or another ARM machine?**
 There is no published image for ARM. Images are built for `linux/amd64`.

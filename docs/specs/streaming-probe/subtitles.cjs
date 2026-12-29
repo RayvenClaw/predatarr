@@ -2,8 +2,9 @@
 // with DEMO_FILM=<subs_film.mkv>. The default track must show without touching anything, at the right
 // time, after a seek too, and asking for it must not read the rest of the film. Exit code 1 on a failure.
 const { chromium } = require("@playwright/test");
+const { watch } = require("./watch.cjs");
 const BASE = process.env.BASE || "http://127.0.0.1:18797";
-const FILM = /Play Demo.Film.2020.1080p.WEB.AV1-LONG/;
+const FILM = "Demo.Film.2020.1080p.WEB.AV1-LONG";
 const fails = [];
 const check = (ok, what, extra) => { console.log(ok ? "ok  " : "FAIL", what, extra === undefined ? "" : JSON.stringify(extra)); if (!ok) fails.push(what); };
 
@@ -31,11 +32,7 @@ const showing = (page, text) => page.waitForFunction((want) => [...document.quer
   page.on("pageerror", (e) => problems.push(e.message));
   await page.addInitScript(() => { window.__viol = []; document.addEventListener("securitypolicyviolation", (e) => window.__viol.push(e.violatedDirective)); });
   await ctx.request.post("/api/v1/auth/login", { data: { username: "admin", password: "demo-password-123" }, headers: { Origin: BASE } });
-  await page.goto("/indexers/search");
-  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
-  await page.getByRole("button", { name: "Search" }).first().click();
-  await page.getByRole("button", { name: FILM }).click();
-  await page.waitForURL(/\/watch\//, { timeout: 20000 });
+  await watch(page, FILM);
   await page.waitForFunction(() => { const e = document.querySelector("video"); return e && e.currentTime > 0.5 && !e.paused; }, null, { timeout: 60000 });
 
   const master = await (await ctx.request.get(`/api/v1/stream/${id}/master.m3u8`)).text();

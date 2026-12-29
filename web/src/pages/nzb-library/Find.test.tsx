@@ -39,6 +39,9 @@ const entry = (over: Partial<NzbEntry> = {}): NzbEntry => ({
   ...over,
 });
 
+/** A copy on this server: only then can an entry be watched. */
+const HERE = { state: "done", total: 10, done: 10, missing: 0, bytes: 4_000_000_000, error: null };
+
 const kept = (over: Partial<KeptNzb> = {}): KeptNzb => ({
   key: KEY_A,
   name: "Other.Show.S01E02.720p",
@@ -154,16 +157,19 @@ describe("what a release name says", () => {
 });
 
 describe("the gallery view", () => {
-  it("steps through the pictures of the NZBs left and starts the one shown", async () => {
+  it("steps through the pictures of the NZBs left and downloads the one shown", async () => {
     const user = userEvent.setup();
     const api = page(
-      [entry({ id: 7 })],
+      [entry({ id: 7, offline: HERE })],
       [
         kept({ images: [picture(11), picture(12)] }),
         kept({ key: KEY_B, name: "Plain.Kept", kept_at: 1_700_000_000 }),
         kept({ key: "c".repeat(64), name: "Saved.One", library_id: 7, images: [picture(21)] }),
       ],
-      { "POST /kept-nzbs/{key}/stream": { status: 200, body: { id: "abc123" } as never } },
+      {
+        "POST /kept-nzbs/{key}/save": { status: 201, body: entry({ id: 8 }) as never },
+        "PUT /nzb-library/{id}/offline": { status: 200, body: entry({ id: 8 }) as never },
+      },
     );
     const dialog = await openSearch(user);
     await waitFor(() => expect(names(dialog)).toHaveLength(3));
@@ -203,8 +209,9 @@ describe("the gallery view", () => {
     await user.click(
       within(dialog).getAllByRole("button", { name: /Open 2 pictures of Other/ })[0] as HTMLElement,
     );
-    await user.click(within(dialog).getByRole("button", { name: "Watch" }));
-    await waitFor(() => expect(api.find("POST", `/kept-nzbs/${KEY_A}/stream`)).toHaveLength(1));
+    await user.click(within(dialog).getByRole("button", { name: "Download to this server" }));
+    await waitFor(() => expect(api.find("PUT", "/nzb-library/8/offline")).toHaveLength(1));
+    expect(api.find("POST", `/kept-nzbs/${KEY_A}/save`)).toHaveLength(1);
   });
 
   it("saves a kept NZB to the library from the viewer, and only a kept one", async () => {
@@ -289,7 +296,7 @@ describe("the gallery view", () => {
       );
     }
     page(
-      [entry({ id: 7 })],
+      [entry({ id: 7, offline: HERE })],
       [kept({ library_id: 7, images: [picture(11), picture(12)] })],
       {},
       <Host />,
@@ -465,7 +472,7 @@ describe("Search all NZBs", () => {
     const user = userEvent.setup();
     const api = page(
       [
-        entry(),
+        entry({ offline: HERE }),
         entry({ id: 2, name: "Some.Movie.1999.2160p", folder_id: 2, saved_at: 1_700_000_000 }),
       ],
       [kept(), kept({ key: KEY_B, name: "Some.Movie.2020.720p", kept_at: 1_750_000_000 })],
@@ -492,12 +499,12 @@ describe("Search all NZBs", () => {
     expect(saved.getAttribute("href")).toBe("/watch/library/1");
     expect(
       within(dialog)
-        .getByRole("link", { name: "Download Some.Movie.2020.720p" })
+        .getByRole("link", { name: "Download the NZB file of Some.Movie.2020.720p" })
         .getAttribute("href"),
     ).toMatch(new RegExp(`/api/v1/kept-nzbs/${KEY_B}/download$`));
     expect(
       within(dialog)
-        .getByRole("link", { name: "Download Some.Movie.2020.1080p" })
+        .getByRole("link", { name: "Download the NZB file of Some.Movie.2020.1080p" })
         .getAttribute("href"),
     ).toMatch(/\/api\/v1\/nzb-library\/1\/download$/);
 
@@ -531,32 +538,37 @@ describe("Search all NZBs", () => {
     expect(srcs(third as HTMLElement)).toEqual([]);
   });
 
-  it("plays a kept NZB without a search and opens its stream", async () => {
+  it("saves a kept NZB and downloads it to this server, and offers no way to play it", async () => {
     const user = userEvent.setup();
     const api = page([], [kept()], {
-      "POST /kept-nzbs/{key}/stream": { status: 200, body: { id: "abc123" } },
+      "POST /kept-nzbs/{key}/save": { status: 201, body: entry({ id: 8 }) },
+      "PUT /nzb-library/{id}/offline": { status: 200, body: entry({ id: 8 }) },
     });
     const dialog = await openSearch(user);
-    await user.click(
-      await within(dialog).findByRole("button", { name: "Watch Other.Show.S01E02.720p" }),
-    );
-    await waitFor(() => expect(currentLocation()).toBe("/watch/abc123?from=library"));
-    expect(api.find("POST", `/kept-nzbs/${KEY_A}/stream`)).toHaveLength(1);
+    const button = await within(dialog).findByRole("button", {
+      name: "Download Other.Show.S01E02.720p to this server",
+    });
+    expect(within(dialog).queryByRole("link", { name: /^Watch/ })).toBeNull();
+    await user.click(button);
+    await waitFor(() => expect(api.find("PUT", "/nzb-library/8/offline")).toHaveLength(1));
+    expect(api.find("POST", `/kept-nzbs/${KEY_A}/save`)).toHaveLength(1);
   });
 
-  it("says why a kept NZB did not start and stays open", async () => {
+  it("says why a kept NZB could not be saved and stays open", async () => {
     const user = userEvent.setup();
     page([], [kept()], {
-      "POST /kept-nzbs/{key}/stream": {
-        status: 429,
-        body: apiError("stream_limit", "You already have a stream running. Stop it first."),
+      "POST /kept-nzbs/{key}/save": {
+        status: 409,
+        body: apiError("library_full", "The NZB library is full."),
       },
     });
     const dialog = await openSearch(user);
     await user.click(
-      await within(dialog).findByRole("button", { name: "Watch Other.Show.S01E02.720p" }),
+      await within(dialog).findByRole("button", {
+        name: "Download Other.Show.S01E02.720p to this server",
+      }),
     );
-    expect(await within(dialog).findByText(/You already have a stream running/)).toBeTruthy();
+    expect(await within(dialog).findByText(/The NZB library is full/)).toBeTruthy();
     expect(currentLocation()).toBe("/nzb-library");
   });
 

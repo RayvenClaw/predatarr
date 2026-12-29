@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { Button, ErrorText, ui } from "../../components/ui";
+import { onServer } from "../nzb-library/keep";
 import { NZB_LIBRARY_KEY } from "../nzb-library/model";
 import { filesKey, type Entry } from "./files";
 import {
@@ -49,7 +50,11 @@ export function NextUp({ info, video }: { info: StreamInfo; video: HTMLVideoElem
   const nextFile = at >= 0 ? order[at + 1] : undefined;
   const mine = library.data?.find((e) => e.id === info.library_id);
   const siblings = mine
-    ? inFolder(library.data?.filter((e) => e.folder_id === mine.folder_id) ?? [])
+    ? inFolder(
+        library.data?.filter(
+          (e) => e.folder_id === mine.folder_id && (e.id === mine.id || onServer(e)),
+        ) ?? [],
+      )
     : [];
   const after = siblings[siblings.findIndex((e) => e.id === mine?.id) + 1];
   const nextEntry = mine ? after : undefined;

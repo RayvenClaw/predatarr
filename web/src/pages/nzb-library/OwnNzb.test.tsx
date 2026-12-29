@@ -1,12 +1,15 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { mockApi } from "../../test/mockApi";
-import { renderPage } from "../../test/render";
+import { currentLocation, renderPage } from "../../test/render";
 import { OwnNzbButton } from "./OwnNzb";
 import { isNzbName, readNzbFile } from "./ownNzb";
 
 const NZB = '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>';
-const STREAM = { status: 200, body: { id: "s9", phase: "fetching_nzb" } };
+const ADDED = {
+  "POST /nzb-library/own": { status: 201, body: { id: 9, folder_id: 2, offline: null } },
+  "PUT /nzb-library/{id}/offline": { status: 200, body: {} },
+};
 
 describe("reading an NZB file", () => {
   it("takes an .nzb file and names it by its file", async () => {
@@ -28,22 +31,36 @@ describe("reading an NZB file", () => {
   });
 });
 
-describe("Play your own NZB", () => {
-  it("plays pasted text under the typed name", async () => {
-    const api = mockApi({ "POST /stream/nzb": STREAM });
+describe("Add your own NZB", () => {
+  it("adds pasted text under the typed name", async () => {
+    const api = mockApi(ADDED);
     renderPage(<OwnNzbButton />);
-    fireEvent.click(screen.getByRole("button", { name: "Play your own NZB" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add your own NZB" }));
     fireEvent.change(await screen.findByLabelText("Where it is"), { target: { value: "text" } });
     fireEvent.change(screen.getByLabelText("NZB text"), { target: { value: NZB } });
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: " My film " } });
-    fireEvent.click(screen.getByRole("button", { name: "Play" }));
-    await waitFor(() => expect(api.find("POST", "/stream/nzb")).toHaveLength(1));
-    expect(api.find("POST", "/stream/nzb")[0]?.body).toEqual({ text: NZB, name: "My film" });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(api.find("POST", "/nzb-library/own")).toHaveLength(1));
+    expect(api.find("POST", "/nzb-library/own")[0]?.body).toEqual({ text: NZB, name: "My film" });
+    await waitFor(() => expect(currentLocation()).toBe("/nzb-library?folder=2"));
+    expect(api.find("PUT", "/nzb-library/9/offline")).toHaveLength(1);
   });
 
-  it("plays an address, and shows the server's refusal", async () => {
+  it("only saves the NZB when no download is asked for", async () => {
+    const api = mockApi(ADDED);
+    renderPage(<OwnNzbButton />);
+    fireEvent.click(screen.getByRole("button", { name: "Add your own NZB" }));
+    fireEvent.change(await screen.findByLabelText("Where it is"), { target: { value: "text" } });
+    fireEvent.change(screen.getByLabelText("NZB text"), { target: { value: NZB } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Download it to this server/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(currentLocation()).toBe("/nzb-library?folder=2"));
+    expect(api.find("PUT", "/nzb-library/9/offline")).toHaveLength(0);
+  });
+
+  it("adds an address, and shows the server's refusal", async () => {
     const api = mockApi({
-      "POST /stream/nzb": {
+      "POST /nzb-library/own": {
         status: 400,
         body: {
           error: {
@@ -56,33 +73,33 @@ describe("Play your own NZB", () => {
       "GET /proxies": { status: 200, body: [{ id: 3, name: "Home VPN" }] },
     });
     renderPage(<OwnNzbButton />);
-    fireEvent.click(screen.getByRole("button", { name: "Play your own NZB" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add your own NZB" }));
     fireEvent.change(await screen.findByLabelText("Where it is"), { target: { value: "address" } });
     fireEvent.change(screen.getByLabelText("Address"), {
       target: { value: "http://x.example/a.nzb" },
     });
     fireEvent.change(await screen.findByLabelText("Proxy"), { target: { value: "3" } });
-    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(await screen.findByText(/not an https address/)).toBeTruthy();
-    expect(api.find("POST", "/stream/nzb")[0]?.body).toEqual({
+    expect(api.find("POST", "/nzb-library/own")[0]?.body).toEqual({
       url: "http://x.example/a.nzb",
       proxy: 3,
     });
   });
 
   it("starts at once with a file dropped on the page", async () => {
-    const api = mockApi({ "POST /stream/nzb": STREAM });
+    const api = mockApi(ADDED);
     renderPage(<OwnNzbButton />);
     const file = new File([NZB], "Dropped.nzb");
     const drop = new Event("drop", { cancelable: true }) as Event & { dataTransfer?: unknown };
     drop.dataTransfer = { types: ["Files"], files: [file] };
     window.dispatchEvent(drop);
-    await waitFor(() => expect(api.find("POST", "/stream/nzb")).toHaveLength(1));
-    expect(api.find("POST", "/stream/nzb")[0]?.body).toEqual({ text: NZB, name: "Dropped" });
+    await waitFor(() => expect(api.find("POST", "/nzb-library/own")).toHaveLength(1));
+    expect(api.find("POST", "/nzb-library/own")[0]?.body).toEqual({ text: NZB, name: "Dropped" });
     expect(drop.defaultPrevented).toBe(true);
   });
   it("takes a second dropped file after the first could not be read", async () => {
-    const api = mockApi({ "POST /stream/nzb": STREAM });
+    const api = mockApi(ADDED);
     renderPage(<OwnNzbButton />);
     const dropFile = (file: File) => {
       const drop = new Event("drop", { cancelable: true }) as Event & { dataTransfer?: unknown };
@@ -94,17 +111,17 @@ describe("Play your own NZB", () => {
     // Also when another source was picked meanwhile: the drop is a file.
     fireEvent.change(screen.getByLabelText("Where it is"), { target: { value: "text" } });
     dropFile(new File([NZB], "Right.nzb"));
-    await waitFor(() => expect(api.find("POST", "/stream/nzb")).toHaveLength(1));
-    expect(api.find("POST", "/stream/nzb")[0]?.body).toEqual({ text: NZB, name: "Right" });
+    await waitFor(() => expect(api.find("POST", "/nzb-library/own")).toHaveLength(1));
+    expect(api.find("POST", "/nzb-library/own")[0]?.body).toEqual({ text: NZB, name: "Right" });
   });
 
   it("sends no name of its own for a file named only .nzb", async () => {
-    const api = mockApi({ "POST /stream/nzb": STREAM });
+    const api = mockApi(ADDED);
     renderPage(<OwnNzbButton />);
     const drop = new Event("drop", { cancelable: true }) as Event & { dataTransfer?: unknown };
     drop.dataTransfer = { types: ["Files"], files: [new File([NZB], " .nzb")] };
     window.dispatchEvent(drop);
-    await waitFor(() => expect(api.find("POST", "/stream/nzb")).toHaveLength(1));
-    expect(api.find("POST", "/stream/nzb")[0]?.body).toEqual({ text: NZB });
+    await waitFor(() => expect(api.find("POST", "/nzb-library/own")).toHaveLength(1));
+    expect(api.find("POST", "/nzb-library/own")[0]?.body).toEqual({ text: NZB });
   });
 });

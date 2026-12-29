@@ -35,41 +35,6 @@ const BACKUP = {
   has_ca: true,
 };
 
-const GUIDE = {
-  providers: [{ id: 1, name: "Main", priority: 0, max_connections: 30 }],
-  total_connections: 30,
-  backup_connections: 0,
-  mbps_per_connection: 0.75,
-  tiers: [
-    {
-      name: "1080p WEB-DL",
-      mbit_min: 8,
-      mbit_max: 15,
-      connections_min: 4,
-      connections_max: 6,
-      streams: 5,
-    },
-    {
-      name: "1080p remux",
-      mbit_min: 25,
-      mbit_max: 40,
-      connections_min: 9,
-      connections_max: 12,
-      streams: 2,
-    },
-    {
-      name: "4K remux",
-      mbit_min: 60,
-      mbit_max: 80,
-      connections_min: 17,
-      connections_max: 22,
-      streams: 1,
-    },
-  ],
-  warning:
-    "predatarr and SABnzbd share your Usenet account. Keep the connections within its limit.",
-};
-
 /** A server with a provider list that creating, editing and deleting really change. */
 function server(initial = [MAIN, BACKUP], extra: Parameters<typeof mockApi>[0] = {}) {
   let rows = [...initial];
@@ -92,7 +57,6 @@ function server(initial = [MAIN, BACKUP], extra: Parameters<typeof mockApi>[0] =
       return { status: 200, body: settings };
     },
     "GET /usenet/providers": () => ({ status: 200, body: rows }),
-    "GET /usenet/guide": () => ({ status: 200, body: GUIDE }),
     "POST /usenet/providers": (c: Call) => {
       const b = c.body as Record<string, unknown>;
       const row = {
@@ -300,7 +264,7 @@ describe("Usenet providers card", () => {
     expect(await screen.findByText("Could not load the conversion setting")).toBeTruthy();
   });
 
-  it("lists the providers with their role and state, and the connection guide", async () => {
+  it("lists the providers with their role and state", async () => {
     server();
     renderPage(<UsenetCard />);
     const table = await screen.findByRole("table", { name: "Usenet providers" });
@@ -311,12 +275,6 @@ describe("Usenet providers card", () => {
     expect(within(rows[2] as HTMLElement).getByText("Off")).toBeTruthy();
     // The password is not part of anything shown.
     expect(document.body.textContent).not.toMatch(/password":/);
-
-    const guide = await screen.findByRole("table", { name: "Connections per stream" });
-    expect(within(guide).getByText("4K remux")).toBeTruthy();
-    expect(within(guide).getByText("17–22")).toBeTruthy();
-    expect(screen.getByText(/30 connections/)).toBeTruthy();
-    expect(screen.getByText(/SABnzbd share your Usenet account/)).toBeTruthy();
   });
 
   it("says so when there is no provider", async () => {
@@ -501,7 +459,6 @@ describe("Usenet providers card", () => {
     let row = MAIN;
     mockApi({
       "GET /usenet/providers": () => ({ status: 200, body: [row] }),
-      "GET /usenet/guide": { status: 200, body: GUIDE },
       "GET /usenet/settings": {
         status: 200,
         body: {
@@ -568,28 +525,5 @@ describe("Usenet providers card", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete provider" }));
     await waitFor(() => expect(api.find("DELETE", "/usenet/providers/2")).toHaveLength(1));
     await waitFor(() => expect(screen.queryByText("bak.example.net:563")).toBeNull());
-  });
-
-  it("recomputes the guide for a measured speed, and refuses an absurd one", async () => {
-    const api = server();
-    renderPage(<UsenetCard />);
-    const speed = await screen.findByLabelText("Speed of one connection (MB/s)");
-    expect(api.find("GET", "/usenet/guide").at(-1)?.url.searchParams.get("mbps")).toBeNull();
-
-    fireEvent.change(speed, { target: { value: "3" } });
-    await waitFor(() =>
-      expect(api.find("GET", "/usenet/guide").at(-1)?.url.searchParams.get("mbps")).toBe("3"),
-    );
-
-    const before = api.find("GET", "/usenet/guide").length;
-    fireEvent.change(speed, { target: { value: "500" } });
-    expect(await screen.findByText("Use a speed from 0.1 to 50 MB/s.")).toBeTruthy();
-    // The bad value asks for the default again, not for 500.
-    await waitFor(() =>
-      expect(api.find("GET", "/usenet/guide").length).toBeGreaterThanOrEqual(before),
-    );
-    expect(
-      api.find("GET", "/usenet/guide").every((c) => c.url.searchParams.get("mbps") !== "500"),
-    ).toBe(true);
   });
 });

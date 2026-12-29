@@ -10,8 +10,13 @@ for i in 0 1; do
   TITLE=$(jq -r ".releases[$i].title" /tmp/search.json)
   TOKEN=$(jq -r ".releases[$i].download" /tmp/search.json | awk -F/ '{print $NF}')
   echo "=== $TITLE"
-  R=$(curl -s -b /tmp/jar -H "Origin: $B" -H "$J" -d "{\"indexer\":$IX,\"token\":\"$TOKEN\"}" $B/api/v1/stream)
-  ID=$(echo "$R" | jq -r .id)
+  R=$(curl -s -b /tmp/jar -H "Origin: $B" -H "$J" -d "{\"indexer\":$IX,\"token\":\"$TOKEN\"}" $B/api/v1/nzb-library)
+  E=$(echo "$R" | jq -r .id)
+  curl -s -b /tmp/jar -X PUT -H "Origin: $B" -H "$J" -o /dev/null $B/api/v1/nzb-library/$E/offline
+  for n in $(seq 1 300); do
+    [ "$(curl -s -b /tmp/jar $B/api/v1/nzb-library | jq -r ".[] | select(.id == $E) | .offline.state")" = done ] && break; sleep 0.2
+  done
+  ID=$(curl -s -b /tmp/jar -X POST -H "Origin: $B" -H "$J" $B/api/v1/nzb-library/$E/stream | jq -r .id)
   for n in $(seq 1 100); do
     P=$(curl -s -b /tmp/jar $B/api/v1/stream/$ID | jq -r .phase); [ "$P" = ready ] || [ "$P" = failed ] && break; sleep 0.2
   done

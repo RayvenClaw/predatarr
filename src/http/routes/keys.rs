@@ -135,7 +135,7 @@ pub async fn delete_api_key(
         return Err(ApiError::NOT_FOUND);
     }
     // The next key may get this id, and a cast link of its streams needs no key.
-    st.streams.stop_owner(&format!("api_key:{id}")).await;
+    st.streams.sessions().stop_owner(&format!("api_key:{id}"));
     db::audit(&st.db, crate::now(), &principal.actor(), "api_key_revoked", Some(&format!("api_key:{id}")), json!({}))
         .await?;
     Ok(StatusCode::NO_CONTENT)

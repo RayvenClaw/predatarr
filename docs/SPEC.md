@@ -1002,12 +1002,12 @@ edit keeps a password only for the same user at the same host or VPN server. Lin
 multicast addresses are refused, in the URL of every scheme and for every VPN server.
 
 - **Who uses one.** An indexer names one (`indexer.proxy_id`). Usenet has one global choice
-  (`stream_settings.proxy_id`): every NNTP connection, so every stream and video download, and the NZB fetch
-  of a stream or manual download when the indexer has no proxy of its own. It is global because a provider
+  (`stream_settings.proxy_id`): every NNTP connection, so every download to this server and every check, and the NZB fetch
+  of a manual download when the indexer has no proxy of its own. It is global because a provider
   account is one identity: mixing paths would show the provider both addresses.
 - **Fail closed.** A proxy that is down or cannot be read fails the connection. Nothing falls back to direct.
-  A proxy in use cannot be deleted (409 `proxy_in_use`), and changing the Usenet proxy ends running streams,
-  so none keeps the old path.
+  A proxy in use cannot be deleted (409 `proxy_in_use`), and changing the Usenet proxy closes the running
+  connections, so none keeps the old path.
 - **Nothing ambient.** `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` of the environment are ignored by every outbound
   client: only a saved proxy is a route out. An indexer that has a proxy is not looked up on this host either:
   its name goes to the proxy, and for the address check on its release links it counts as public.
@@ -1392,14 +1392,13 @@ the last user.
 ### 8.1.2 Roles
 
 A user is an `admin` (everything) or a `viewer` (`user.role`, 0131; every user that existed is an admin).
-A viewer can watch what is in the NZB library and look after their own password, two-factor sign-in and
+A viewer can watch what is on the server in the NZB library and look after their own password, two-factor sign-in and
 passkeys, so the player can be shared with a household.
 
 - **Deny by default.** `src/http/viewer.rs` lists the routes a viewer may call, by the route that matched;
   everything else, including what is added later, answers 403 `viewer_role`. They cannot change the
   library, search or send anything, download a file or the original video, add subtitles, or see
-  findings, instances, indexers, logs, users or the live events. A stream's details leave out the
-  names of the Usenet providers for them.
+  findings, instances, indexers, logs, users or the live events.
 - Streams, resume positions, watched marks and moments are each person's own already (§19 of the streaming spec).
   A saved entry's name and folder are visible to every viewer: there is no per-folder limit.
 - An admin sets the role under Settings → Users and keys (`POST`/`PATCH /users`, `role`), or with

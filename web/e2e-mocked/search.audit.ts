@@ -194,7 +194,7 @@ for (const [name, size] of SIZES) {
         await shot(page, `${tag}-2-results`);
         await page.waitForFunction(() => document.fonts.status === "loaded");
         const first = table.getByRole("row").filter({ hasText: "Serie.Name" }).first();
-        const play = first.getByRole("button", { name: /^Play / });
+        const play = first.getByRole("button", { name: / to this server$/ });
         const sort = page.getByRole("button", { name: /^Sort: Age/ });
         if (phone) {
           // A card: the title, its facts and its buttons are all inside the screen's width, the
@@ -209,7 +209,7 @@ for (const [name, size] of SIZES) {
           expect(act!.y).toBeGreaterThan(title!.y + title!.height - 1);
           expect(act!.x + act!.width).toBeLessThanOrEqual(size.width);
           expect(Math.min(act!.width, act!.height)).toBeGreaterThanOrEqual(44);
-          await expect(play.getByText("Play")).toBeVisible();
+          await expect(play.getByText("Download")).toBeVisible();
           // A card's actions share one row, on the narrowest phone too.
           const tops = await first
             .locator("td:last-child")
@@ -240,7 +240,7 @@ for (const [name, size] of SIZES) {
           await expect(table.getByRole("columnheader", { name: /^Size/ })).toBeVisible();
           await expect(sort).toBeHidden();
           await expect(page.getByRole("list", { name: "Indexers asked" })).toBeVisible();
-          await expect(play.getByText("Play")).toBeHidden();
+          await expect(play.getByText("Download")).toBeHidden();
           // No row is taller than its title needs: badges stacked in a column that had scrolled
           // out of view once doubled some.
           const slack = await table.evaluate((t) =>

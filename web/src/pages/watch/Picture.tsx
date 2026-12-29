@@ -54,7 +54,7 @@ export function Picture({
     >
       {failed === now.id ? (
         <p role="alert" className={s.pictureMissing}>
-          This picture could not be opened. It may be incomplete on your Usenet providers.
+          This picture could not be opened. The copy on this server may lack part of it.
         </p>
       ) : (
         <img

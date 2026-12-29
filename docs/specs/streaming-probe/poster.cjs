@@ -2,8 +2,9 @@
 // through hls.js and the real Content Security Policy, taken while paused, in full screen and on stopping;
 // the list that shows it; an uploaded file; a phone. Exit code 1 when a check fails.
 const { chromium } = require("@playwright/test");
+const { watch } = require("./watch.cjs");
 const BASE = process.env.BASE || "http://127.0.0.1:18797";
-const FILM = /Play Demo.Film.2020.1080p.WEB.AV1-DUAL/;
+const FILM = "Demo.Film.2020.1080p.WEB.AV1-DUAL";
 const fails = [];
 const check = (ok, what, extra) => { console.log(ok ? "ok  " : "FAIL", what, extra === undefined ? "" : JSON.stringify(extra)); if (!ok) fails.push(what); };
 const playing = (page) => page.waitForFunction(() => { const e = document.querySelector("video"); return e && e.currentTime > 0.8 && !e.paused; }, null, { timeout: 40000 });
@@ -20,12 +21,8 @@ const loaded = (img) => img.evaluate((e) => new Promise((done) => { const end = 
   await page.addInitScript(() => { window.__viol = []; document.addEventListener("securitypolicyviolation", (e) => window.__viol.push(e.violatedDirective + " " + e.blockedURI)); });
   await ctx.request.post("/api/v1/auth/login", { data: { username: "admin", password: "demo-password-123" }, headers: { Origin: BASE } });
 
-  // A release not saved yet: stopping does not ask, the paused player offers the frame.
-  await page.goto("/indexers/search");
-  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
-  await page.getByRole("button", { name: "Search" }).first().click();
-  await page.getByRole("button", { name: FILM }).click();
-  await page.waitForURL(/\/watch\//, { timeout: 20000 });
+  // The paused player offers the frame.
+  await watch(page, FILM);
   await playing(page);
   await pause(page);
   const button = page.getByRole("button", { name: "Use this frame as poster" });
@@ -33,19 +30,18 @@ const loaded = (img) => img.evaluate((e) => new Promise((done) => { const end = 
   await page.screenshot({ path: "/shots/p1-paused.png" });
   await button.click();
   let dialog = page.getByRole("dialog");
-  await dialog.getByText("saved to the library along with it").waitFor({ timeout: 5000 });
   const preview = await loaded(dialog.getByRole("img", { name: "The frame on screen" }));
   check(preview.w > 0 && preview.src.startsWith("data:image/"), "the frame shows in the dialog under the CSP", preview);
   await page.screenshot({ path: "/shots/p2-dialog.png" });
   await dialog.getByRole("button", { name: "Use as poster", exact: true }).click();
-  await page.getByText("Has a poster").waitFor({ timeout: 10000 });
+  await dialog.waitFor({ state: "detached", timeout: 10000 });
   check(await page.evaluate(() => document.querySelector("video").paused), "the film stays paused after the frame was taken");
 
   const entries = await (await ctx.request.get("/api/v1/nzb-library")).json();
   const saved = entries[0];
   const image = await ctx.request.get(`/api/v1/nzb-library/${saved.id}/poster?v=${saved.poster_version}`);
   const bytes = (await image.body()).length;
-  check(entries.length === 1 && image.status() === 200, "saving and the poster went together", { entries: entries.length, type: image.headers()["content-type"] });
+  check(entries.length === 1 && image.status() === 200, "the entry has the poster", { entries: entries.length, type: image.headers()["content-type"] });
   check(/image\/(webp|jpeg)/.test(image.headers()["content-type"]) && bytes < 200 * 1024, "a frame is small enough for a long list", { bytes });
   check(/immutable/.test(image.headers()["cache-control"] || ""), "a browser keeps it for good");
 
@@ -63,7 +59,7 @@ const loaded = (img) => img.evaluate((e) => new Promise((done) => { const end = 
 
   // The list.
   await page.getByRole("link", { name: "Stop and go back" }).click();
-  await page.waitForURL(/\/indexers\/search/);
+  await page.waitForURL(/\/nzb-library/);
   await page.waitForTimeout(1500); // The stream stops a moment after the page is left: one per user.
   await page.goto("/nzb-library");
   const row = page.getByRole("row", { name: /Demo.Film/ });
@@ -96,7 +92,7 @@ const loaded = (img) => img.evaluate((e) => new Promise((done) => { const end = 
   await row.getByRole("button", { name: /^Poster of/ }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove poster" }).click();
   await page.getByRole("dialog").waitFor({ state: "detached", timeout: 10000 });
-  await row.getByRole("button", { name: /^Watch/ }).click();
+  await row.getByRole("link", { name: /^Watch/ }).click();
   await page.waitForURL(/\/watch\//, { timeout: 20000 });
   await playing(page);
   await page.getByRole("link", { name: "Stop and go back" }).click();

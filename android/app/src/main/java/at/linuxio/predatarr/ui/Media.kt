@@ -145,13 +145,12 @@ private fun Groups(g: StorageGroup, most: Long, on: Boolean, onClick: () -> Unit
 // ---- what is playing ----
 
 private val phases = mapOf(
-    "fetching_nzb" to "Getting the release file", "probing" to "Reading the release", "checking" to "Checking the articles", "opening" to "Opening the video", "ready" to "Playing", "browse" to "Showing its files", "failed" to "Failed",
+    "probing" to "Reading the release", "checking" to "Checking the articles", "opening" to "Opening the video", "ready" to "Playing", "browse" to "Showing its files", "failed" to "Failed",
 )
 private val ends = mapOf(
-    "stopped" to "Stopped", "idle" to "Left idle", "settings_changed" to "Provider settings changed", "access_ended" to "Its user or API key lost access", "retried" to "Started again", "left" to "Page closed", "replaced" to "Page closed, another stream started",
+    "stopped" to "Stopped", "idle" to "Left idle", "settings_changed" to "Provider settings changed", "access_ended" to "Its user or API key lost access", "retried" to "Started again", "left" to "Page closed", "replaced" to "Page closed, another stream started", "copy_removed" to "Its copy was removed from the server",
 )
 private val packings = mapOf("file" to "plain file", "split" to "split file", "rar" to "RAR", "7z" to "7z", "zip" to "ZIP")
-private val sources = mapOf("all" to "from this server", "part" to "from this server and Usenet", "none" to "from Usenet")
 
 @Composable
 fun StreamsPage() {
@@ -167,8 +166,8 @@ fun StreamsPage() {
                     for (r in d.running) NavRow(phases.of(r.phase), about(r) + " · started ${ago(r.createdAt, now)}", Icons.Play, arrow = r.mine) { if (r.mine) shell.go(Page.Watch(Start.Running(r.id))) else shell.say("Another user watches this.") }
                 }
                 CardTitle("Usenet providers")
-                if (!d.built) Muted("There are no connections yet. The first stream makes them. Your providers are under Connections.", Modifier.padding(horizontal = 6.dp))
-                if (d.built && !d.matchesSettings) Notice("The provider settings have changed since these connections were made. The next stream uses the new ones.", Icons.Info)
+                if (!d.built) Muted("There are no connections yet. The first download or check makes them. Your providers are under Connections.", Modifier.padding(horizontal = 6.dp))
+                if (d.built && !d.matchesSettings) Notice("The provider settings have changed since these connections were made. The next download uses the new ones.", Icons.Info)
                 for (p in d.providers) Card(spacing = 4.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(p.name, Modifier.weight(1f), style = Type.title)
@@ -209,4 +208,4 @@ fun StreamsPage() {
     }
 }
 
-private fun about(r: StreamRow) = parts(r.packing?.let { packings.of(it) }, r.onDisk?.let { sources.of(it) }, when (r.health) { "ok" -> "complete"; "degraded" -> "has gaps"; "failed" -> "too much missing"; else -> null }, "${size(r.bytesRead)} read")
+private fun about(r: StreamRow) = parts(r.packing?.let { packings.of(it) }, when (r.health) { "ok" -> "complete"; "degraded" -> "has gaps"; "failed" -> "too much missing"; else -> null }, "${size(r.bytesRead)} read")

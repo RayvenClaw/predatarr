@@ -559,22 +559,8 @@ async fn kept_nzbs_are_listed_by_name_played_and_handed_out_without_the_indexer(
     let named = file.headers["content-disposition"].to_str().unwrap();
     assert!(named.contains("{{s3cret-1}}.nzb") && named.contains("x264-A"), "{named}");
 
-    // Played from the kept copy: the stream carries the title, and can be saved to the library.
-    let started = r.post(&format!("/api/v1/kept-nzbs/{key}/stream"), json!({})).await;
-    assert_eq!(started.status, StatusCode::OK, "{}", started.raw);
-    let stream = started.body["id"].as_str().unwrap().to_owned();
-    let joined = r.post(&format!("/api/v1/kept-nzbs/{key}/stream"), json!({})).await;
-    assert_eq!(joined.body["id"].as_str(), Some(stream.as_str()), "the same release again joins the stream");
-    let mut saved = None;
-    for _ in 0..1200 {
-        let s = r.post(&format!("/api/v1/stream/{stream}/save"), json!({})).await;
-        if s.status != StatusCode::CONFLICT {
-            saved = Some(s);
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    let saved = saved.expect("the kept NZB never reached the stream");
+    // Saved from the kept copy, under its title.
+    let saved = r.post(&format!("/api/v1/kept-nzbs/{key}/save"), json!({})).await;
     assert_eq!(saved.status, StatusCode::CREATED, "{}", saved.raw);
     assert_eq!(saved.body["name"], "Some.Movie.2020.1080p.WEB.x264-A");
     let kept = kept_list(&r).await;
@@ -582,7 +568,7 @@ async fn kept_nzbs_are_listed_by_name_played_and_handed_out_without_the_indexer(
     assert!(kept[1]["library_id"].is_null());
     assert_eq!((r.nzb_downloads(0).await, r.nzb_downloads(1).await), (1, 1), "one download each, ever");
 
-    // Saved without a stream: from the kept copy, the indexer is not asked, and saving again finds it.
+    // The other one: the indexer is not asked, and saving again finds it.
     let key_b = kept[1]["key"].as_str().unwrap().to_owned();
     let direct = r.post(&format!("/api/v1/kept-nzbs/{key_b}/save"), json!({})).await;
     assert_eq!(direct.status, StatusCode::CREATED, "{}", direct.raw);
@@ -601,8 +587,8 @@ async fn kept_nzbs_are_listed_by_name_played_and_handed_out_without_the_indexer(
     for bad in ["x", &"g".repeat(64), &"0".repeat(64), &key.to_uppercase()] {
         let got = r.app.send(get(&format!("/api/v1/kept-nzbs/{bad}/download")).cookie(&r.cookie)).await;
         assert_eq!(got.status, StatusCode::NOT_FOUND, "{bad}");
-        let play = r.post(&format!("/api/v1/kept-nzbs/{bad}/stream"), json!({})).await;
-        assert_eq!(play.status, StatusCode::NOT_FOUND, "{bad}");
+        let save = r.post(&format!("/api/v1/kept-nzbs/{bad}/save"), json!({})).await;
+        assert_eq!(save.status, StatusCode::NOT_FOUND, "{bad}");
     }
 
     // One kept before kept NZBs were described is listed once it is used again.

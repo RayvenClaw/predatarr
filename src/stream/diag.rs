@@ -119,7 +119,6 @@ pub struct HealthSummary {
     pub verdict: &'static str,
     pub missing: usize,
     pub sampled: usize,
-    pub mbps: f64,
     pub reasons: Vec<String>,
 }
 
@@ -133,7 +132,6 @@ impl HealthSummary {
             },
             missing: h.missing,
             sampled: h.sampled,
-            mbps: h.mbps,
             reasons: h.reasons.iter().map(|r| cap(r)).collect(),
         }
     }
@@ -198,7 +196,6 @@ pub struct SessionDiag {
     pub id: String,
     /// Who started it (`user:<name>` or `api_key:<id>`).
     pub owner: String,
-    pub indexer_id: i64,
     /// This start used what an earlier one learned.
     pub remembered: bool,
     pub created_at: i64,

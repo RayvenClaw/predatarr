@@ -11,7 +11,7 @@ import "@videojs/react/video/skin.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Ready } from "./codec";
 import { PlayerExtras, type Resume } from "./PlayerExtras";
-import { Recovery, usenetLoadPolicy, type Engine, type Status } from "./recovery";
+import { Recovery, patientLoadPolicy, type Engine, type Status } from "./recovery";
 import { useSeekPreviews } from "./SeekPreview";
 import { loadChoice, OFF, saveChoice, type Choice } from "./shaders/catalogue";
 import { ShaderLayer } from "./shaders/ShaderLayer";
@@ -19,7 +19,7 @@ import { mediaUrl, streamKey } from "./stream";
 import s from "./Watch.module.css";
 
 /** Made once: the engine options are compared by value, and a new object each render costs that. */
-const LOAD_POLICY = usenetLoadPolicy();
+const LOAD_POLICY = patientLoadPolicy();
 
 /** Where the media comes from and where it starts: one value, so the two change together. */
 type Plan = { audio: number | null; startAt: number; autoPlay: boolean };
@@ -34,15 +34,10 @@ export function Player({
   onCanPlay,
   onVideo,
   onFrame,
-  waitNote,
-  fromDisk,
   libraryId,
-  canMark,
 }: {
   id: string;
   libraryId?: number | null;
-  /** Moments can be saved (docs/specs/moments.md). */
-  canMark?: boolean;
   ready: Ready;
   /** The audio tracks this browser can decode. */
   playable?: readonly number[];
@@ -55,10 +50,6 @@ export function Player({
   onVideo?: (video: HTMLVideoElement | null) => void;
   /** The picture on screen can become a poster: the button for it shows while paused. */
   onFrame?: () => void;
-  /** Why Usenet is not answering, while it is not. */
-  waitNote?: string | null;
-  /** Every article is read from this server, none from Usenet. */
-  fromDisk?: boolean;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
@@ -169,10 +160,7 @@ export function Player({
             onSwitchAudio={switchAudio}
             onCanPlay={onCanPlay}
             onFrame={onFrame}
-            waitNote={waitNote}
-            fromDisk={fromDisk}
             libraryId={libraryId}
-            canMark={canMark}
             shader={shader}
             onShader={pickShader}
             shaderNote={shaderNote}

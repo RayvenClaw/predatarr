@@ -758,18 +758,6 @@ span.toggle {
   grid-row: 1 / span 2;
 }
 
-/* The small button that searches everything stored sits in the page's top right corner, on the
-   title's line, whatever the header's own buttons do when they wrap. */
-.top {
-  position: relative;
-}
-
-.top .findButton {
-  position: absolute;
-  top: 0;
-  right: 0;
-}
-
 /* Search all NZBs: the field with its count, then one stored NZB per row. */
 .find {
   display: flex;
@@ -879,11 +867,6 @@ span.toggle {
 @media (pointer: coarse) {
   .nodeLink {
     min-height: 2.5rem;
-  }
-
-  /* Level with the title, clear of the text under it. */
-  .top .findButton {
-    top: -0.25rem;
   }
 
   /* An entry's buttons stand a finger's slip apart. */
@@ -1073,4 +1056,9 @@ span.toggle {
   margin: 0;
   padding: var(--sp-2);
   color: var(--text-muted);
+}
+
+.ownForm {
+  display: grid;
+  gap: var(--sp-3);
 }

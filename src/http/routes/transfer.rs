@@ -480,18 +480,13 @@ pub async fn apply_extra(
             let limits = s.limits(before)?;
             if limits != before {
                 udb::set_stream_limits(&st.db, &limits).await?;
-                if let Some(sessions) = st.streams.current().await {
-                    super::stream::apply_limits(st, &sessions).await?;
-                } else {
-                    let bytes = u64::try_from(limits.serve_mbps).unwrap_or(0).saturating_mul(125_000);
-                    st.streams.serve().set_rate(bytes);
-                }
+                super::stream::apply_limits(st).await?;
             }
         }
     }
     if !dry_run && changed_providers {
-        // Running streams must not go on with providers that changed under them.
-        st.streams.drop_all().await;
+        // Downloads must not go on with providers that changed under them.
+        st.streams.drop_connections().await;
     }
     if !dry_run
         && !(out.providers_restored.is_empty()

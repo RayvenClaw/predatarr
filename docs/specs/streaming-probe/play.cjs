@@ -1,6 +1,7 @@
-// Drives the real GUI in Chromium: log in, search, press Play on the AV1/FLAC release, watch it play,
+// Drives the real GUI in Chromium: log in, search, download the AV1/FLAC release to the server, watch it play,
 // seek, switch nothing else; then open the H.264 release, which Chromium cannot decode.
 const { chromium } = require("@playwright/test");
+const { stop, watch } = require("./watch.cjs");
 const BASE = process.env.BASE || "http://127.0.0.1:18797";
 const shots = (n) => `/shots/${n}.png`;
 
@@ -15,20 +16,13 @@ async function main() {
 
   const login = await ctx.request.post("/api/v1/auth/login", { data: { username: "admin", password: "demo-password-123" }, headers: { Origin: BASE } });
   console.log("login", login.status());
-  await page.goto("/indexers/search");
-  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
-  await page.getByRole("button", { name: "Search" }).first().click();
-  await page.getByRole("button", { name: /Play Demo.Film.2020.1080p.WEB.AV1-FLAC/ }).waitFor({ timeout: 20000 });
-  await page.screenshot({ path: shots("1-search") });
-
   const support = await page.evaluate(() => ({
     av1: MediaSource.isTypeSupported('video/mp4; codecs="av01.0.00M.08,flac"'),
     h264: MediaSource.isTypeSupported('video/mp4; codecs="avc1.64000c,mp4a.40.2"'),
   }));
   console.log("this Chromium decodes:", JSON.stringify(support));
 
-  await page.getByRole("button", { name: /Play Demo.Film.2020.1080p.WEB.AV1-FLAC/ }).click();
-  await page.waitForURL(/\/watch\//, { timeout: 20000 });
+  const id = await watch(page, "Demo.Film.2020.1080p.WEB.AV1-FLAC");
   console.log("watch url", page.url().replace(BASE, ""));
   await page.screenshot({ path: shots("2-preparing") }).catch(() => {});
 
@@ -55,17 +49,12 @@ async function main() {
   console.log("seek back ok");
 
   // Leave the page: the stream is stopped.
-  const id = page.url().split("/watch/")[1].split(/[?#]/)[0];
-  await page.goto("/indexers/search");
-  await page.waitForTimeout(3500);
+  await stop(page);
   const gone = await ctx.request.get(`/api/v1/stream/${id}`);
   console.log("stream after leaving:", gone.status());
 
   // The H.264 release: Chromium has no H.264 decoder, so the page must say so, not show a black player.
-  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
-  await page.getByRole("button", { name: "Search" }).first().click();
-  await page.getByRole("button", { name: /Play Demo.Film.2020.1080p.WEB.H264-AAC/ }).click();
-  await page.waitForURL(/\/watch\//, { timeout: 20000 });
+  await watch(page, "Demo.Film.2020.1080p.WEB.H264-AAC");
   await page.waitForTimeout(4000);
   const text = await page.locator("main, body").first().innerText();
   console.log("H.264 page says:", JSON.stringify(text.replace(/\s+/g, " ").slice(0, 300)));

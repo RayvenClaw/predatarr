@@ -1,9 +1,10 @@
-// How long a viewer waits (docs/specs/streaming.md §45): from the click on Play to the first moving
+// How long a viewer waits (docs/specs/streaming.md §45): from opening a film that is on the server to the first moving
 // picture, and from a seek to the picture there, in Chromium over a link with a delay. The film is the
-// one of seek_film.sh (DEMO_FILM); a slow provider comes from the demo's DEMO_LINE. Prints the median
+// one of seek_film.sh (DEMO_FILM). Prints the median
 // of ROUNDS starts, the requests of the last one, and the seeks. LATENCY_MS is the browser's link.
 // BROWSER=firefox checks that every file is asked for once there too (without the link's delay).
 const playwright = require("@playwright/test");
+const { download } = require("./watch.cjs");
 const BROWSER = process.env.BROWSER || "chromium";
 const BASE = process.env.BASE || "http://127.0.0.1:18797";
 const ROUNDS = Number(process.env.ROUNDS || 5);
@@ -48,13 +49,13 @@ async function main() {
   const starts = [];
   let trace = [];
   const seeks = [];
+  const entry = await download(page, `Demo.Film.2020.1080p.WEB.${FILM}`);
   for (let round = 0; round < ROUNDS; round++) {
-    await page.goto("/indexers/search");
-    await page.getByPlaceholder("Search your indexers").fill("Demo Film");
-    await page.getByRole("button", { name: "Search" }).first().click();
-    const play = page.getByRole("button", { name: new RegExp(`Play Demo.Film.2020.1080p.WEB.${FILM}`) });
+    await page.goto("/nzb-library");
+    const play = page.locator(`a[href*="/watch/library/${entry.id}"]`).first();
     await play.waitFor({ timeout: 20_000 });
     await page.waitForTimeout(1500);
+    const started = page.waitForResponse((r) => r.url().endsWith(`/nzb-library/${entry.id}/stream`));
     const clicked = await play.evaluate((b) => {
       performance.clearResourceTimings();
       window.__moved = null;
@@ -84,7 +85,7 @@ async function main() {
         await page.waitForTimeout(700);
       }
     }
-    const id = page.url().split("/watch/")[1].split(/[?#]/)[0];
+    const { id } = await (await started).json();
     // Gone for good, so the next round is a start and not a return to this stream.
     const gone = await ctx.request.delete(`/api/v1/stream/${id}`, { headers: { Origin: BASE, "Content-Type": "application/json" } });
     if (gone.status() !== 204) throw new Error(`the stream was not stopped: ${gone.status()}`);

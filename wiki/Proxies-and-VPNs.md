@@ -11,7 +11,7 @@ predatarr runs the VPN itself. The container needs no extra rights, no `/dev/net
 | Traffic | Where to choose it |
 |---|---|
 | One indexer | On the Indexers page |
-| All Usenet traffic of predatarr: streams and video downloads | Below the list of proxies |
+| All Usenet traffic of predatarr: downloads and checks | Below the list of proxies |
 | A notification channel or download client | In its own settings |
 
 Everything else goes out directly. Your download client's own traffic is not affected.

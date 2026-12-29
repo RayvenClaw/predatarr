@@ -24,10 +24,9 @@ describe("pins on the seek bar", () => {
   });
 });
 
-function setup(libraryId: number | null, saved: Moment[] = [], more: Record<string, Reply> = {}) {
+function setup(saved: Moment[] = [], more: Record<string, Reply> = {}) {
   const api = mockApi({
     "GET /stream/{id}/moments": { status: 200, body: saved },
-    "POST /stream/{id}/save": { status: 201, body: { id: 9 } },
     "POST /stream/{id}/moments": (call) => ({
       status: 201,
       body: { id: 50, ...(call.body as object) },
@@ -49,7 +48,6 @@ function setup(libraryId: number | null, saved: Moment[] = [], more: Record<stri
           <Moments
             id="s1"
             video="key"
-            libraryId={libraryId}
             at={65.4}
             duration={600}
             onSeek={seek}
@@ -70,7 +68,7 @@ const pins = () => [...screen.getByTestId("bar").querySelectorAll<HTMLElement>("
 
 describe("moments in the player", () => {
   it("saves the spot that played when it was opened, a little earlier, with a note", async () => {
-    const { api, open, opened } = setup(7);
+    const { api, open, opened } = setup();
     const box = await open();
     expect(opened).toHaveBeenLastCalledWith(true);
     fireEvent.click(within(box).getByRole("button", { name: "5 seconds earlier" }));
@@ -82,25 +80,12 @@ describe("moments in the player", () => {
       at_ms: 60_400,
       note: "The twist",
     });
-    expect(api.find("POST", "/stream/s1/save")).toHaveLength(0);
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(pins()).toHaveLength(1));
   });
 
-  it("saves the release first when it is not in the library", async () => {
-    const { api, open } = setup(null);
-    const box = await open();
-    expect(within(box).getByText(/also saves the release to your NZB library/)).toBeTruthy();
-    fireEvent.click(within(box).getByRole("button", { name: "Save" }));
-    await screen.findByText(/^Moment saved/);
-    expect(api.calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
-      "/stream/s1/save",
-      "/stream/s1/moments",
-    ]);
-  });
-
   it("keeps the note and says why when saving fails", async () => {
-    const { open } = setup(7, [], {
+    const { open } = setup([], {
       "POST /stream/{id}/moments": {
         status: 409,
         body: apiError("moments_full", "You have 1000 moments: delete some first."),
@@ -114,7 +99,7 @@ describe("moments in the player", () => {
   });
 
   it("lists, goes to, renames and deletes; a note is text, not markup", async () => {
-    const { api, open, seek } = setup(7, [m(1, 60, "<b>One</b>"), m(2, 300)]);
+    const { api, open, seek } = setup([m(1, 60, "<b>One</b>"), m(2, 300)]);
     await waitFor(() => expect(pins().map((p) => p.style.left)).toEqual(["10%", "50%"]));
     let box = await open();
     fireEvent.click(within(box).getByRole("button", { name: "1:00 <b>One</b>" }));
@@ -137,7 +122,7 @@ describe("moments in the player", () => {
   });
 
   it("shows the note over the pointer; a press by the pin goes to its exact spot, a drag does not", async () => {
-    const { seek } = setup(7, [m(1, 300, "Halfway")]);
+    const { seek } = setup([m(1, 300, "Halfway")]);
     await waitFor(() => expect(pins()).toHaveLength(1));
     const bar = screen.getByTestId("bar");
     bar.getBoundingClientRect = () => ({ left: 0, width: 1000 }) as DOMRect;

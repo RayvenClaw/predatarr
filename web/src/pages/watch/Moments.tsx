@@ -8,7 +8,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, errorMessage, unwrap } from "../../api/client";
-import { NZB_LIBRARY_KEY } from "../nzb-library/model";
 import { BarButton, BarHead, BarIcon, useBarMenu, useBarSlot } from "./BarControls";
 import { clock } from "./chapters";
 import {
@@ -22,7 +21,6 @@ import {
   saveNote,
   type Moment,
 } from "./moments";
-import { streamKey, type StreamInfo } from "./stream";
 import s from "./Watch.module.css";
 
 /** One press moves the spot about to be saved by this much: a viewer presses after the fact. */
@@ -243,7 +241,6 @@ function Row({
 export function Moments({
   id,
   video,
-  libraryId,
   at,
   duration,
   onSeek,
@@ -253,8 +250,6 @@ export function Moments({
   id: string;
   /** The `resume_key` of the video that plays. */
   video: string;
-  /** The library entry; without one the first moment saves the release there. */
-  libraryId: number | null | undefined;
   at: number;
   duration: number;
   onSeek: (seconds: number) => void;
@@ -267,7 +262,6 @@ export function Moments({
     queryKey: key,
     queryFn: ({ signal }) =>
       unwrap(api.GET("/api/v1/stream/{id}/moments", { params: { path: { id } }, signal })),
-    enabled: libraryId != null,
   });
   const moments = saved.data ?? [];
 
@@ -295,20 +289,11 @@ export function Moments({
     void queryClient.invalidateQueries({ queryKey: MOMENTS_KEY });
   };
   const add = useMutation({
-    mutationFn: async (m: { at_ms: number; note: string }) => {
-      const params = { path: { id } };
-      if (libraryId == null) {
-        const entry = await unwrap(api.POST("/api/v1/stream/{id}/save", { params }));
-        queryClient.setQueryData<StreamInfo>(
-          streamKey(id),
-          (old) => old && { ...old, library_id: entry.id },
-        );
-        void queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY });
-      }
-      return unwrap(api.POST("/api/v1/stream/{id}/moments", { params, body: m }));
+    mutationFn: (m: { at_ms: number; note: string }) => {
+      return unwrap(api.POST("/api/v1/stream/{id}/moments", { params: { path: { id } }, body: m }));
     },
     onSuccess: async (m) => {
-      // A read under way (the release was just saved) may not know it yet.
+      // A read under way may not know it yet.
       await queryClient.cancelQueries({ queryKey: key });
       change((old) => byTime([...old.filter((o) => o.id !== m.id), m]));
       setNote("");
@@ -393,9 +378,6 @@ export function Moments({
               {add.isPending ? "Saving…" : "Save"}
             </button>
           </form>
-          {libraryId == null && (
-            <p className={s.barNote}>This also saves the release to your NZB library.</p>
-          )}
           {(error ?? saved.error) != null && (
             <p role="alert" className={s.barNote}>
               {errorMessage(error ?? saved.error)}

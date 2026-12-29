@@ -25,7 +25,8 @@ pub struct StreamRow {
     pub created_at: i64,
     /// When it ended; absent while it runs.
     pub ended_at: Option<i64>,
-    /// `stopped`, `idle`, `left`, `replaced`, `settings_changed`, `access_ended` or `retried`; absent while it runs.
+    /// `stopped`, `idle`, `left`, `replaced`, `copy_removed`, `shutdown`, `access_ended` or `retried`;
+    /// absent while it runs.
     pub ended_by: Option<String>,
     /// The failure's stable code and the text the player showed.
     pub failure_code: Option<String>,
@@ -33,9 +34,6 @@ pub struct StreamRow {
     pub bytes_read: u64,
     /// How the media is posted: `file`, `split`, `rar`, `7z` or `zip`.
     pub packing: Option<String>,
-    /// How much is read from an offline copy on this server instead of Usenet: `all`, `part` or
-    /// `none`; absent until the NZB is known.
-    pub on_disk: Option<String>,
     /// `ok`, `degraded` or `failed`, once the release was checked.
     pub health: Option<String>,
     /// Started by whoever asks: only those open in the player, every other answers not found.
@@ -53,7 +51,6 @@ fn row(s: &SessionDiag, ended: Option<(i64, &str)>, actor: &str) -> StreamRow {
         failure_message: s.failure.as_ref().map(|f| f.message.clone()),
         bytes_read: s.bytes_read,
         packing: s.release.as_ref().map(|r| r.packing.to_owned()),
-        on_disk: s.on_disk.map(str::to_owned),
         health: s.health.as_ref().map(|h| h.verdict.to_owned()),
         mine: s.owner == actor,
     }
@@ -143,10 +140,10 @@ pub struct FetchStatus {
 
 #[derive(Serialize, ToSchema)]
 pub struct UsenetStatus {
-    /// Connections are set up on the first stream.
+    /// Connections are set up on the first download or check.
     pub built: bool,
     pub built_at: Option<i64>,
-    /// The connections use the provider settings saved now; if not, the next start renews them.
+    /// The connections use the provider settings saved now; if not, the next download renews them.
     pub matches_settings: bool,
     pub streams_per_user: usize,
     pub streams_total: usize,

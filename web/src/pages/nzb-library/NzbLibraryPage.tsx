@@ -1,6 +1,6 @@
 /**
- * `/nzb-library`: the NZB files saved from a stream, to watch again without a search and without
- * the indexer (docs/specs/nzb-library.md).
+ * `/nzb-library`: the NZB files saved from a search or added by hand. One that was downloaded to
+ * this server can be watched (docs/specs/nzb-library.md).
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LibraryBig } from "lucide-react";
@@ -57,7 +57,8 @@ import {
   type Sort,
 } from "./model";
 import s from "./NzbLibrary.module.css";
-import { OwnNzbButton } from "../watch/OwnNzb";
+import { onItsWay, onServer } from "./keep";
+import { OwnNzbButton } from "./OwnNzb";
 import { useProgress } from "./progress";
 import { EntryRow, FolderRow, type Holds, type Pick } from "./Rows";
 import { SelectionBar } from "./SelectionBar";
@@ -193,12 +194,7 @@ function Library() {
     queryKey: NZB_LIBRARY_KEY,
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/nzb-library", { signal })),
     // While something downloads, its progress is followed.
-    refetchInterval: (query) =>
-      query.state.data?.some(
-        (e) => e.offline?.state === "queued" || e.offline?.state === "downloading",
-      )
-        ? 2000
-        : false,
+    refetchInterval: (query) => (query.state.data?.some(onItsWay) ? 2000 : false),
   });
   const foldersQuery = useQuery({
     queryKey: NZB_FOLDERS_KEY,
@@ -381,6 +377,8 @@ function Library() {
       if (!row) return undefined;
       if (e.key === " ") return () => selection.toggle(row.key);
       if (e.key === "Enter") {
+        // What is not on this server has nothing to open.
+        if (row.kind === "entry" && !onServer(row.entry)) return undefined;
         return () =>
           row.kind === "folder"
             ? openFolder(row.folder.id)
@@ -475,7 +473,7 @@ function Library() {
               </Link>
             }
           >
-            Play a release from the manual search and press Save NZB on the stream page.
+            Download a release to this server from the manual search, or add an NZB of your own.
           </EmptyState>
         </Card>
       ) : (
@@ -689,24 +687,20 @@ function Library() {
 
   return (
     <>
-      <div className={s.top}>
-        <PageHeader
-          title="NZB library"
-          description="Releases you saved from the stream page. Watching one needs no search and spends none of the indexer's downloads."
-          actions={
-            <>
-              {entries.length > 0 && (
-                <Button onClick={() => setOpen({ what: "suggest" })}>Suggest names</Button>
-              )}
-              <OwnNzbButton />
-            </>
-          }
-        />
-        {/* Also with an empty library: the manual search keeps NZBs that only this shows. */}
-        <Button size="sm" className={s.findButton} onClick={() => setOpen({ what: "find" })}>
-          Search all NZBs
-        </Button>
-      </div>
+      <PageHeader
+        title="NZB library"
+        description="Releases you saved. Download one to this server to watch it, or to get its videos, pictures and other files."
+        actions={
+          <>
+            {entries.length > 0 && (
+              <Button onClick={() => setOpen({ what: "suggest" })}>Suggest names</Button>
+            )}
+            <OwnNzbButton />
+            {/* Also with an empty library: the manual search keeps NZBs that only this shows. */}
+            <Button onClick={() => setOpen({ what: "find" })}>Search all NZBs</Button>
+          </>
+        }
+      />
       {body}
       {open?.what === "rename-entry" && (
         <NameDialog

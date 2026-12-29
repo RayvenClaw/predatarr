@@ -1,7 +1,7 @@
 # Notifications, media servers, download clients and proxies
 
 All of these are under **Settings → Connections**. Their addresses, keys and passwords are stored encrypted and
-never shown again. [Usenet providers](streaming.md#set-it-up) are there too.
+never shown again. [Usenet providers](player.md#set-it-up) are there too.
 
 ## Notifications
 
@@ -28,7 +28,7 @@ IMDb id, never by name. The details: [specs/media-servers.md](specs/media-server
 ## Download clients
 
 With a SABnzbd or NZBGet added here, a release from the [manual search](indexers.md#manual-search) or the
-[NZB library](streaming.md#the-nzb-library) can be **sent** to it. predatarr's own hunt never does that: there Radarr
+[NZB library](player.md#the-nzb-library) can be **sent** to it. predatarr's own hunt never does that: there Radarr
 and Sonarr choose. An instance can also allow being sent a release directly (**Settings → Download manager → Allow
 sending releases to this instance**). It then applies its own profile and says why when it refuses.
 
@@ -41,7 +41,7 @@ Save http, https, socks5 and socks5h proxies, and WireGuard and OpenVPN connecti
 requests would leave from (it asks `www.cloudflare.com`; nothing else does). Then pick one:
 
 - per indexer, on the Indexers page;
-- for all **Usenet traffic**, below the list: streams, video downloads, and the NZB itself when its indexer has no
+- for all **Usenet traffic**, below the list: downloads, checks, and the NZB itself when its indexer has no
   proxy;
 - per notification channel or download client.
 
