@@ -5,6 +5,7 @@ use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::*;
+use predatarr::notify::{Event, Kind, Outbox};
 use serde_json::{Value, json};
 use wiremock::matchers::{header, header_exists, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -208,4 +209,84 @@ async fn saves_at_once_keep_the_channel_cap_and_the_names_apart() {
     assert!(!statuses.contains(&StatusCode::INTERNAL_SERVER_ERROR), "{statuses:?}");
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notify_channel").fetch_one(&app.state.db).await.unwrap();
     assert_eq!(count, 20, "{statuses:?}");
+}
+
+/// A channel whose receiver answers with the statuses given, one after the other, then with 204.
+async fn answering(statuses: &[u16]) -> (common::TestApp, MockServer, predatarr::notify::Sender) {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let hook = MockServer::start().await;
+    for (n, status) in statuses.iter().enumerate() {
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(*status))
+            .up_to_n_times(1)
+            .with_priority(n as u8 + 1)
+            .mount(&hook)
+            .await;
+    }
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(204)).with_priority(100).mount(&hook).await;
+    let channel = json!({ "name": "hook", "events": ["instance_paused", "instance_back"], "allow_http": true,
+                          "config": { "kind": "webhook", "url": format!("{}/h", hook.uri()) } });
+    let made = app.send(post("/api/v1/notifications", channel).cookie(&cookie)).await;
+    assert!(made.status.is_success(), "{}", made.raw);
+    let deps = app.state.hunt.deps();
+    let sender = predatarr::notify::Sender {
+        db: app.state.db.clone(),
+        key: app.state.key.clone(),
+        http: deps.http.clone(),
+        origin: None,
+    };
+    (app, hook, sender)
+}
+
+async fn events_sent(hook: &MockServer) -> Vec<String> {
+    let told = |r: &wiremock::Request| serde_json::from_slice::<Value>(&r.body).unwrap()["event"].to_string();
+    hook.received_requests().await.unwrap().iter().map(told).collect()
+}
+
+#[tokio::test]
+async fn a_message_the_receiver_could_not_take_is_sent_again() {
+    let (_app, hook, sender) = answering(&[503, 429]).await;
+    let mut outbox = Outbox::default();
+    outbox.send(&sender, &Event::new(Kind::InstancePaused), 1, 1000).await.unwrap();
+    assert_eq!((events_sent(&hook).await.len(), outbox.waiting()), (1, 1));
+    outbox.resend(&sender, 1059).await.unwrap();
+    assert_eq!(events_sent(&hook).await.len(), 1, "not before its time");
+    outbox.resend(&sender, 1060).await.unwrap();
+    assert_eq!((events_sent(&hook).await.len(), outbox.waiting()), (2, 1), "busy: later again");
+    outbox.resend(&sender, 1360).await.unwrap();
+    assert_eq!((events_sent(&hook).await.len(), outbox.waiting()), (3, 0), "delivered, once");
+}
+
+#[tokio::test]
+async fn only_a_failure_that_passes_is_tried_again_and_not_for_ever() {
+    let (_app, hook, sender) = answering(&[403]).await;
+    let mut outbox = Outbox::default();
+    outbox.send(&sender, &Event::new(Kind::InstancePaused), 1, 1000).await.unwrap();
+    assert_eq!((events_sent(&hook).await.len(), outbox.waiting()), (1, 0), "a refusal needs a person");
+
+    let (_app, hook, sender) = answering(&[500; 9]).await;
+    outbox.send(&sender, &Event::new(Kind::InstancePaused), 1, 1000).await.unwrap();
+    for n in 1..9 {
+        outbox.resend(&sender, 1000 + n * 10_000).await.unwrap();
+    }
+    assert_eq!((events_sent(&hook).await.len(), outbox.waiting()), (5, 0));
+}
+
+#[tokio::test]
+async fn an_outage_that_is_over_is_not_told_late() {
+    let (app, hook, sender) = answering(&[503, 503]).await;
+    let mut outbox = Outbox::default();
+    let (one, two) = (Event::new(Kind::InstancePaused).instance(1), Event::new(Kind::InstancePaused).instance(2));
+    outbox.send(&sender, &one, 1, 1000).await.unwrap();
+    outbox.send(&sender, &two, 1, 1000).await.unwrap();
+    assert_eq!(outbox.waiting(), 2);
+    outbox.send(&sender, &Event::new(Kind::InstanceBack).instance(1), 1, 1010).await.unwrap();
+    assert_eq!(outbox.waiting(), 1, "the other instance is still away");
+    assert_eq!(events_sent(&hook).await.last().unwrap(), "\"instance_back\"");
+
+    // A channel switched off meanwhile gets nothing more.
+    sqlx::query("UPDATE notify_channel SET enabled = 0").execute(&app.state.db).await.unwrap();
+    outbox.resend(&sender, 2000).await.unwrap();
+    assert_eq!((events_sent(&hook).await.len(), outbox.waiting()), (3, 0));
 }
