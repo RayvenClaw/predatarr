@@ -17,6 +17,15 @@ All notable changes are listed here, newest first. The format follows
 - A notification for good news: items that a hunt or Bazarr brought up to their target. Choose it per channel under
   Settings, Connections ([spec](docs/specs/notifications.md)).
 
+### Changed
+
+- Faster on large libraries. With 200,000 items, planning a hunt cycle takes 1.1 s instead of 4.5 s, and judging a new
+  import 0.18 s instead of 0.5 s ([SPEC §7.7](docs/SPEC.md)). Large reads of the database no longer wait for one another.
+- The manual search reads the languages and the group of a release as Radarr and Sonarr do. `GER`, `PL` or `ITA.ENG`
+  now count as languages, and `VFF` is found under French too. Compared with 5,882 recorded answers of both apps,
+  languages agree in 99 % instead of 92 %, groups in 95 % instead of 90 %
+  ([spec §8.7](docs/specs/indexer-proxy.md)).
+
 ### Fixed
 
 - With more than 20 finished downloads waiting in Radarr's or Sonarr's queue, those after the twentieth were never

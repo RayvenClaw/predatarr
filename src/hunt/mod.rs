@@ -602,12 +602,7 @@ impl Supervisor {
             if inst.kind == "sonarr" { hint.series.iter().copied().collect() } else { HashSet::new() };
         if !movies.is_empty() || !series.is_empty() {
             cycle::refetch(&self.deps, inst, &client, settings, &movies, &series, now).await?;
-            let m: Vec<i64> = movies.into_iter().collect();
-            let s: Vec<i64> = series.into_iter().collect();
-            let changed = hunts::item_ids_of_arr(&self.deps.db, inst.id, &m, &s).await?;
-            evaluate::items(&self.deps, inst.id, &changed)
-                .await
-                .map_err(|e| SyncError::Db(sqlx::Error::Protocol(e.to_string())))?;
+            cycle::reevaluate(&self.deps, inst, &movies, &series).await?;
             self.emit(Event::ItemsUpdated { instance_id: inst.id });
         }
         if hint.health {

@@ -1,8 +1,11 @@
 # What the bundled SQLite is built with, here and not in the Dockerfile, so tests run the SQLite
 # that ships. Off: extensions predatarr never uses, and loading one from a file. FTS5 (item search),
-# dbstat (/api/v1/ai/database) and JSON stay. tests/sqlite_build.rs holds this list to account.
+# dbstat (/api/v1/ai/database) and JSON stay. Also off: SQLite's count of the memory it uses, which
+# nothing reads. It takes one lock for every value of every row of every connection, so four large
+# reads at once took three times as long; memory management shares the page caches' lock likewise.
+# tests/sqlite_build.rs holds this list to account.
 [env]
-LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_RTREE -USQLITE_SOUNDEX -USQLITE_ENABLE_LOAD_EXTENSION -DSQLITE_OMIT_LOAD_EXTENSION"
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_RTREE -USQLITE_SOUNDEX -USQLITE_ENABLE_LOAD_EXTENSION -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DEFAULT_MEMSTATUS=0 -USQLITE_ENABLE_MEMORY_MANAGEMENT"
 # Test threads get 8 MiB instead of 2: the large async tests of the HTTP API (a whole streaming flow
 # in one test) keep their futures on the stack in a debug build, and one of them overflowed 2 MiB.
 RUST_MIN_STACK = "8388608"

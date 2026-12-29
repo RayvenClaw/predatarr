@@ -439,7 +439,7 @@ id, group, when it ends, the item and the imports behind it; migration `0081`). 
 feed, then drops the releases that carry that group and name that title, before the release filter and as the rule
 `blocked_group` (an entry in the request log of §8.6, decision `filtered`):
 
-- **Group:** read from the release name with the manual search's lenient reader (`relinfo`), compared in lower case
+- **Group:** read from the release name with the manual search's reader (`relinfo`, §8.7), compared in lower case
   with the *arr's own group of the imports.
 - **Title:** the same name check as §5.7 (`ItemNames`), over every name the library knows for the title; a release
   whose name cannot be told (`unclear`) or that names another title is kept.
@@ -1195,11 +1195,26 @@ A lenient, table-driven reader of release names, pure and bounded (titles above 
 read): resolution (480/576/720/1080/2160 from `p`/`i` forms and `4K`/`UHD`), source (`bluray`, `remux`,
 `web-dl`, `webrip`, `hdtv`, `dvd`, `cam`, …), codec (`h264` for x264/AVC, `h265` for x265/HEVC, `av1`,
 `xvid`, `mpeg2`, `vc1`), audio (the best of `atmos`, `truehd`, `dts-hd`, `dts`, `ddp`, `ac3`, `aac`,
-`flac`, `opus`, `mp3`), `hdr` (`dv`, `hdr10+`, `hdr10`, `hdr`, `hlg`), the release group (after the
-last dash, when it looks like one), the year, season and episode (`S01E02`, `1x02`, `S01` alone is a
-`season_pack`), language words (`german`, `french`, `multi`, `vostfr`, …) and flags (`proper`,
-`repack`, `internal`, `3d`, `sample`, `extended`, …). This is for browsing; it is not the *arr's
-quality parser and never decides a download.
+`flac`, `opus`, `mp3`), `hdr` (`dv`, `hdr10+`, `hdr10`, `hdr`, `hlg`), the release group, the year,
+season and episode (`S01E02`, `1x02`, `S01` alone is a `season_pack`), languages (`german`, `french`,
+…, with `multi`, `dual`, `vostfr` and the like) and flags (`proper`, `repack`, `internal`, `3d`,
+`sample`, `extended`, …). This is for browsing; it is not the *arr's quality parser and never decides a
+download.
+
+The group and the languages are read by the release filter's port of the *arr's own parsers
+([release-filter](release-filter.md) §5.4, §6.5) since 2026-12-29: languages from the first release marker
+on, so `GER`, `PL` or `ITA.ENG` count and a word of the title does not, and `VFF` or `TRUEFRENCH` is
+`french` too. Where the port is not sure of the group, the word after the last dash is taken when it looks
+like one. What the *arr take for a group and is a tag (`[1080p]` at the end, the `HD` of `Raw-HD-GRP`) is
+none here. `tests/relinfo_corpus.rs` counts how often the reader agrees with the recorded answers of Radarr
+and Sonarr, and fails when that falls:
+
+| Names read alike | Before | Since |
+|---|---|---|
+| Languages, 5 882 release shapes | 92.3 % | 99.2 % |
+| Group, 5 882 release shapes | 90.1 % | 95.1 % |
+| Languages, 2 000 random names | 84.2 % | 94.7 % |
+| Group, 2 000 random names | 74.7 % | 87.6 % |
 
 #### GUI
 
