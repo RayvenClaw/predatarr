@@ -874,9 +874,9 @@ data class IndexerBulkResult(
 data class IndexerIn(
     val accountEndsOn: String? = null, val allowHttp: Boolean? = null, val apiKey: String? = null, val apiPath: String? = null,
     val baseUrl: String = "", val cacheMaxAgeMinutes: Long? = null, val enabled: Boolean? = null, val grabsPerDay: Long? = null,
-    val grabsUnit: String? = null, val identifyAsSonarr: Boolean? = null, val ignoresIds: Boolean? = null, val linkAll: Boolean? = null,
-    val maxConcurrent: Long? = null, val minIntervalMs: Long? = null, val multiLanguages: List<String>? = null, val name: String = "",
-    val priority: Long? = null, val protocol: String = "", val proxyId: Long? = null, val queriesPerDay: Long? = null, val queriesUnit: String? = null,
+    val grabsUnit: String? = null, val ignoresIds: Boolean? = null, val linkAll: Boolean? = null, val maxConcurrent: Long? = null,
+    val minIntervalMs: Long? = null, val multiLanguages: List<String>? = null, val name: String = "", val priority: Long? = null,
+    val protocol: String = "", val proxyId: Long? = null, val queriesPerDay: Long? = null, val queriesUnit: String? = null,
     val rssPrefetchMinutes: Long? = null, val timeoutS: Long? = null, val useReportedLimits: Boolean? = null,
 )
 
@@ -896,13 +896,13 @@ data class IndexerOut(
     val accountEndsOn: String? = null, val allowHttp: Boolean = false, val apiKeySet: Boolean = false, val apiPath: String = "",
     val backoffUntil: Long? = null, val baseUrl: String = "", val cacheMaxAgeMinutes: Long? = null, val caps: CapsOut? = null,
     val capsFetchedAt: Long? = null, val createdAt: Long = 0, val enabled: Boolean = false, val failures: Long = 0, val grabsPerDay: Long? = null,
-    val grabsToday: Long = 0, val grabsUnit: String = "", val grabsUsed: Long = 0, val id: Long = 0, val identifyAsSonarr: Boolean = false,
-    val ignoresIds: Boolean = false, val lastError: String? = null, val lastOkAt: Long? = null, val learnedAt: Long? = null,
-    val learnedQueriesPerDay: Long? = null, val limited: String? = null, val links: List<LinkOut> = emptyList(), val maxConcurrent: Long = 0,
-    val minIntervalMs: Long = 0, val multiLanguages: List<String> = emptyList(), val name: String = "", val priority: Long = 0,
-    val protocol: String = "", val proxyId: Long? = null, val queriesPerDay: Long? = null, val queriesToday: Long = 0, val queriesUnit: String = "",
-    val queriesUsed: Long = 0, val reported: ReportedOut = ReportedOut(), val rssFeeds: Long = 0, val rssPrefetchMinutes: Long? = null,
-    val state: String = "", val timeoutS: Long = 0, val updatedAt: Long = 0, val useReportedLimits: Boolean = false,
+    val grabsToday: Long = 0, val grabsUnit: String = "", val grabsUsed: Long = 0, val id: Long = 0, val ignoresIds: Boolean = false,
+    val lastError: String? = null, val lastOkAt: Long? = null, val learnedAt: Long? = null, val learnedQueriesPerDay: Long? = null,
+    val limited: String? = null, val links: List<LinkOut> = emptyList(), val maxConcurrent: Long = 0, val minIntervalMs: Long = 0,
+    val multiLanguages: List<String> = emptyList(), val name: String = "", val priority: Long = 0, val protocol: String = "",
+    val proxyId: Long? = null, val queriesPerDay: Long? = null, val queriesToday: Long = 0, val queriesUnit: String = "", val queriesUsed: Long = 0,
+    val reported: ReportedOut = ReportedOut(), val rssFeeds: Long = 0, val rssPrefetchMinutes: Long? = null, val state: String = "",
+    val timeoutS: Long = 0, val updatedAt: Long = 0, val useReportedLimits: Boolean = false,
 )
 
 @Serializable
@@ -935,8 +935,8 @@ data class IndexerStatsOut(
 
 @Serializable
 data class IndexerTest(
-    val allowHttp: Boolean? = null, val apiKey: String? = null, val apiPath: String? = null, val baseUrl: String = "",
-    val identifyAsSonarr: Boolean? = null, val indexerId: Long? = null, val proxyId: Long? = null, val timeoutS: Long? = null,
+    val allowHttp: Boolean? = null, val apiKey: String? = null, val apiPath: String? = null, val baseUrl: String = "", val indexerId: Long? = null,
+    val proxyId: Long? = null, val timeoutS: Long? = null,
 )
 
 @Serializable

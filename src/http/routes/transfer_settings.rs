@@ -145,7 +145,6 @@ struct IndexerLimits {
     use_reported: Option<bool>,
     /// The account end date as a day number, when the file holds one.
     account_ends_on: Option<i64>,
-    identify_as_sonarr: Option<bool>,
     multi_languages: Option<Vec<crate::rules::LangRef>>,
 }
 
@@ -291,7 +290,6 @@ impl More {
                 || grabs.is_some()
                 || ix.use_reported_limits.is_some()
                 || account_ends_on.is_some()
-                || ix.identify_as_sonarr.is_some()
                 || ix.multi_languages.is_some()
             {
                 limits.push(IndexerLimits {
@@ -300,7 +298,6 @@ impl More {
                     grabs,
                     use_reported: ix.use_reported_limits,
                     account_ends_on,
-                    identify_as_sonarr: ix.identify_as_sonarr,
                     multi_languages: ix.multi_languages.clone(),
                 });
             }
@@ -329,9 +326,6 @@ impl More {
                 idb::set_limit_options(&st.db, row.id, l.queries, l.grabs, l.use_reported).await?;
                 if l.account_ends_on.is_some() {
                     crate::accounts::set(&st.db, crate::accounts::Account::Indexer, row.id, l.account_ends_on).await?;
-                }
-                if let Some(on) = l.identify_as_sonarr {
-                    idb::set_identify_as_sonarr(&st.db, row.id, on).await?;
                 }
                 if let Some(langs) = &l.multi_languages {
                     idb::set_multi_languages(&st.db, row.id, langs).await?;

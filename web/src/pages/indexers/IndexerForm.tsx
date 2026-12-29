@@ -70,7 +70,6 @@ interface Draft {
   /** `YYYY-MM-DD`, or empty for none. */
   accountEnd: string;
   ignoresIds: boolean;
-  asSonarr: boolean;
   /** What MULTi means there: language codes, `$original` included. */
   multi: string[];
   proxy: number | null;
@@ -117,7 +116,6 @@ function initial(ix: Indexer | null, pre?: Prefill): Draft {
     cacheAge: ix?.cache_max_age_minutes != null ? String(ix.cache_max_age_minutes) : "",
     accountEnd: ix?.account_ends_on ?? "",
     ignoresIds: ix?.ignores_ids ?? false,
-    asSonarr: ix?.identify_as_sonarr ?? false,
     multi: ix?.multi_languages ?? [],
     proxy: ix?.proxy_id ?? null,
     linkAll: false,
@@ -246,7 +244,6 @@ export function IndexerForm({
     rss_prefetch_minutes: prefetch,
     cache_max_age_minutes: cacheAge,
     ignores_ids: draft.ignoresIds,
-    identify_as_sonarr: draft.asSonarr,
     multi_languages: draft.multi,
     account_ends_on: draft.accountEnd || null,
     ...(indexer === null && draft.linkAll ? { link_all: true } : {}),
@@ -268,7 +265,6 @@ export function IndexerForm({
             api_path: draft.apiPath,
             allow_http: draft.http,
             timeout_s: timeout,
-            identify_as_sonarr: draft.asSonarr,
             ...(key ? { api_key: key } : {}),
             ...proxyChange,
             ...(indexer ? { indexer_id: indexer.id } : {}),
@@ -636,12 +632,6 @@ export function IndexerForm({
             </span>
           )}
         </div>
-        <Checkbox
-          label="Identify as Sonarr"
-          hint="For an indexer that only lets Sonarr in. Every search and download there, Radarr's too, is sent under Sonarr's name instead of predatarr's. Check the indexer's rules first: it may not allow this."
-          checked={draft.asSonarr}
-          onChange={(v) => set({ asSonarr: v })}
-        />
         <Checkbox
           label="Allow plain HTTP"
           checked={draft.http}

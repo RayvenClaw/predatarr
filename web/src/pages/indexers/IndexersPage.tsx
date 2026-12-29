@@ -163,7 +163,6 @@ function IndexerRow({
               MULTi means {ix.multi_languages.map((c) => languageName(langs.data, c)).join(", ")}
             </span>
           )}
-          {ix.identify_as_sonarr && <span className={ui.hint}>Identifies as Sonarr</span>}
           {ix.cache_max_age_minutes != null && (
             <span className={ui.hint}>
               Cached answers served up to {ix.cache_max_age_minutes} min old
