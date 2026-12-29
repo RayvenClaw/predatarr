@@ -428,7 +428,6 @@ pub struct Filters {
     pub min_seeders: Option<i64>,
     pub min_grabs: Option<i64>,
     pub password: PasswordFilter,
-    pub playable: bool,
     /// Only releases whose download costs nothing.
     pub freeleech: bool,
     /// At most this share of the download counts; a release that does not say does not pass.
@@ -520,7 +519,6 @@ impl Params {
             min_seeders: q.min_seeders,
             min_grabs: q.min_grabs,
             password,
-            playable: q.playable == Some(true),
             freeleech: q.freeleech == Some(true),
             max_download_factor: match q.max_download_factor {
                 None => None,
@@ -546,7 +544,7 @@ const B_CATEGORY: u16 = 1 << 7;
 const B_LANGUAGE: u16 = 1 << 8;
 const B_GROUP: u16 = 1 << 9;
 const B_TAG: u16 = 1 << 10;
-/// Text, size, age, seeders, grabs, password and playable: always counted, never a facet.
+/// Text, size, age, seeders, grabs and password: always counted, never a facet.
 const B_OTHER: u16 = 1 << 15;
 
 fn in_set(set: &Option<HashSet<String>>, v: Option<&str>) -> bool {
@@ -601,7 +599,6 @@ impl Filters {
             || self.min_grabs.is_some_and(|v| r.grabs.is_none_or(|g| g < v))
             || (self.password == PasswordFilter::No && r.passworded == Some(true))
             || (self.password == PasswordFilter::Yes && r.passworded != Some(true))
-            || (self.playable && !(meta.protocol == "usenet" && r.download.is_some()))
             || (self.freeleech && !r.freeleech)
             || self.max_download_factor.is_some_and(|f| r.download_factor.is_none_or(|d| d > f));
         if other_fails {
@@ -1944,8 +1941,6 @@ mod tests {
         assert_eq!(only(&params(|q| q.password = s("no"))), ["A", "C", "D"]);
         assert_eq!(only(&params(|q| q.password = s("yes"))), ["B"]);
         assert_eq!(only(&params(|q| q.password = s("any"))).len(), 4);
-        assert_eq!(only(&params(|q| q.playable = Some(true))), ["A", "C"], "a Usenet release with a link");
-        assert_eq!(only(&params(|q| q.playable = Some(false))).len(), 4);
         // Filters add up.
         assert_eq!(
             only(&params(|q| {

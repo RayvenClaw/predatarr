@@ -205,7 +205,7 @@
   justify-content: space-between;
   gap: var(--sp-3);
   flex-wrap: wrap;
-  padding: var(--sp-3) var(--sp-4);
+  padding: var(--sp-3) var(--pad-x);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);

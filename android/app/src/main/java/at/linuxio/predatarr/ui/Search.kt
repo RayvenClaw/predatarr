@@ -26,9 +26,9 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class Sieve(
     val text: String = "", val lists: Map<String, Set<String>> = emptyMap(), val from: Double? = null, val to: Double? = null, val days: Long = 0,
-    val seeders: Long? = null, val grabs: Long? = null, val password: String = "any", val playable: Boolean = false, val freeleech: Boolean = false,
+    val seeders: Long? = null, val grabs: Long? = null, val password: String = "any", val freeleech: Boolean = false,
 ) {
-    val count get() = lists.values.sumOf { it.size } + listOfNotNull(from, to, seeders, grabs, days.takeIf { it > 0 }, password.takeIf { it != "any" }, true.takeIf { playable }, true.takeIf { freeleech }).size
+    val count get() = lists.values.sumOf { it.size } + listOfNotNull(from, to, seeders, grabs, days.takeIf { it > 0 }, password.takeIf { it != "any" }, true.takeIf { freeleech }).size
 }
 
 /** The form, the search it began and how it is looked at: kept while the app runs, so that coming back from a stream finds it as it was. */
@@ -45,7 +45,7 @@ data class Finding(
         fun bytes(gb: Double?) = gb?.let { (it.coerceAtMost(1e6) * (1L shl 30)).toLong() }
         ReleasesQuery(
             audio = list("audio"), category = list("category"), codec = list("codec"), dir = if (up) "asc" else "desc", freeleech = freeleech.takeIf { it }, group = list("group"), hdr = list("hdr"), indexer = list("indexer"), language = list("language"), limit = 50,
-            maxAge = days.takeIf { it > 0 }, maxSize = bytes(to), merge = true, minGrabs = grabs, minSeeders = seeders, minSize = bytes(from), offset = offset, password = password.takeIf { it != "any" }, playable = playable.takeIf { it }, protocol = list("protocol"),
+            maxAge = days.takeIf { it > 0 }, maxSize = bytes(to), merge = true, minGrabs = grabs, minSeeders = seeders, minSize = bytes(from), offset = offset, password = password.takeIf { it != "any" }, protocol = list("protocol"),
             q = text.trim().takeIf { it.isNotEmpty() }, resolution = list("resolution"), sort = sort, source = list("source"), tag = list("tag"),
         )
     }
@@ -77,7 +77,10 @@ internal fun searchError(code: String?) = when (code) { "not_supported" -> "cann
 /** The last part of a download link is what names the release to the server. */
 private val String?.token get() = this?.substringAfterLast('/')?.takeIf { it.isNotEmpty() }
 private val SearchRelease.ask get() = download.token?.takeIf { protocol == "usenet" }?.let { ImageRelease(indexerId, it) }
-private fun SearchRelease.start(search: String?) = Start.Result(indexerId, download.token.orEmpty(), copies.mapNotNull { c -> c.download.token?.let { Start.Copy(c.indexerId, it) } }.take(4), search, id)
+/** Saves its NZB to the library, from another indexer that has it if this one fails, and has the server download it. */
+private fun Shell.fetch(r: SearchRelease) = nzbs("The server downloads it. The NZB library shows how far it is.") {
+    keep(send<AddFoundIn, NzbEntry>("POST", "nzb-library", AddFoundIn(r.copies.mapNotNull { c -> c.download.token?.let { FoundCopy(c.indexerId, it) } }.take(4), r.indexerId, r.download.token.orEmpty())))
+}
 
 /** The pictures of the releases that are shown: what the search said, then what loading them says. */
 private class Pictures {
@@ -157,7 +160,7 @@ fun FindReleasePage(q: String, kind: String) = Column(Modifier.fillMaxSize()) {
     LaunchedEffect(pictures, pictures.waiting) { while (pictures.waiting.isNotEmpty()) { delay(1500); try { pictures.took(shell.api.send<ImageStateIn, ImagesOut>("POST", "search/images/state", ImageStateIn(pictures.waiting))) } catch (_: IOException) { } } }
     fun load(rows: List<SearchRelease>) = shell.run { for (part in rows.mapNotNull { it.ask }.chunked(100)) pictures.took(part, shell.api.send<LoadImagesIn, ImagesOut>("POST", "search/images", LoadImagesIn(part))) }
 
-    TopBar("Manual search", { shell.back() }) { IconButton(Icons.Upload, "Play your own NZB") { own = true } }
+    TopBar("Manual search", { shell.back() }) { IconButton(Icons.Upload, "Add your own NZB") { own = true } }
     SearchBar(find.q, "Search your indexers", onDone = { search() }) { set(find.copy(q = it.take(256))) }
     val said = listOfNotNull(
         kinds.first { it.first == find.kind }.second, find.season?.takeIf { find.kind == "tv" }?.let { s -> "S%02d".format(s) + (find.episode?.let { "E%02d".format(it) } ?: "") }, find.indexers.size.takeIf { it > 0 }?.let { count(it, "indexer") }, find.categories.size.takeIf { it > 0 }?.let { count(it, "category", "categories") }, "cached only".takeIf { find.cached },
@@ -170,7 +173,6 @@ fun FindReleasePage(q: String, kind: String) = Column(Modifier.fillMaxSize()) {
         ChipLine(Modifier.padding(bottom = 8.dp)) {
             Chip("${orders.first { it.first == find.sort }.second} ${if (find.up) "up" else "down"}", find.sort != "published" || find.up, Icons.Sort) { sieving = true }
             Chip(if (find.sieve.count > 0) "Filters · ${find.sieve.count}" else "Filters", find.sieve.count > 0, Icons.Filter) { sieving = true }
-            Chip("Playable", find.sieve.playable) { set(find.copy(sieve = find.sieve.copy(playable = !find.sieve.playable))) }
             for (one in facets?.resolutions.orEmpty().take(5)) { val on = one.value in find.sieve.lists["resolution"].orEmpty(); Chip(one.label, on) { set(find.copy(sieve = find.sieve.toggled("resolution", one.value))) } }
         }
         status?.let { s ->
@@ -179,7 +181,7 @@ fun FindReleasePage(q: String, kind: String) = Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().tap(label = "What each indexer did") { progress = true }.padding(horizontal = Sizes.pad, vertical = 6.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 Lines(if (s.state == "running") "Searching ${if (s.cacheOnly) "the cache of " else ""}${count(asked, "indexer")}" else "${count(s.total, "release")} from ${if (s.cacheOnly) "the cache of " else ""}${count(asked, "indexer")}",
                     parts(if (s.state == "running") "${count(s.total, "release")} so far" else null, matched?.takeIf { it != s.total }?.let { "${number(it)} shown" }, if (failed > 0) "$failed failed" else null))
-                if (s.state == "running") TextButton("Stop") { shell.run { status = shell.api.make("POST", "search/${find.id}/stop") } } else Pic(Icons.Down, look.muted, 18.dp)
+                if (s.state == "running") TextButton("Stop", ends = true) { shell.run { status = shell.api.make("POST", "search/${find.id}/stop") } } else Pic(Icons.Down, look.muted, 18.dp)
             }
         }
         trouble?.let { Notice(it, danger = true) }
@@ -196,7 +198,7 @@ fun FindReleasePage(q: String, kind: String) = Column(Modifier.fillMaxSize()) {
                     if (marks.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { for (m in marks) MoodTag(m, if (m == "Password") Mood.WARN else Mood.GOOD) }
                     PictureStrip(pictures.of(r)) { shown = r to it }
                 }
-                if (r.ask != null && chosen.isEmpty()) IconButton(Icons.Play, "Watch ${r.title}", tint = look.accentText) { shell.go(Page.Watch(r.start(find.id))) }
+                if (r.ask != null && chosen.isEmpty()) IconButton(Icons.Disk, "Download ${r.title} to the server", tint = look.accentText) { shell.fetch(r) }
             }
         }
         if (chosen.isNotEmpty()) {
@@ -208,7 +210,7 @@ fun FindReleasePage(q: String, kind: String) = Column(Modifier.fillMaxSize()) {
                 Tool(Icons.Close, "Cancel") { chosen = emptySet() },
             ))
         }
-    } else Empty(Icons.Search, if (enabled.isEmpty()) "No indexer yet" else "Search every indexer at once", if (enabled.isEmpty()) "Add an indexer first, then this searches it." else "What you find can be watched, saved or sent on. Nothing goes to Radarr or Sonarr by itself.", "Add an indexer".takeIf { enabled.isEmpty() }) { shell.go(Page.Indexers) }
+    } else Empty(Icons.Search, if (enabled.isEmpty()) "No indexer yet" else "Search every indexer at once", if (enabled.isEmpty()) "Add an indexer first, then this searches it." else "What you find can be downloaded to the server, saved or sent on. Nothing goes to Radarr or Sonarr by itself.", "Add an indexer".takeIf { enabled.isEmpty() }) { shell.go(Page.Indexers) }
 
     BottomSheet(find.takeIf { form }, { "What to search" }, { form = false }) { f ->
         Column(Modifier.padding(horizontal = Sizes.pad), Arrangement.spacedBy(16.dp)) {
@@ -227,9 +229,9 @@ fun FindReleasePage(q: String, kind: String) = Column(Modifier.fillMaxSize()) {
     BottomSheet(status.takeIf { progress }, { "Indexers" }, { progress = false }) { s ->
         Column(Modifier.padding(horizontal = Sizes.pad)) { for (ix in s.indexers) Fact(ix.name, ix.said()) }
     }
-    BottomSheet(one, { "Release" }, { one = null }) { r -> ReleaseSheet(r, pictures, { one = null }, find.id, { sending = r }, { load(listOf(r)) }, { shown = r to it }) }
+    BottomSheet(one, { "Release" }, { one = null }) { r -> ReleaseSheet(r, pictures, { one = null }, { sending = r }, { load(listOf(r)) }, { shown = r to it }) }
     SendSheet(sending?.title, { sending = null }) { target -> val r = sending; send("POST", "search/send", mapOf("indexer" to kotlinx.serialization.json.JsonPrimitive(r?.indexerId), "target" to target, "token" to kotlinx.serialization.json.JsonPrimitive(r?.download.token))) }
-    PictureViewer(shown?.first?.title, shown?.second.orEmpty(), { shown = null }) { shown?.let { shell.go(Page.Watch(it.first.start(find.id))) } }
+    PictureViewer(shown?.first?.title, shown?.second.orEmpty(), { shown = null }, onKeep = { shown?.let { shell.fetch(it.first) } })
     OwnNzbSheet(own) { own = false }
 }
 
@@ -280,7 +282,6 @@ private fun SieveSheet(f: Finding, facets: SearchFacets?, set: (Finding) -> Unit
     NumberField(s.seeders, "Seeders, at least", empty = "Any") { sieve(s.copy(seeders = it)) }
     NumberField(s.grabs, "Downloads, at least", empty = "Any", last = true) { sieve(s.copy(grabs = it)) }
     Choice("Password", listOf("any" to "Any", "no" to "Without", "yes" to "With"), s.password) { sieve(s.copy(password = it)) }
-    Toggle("Only what can be played", s.playable) { sieve(s.copy(playable = it)) }
     Toggle("Only freeleech", s.freeleech) { sieve(s.copy(freeleech = it)) }
     if (s != Sieve()) TextButton("Clear the filters") { sieve(Sieve()) }
     Button("Show", Modifier.fillMaxWidth(), primary = true, onClick = onClose)
@@ -291,14 +292,14 @@ private fun seeding(sec: Long) = if (sec >= 86_400 && sec % 86_400 == 0L) count(
 private fun factor(n: Double) = if (n < 1) "${(n * 100).toInt()} %" else "$n times"
 
 @Composable
-private fun ReleaseSheet(r: SearchRelease, pictures: Pictures, onClose: () -> Unit, search: String?, onSend: () -> Unit, onLoad: () -> Unit, onShow: (List<ReleaseImage>) -> Unit) = Column(Modifier.padding(horizontal = Sizes.pad), Arrangement.spacedBy(12.dp)) {
+private fun ReleaseSheet(r: SearchRelease, pictures: Pictures, onClose: () -> Unit, onSend: () -> Unit, onLoad: () -> Unit, onShow: (List<ReleaseImage>) -> Unit) = Column(Modifier.padding(horizontal = Sizes.pad), Arrangement.spacedBy(12.dp)) {
     val shell = shell
     val context = LocalContext.current
     val copy = rememberCopy()
     val save = rememberSaver()
     Text(r.title, style = Type.title)
     PictureStrip(pictures.of(r), onShow)
-    if (r.ask != null) Button("Watch", Modifier.fillMaxWidth(), Icons.Play, primary = true) { onClose(); shell.go(Page.Watch(r.start(search))) }
+    if (r.ask != null) Button("Download to the server", Modifier.fillMaxWidth(), Icons.Disk, primary = true, enabled = !shell.busy) { onClose(); shell.fetch(r) }
     Column {
         if (r.ask != null) NavRow("Send on", "To a download client, Radarr or Sonarr", Icons.Send, arrow = false) { onClose(); onSend() }
         if (pictures.loadable(r)) NavRow("Load pictures", "Those that are posted in the NZB", Icons.Image, arrow = false) { onLoad() }

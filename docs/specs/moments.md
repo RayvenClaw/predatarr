@@ -11,9 +11,7 @@ the seek bar, and is listed with all others under **Media → Moments**, one pre
 - **A person.** Each sees and changes only their own (`owner`, the principal as the audit log names it).
   Renaming a user moves them; deleting a user or revoking an API key deletes them. A viewer
   ([SPEC §8.1.2](../SPEC.md)) keeps their own too.
-- **An entry of the NZB library.** Without the NZB there is nothing to come back to, and the server keeps
-  no name of a release nobody saved ([streaming §24](streaming.md)). So the first moment of an unsaved
-  release saves the release as well, which the box says beforehand. Deleting the entry deletes its
+- **An entry of the NZB library.** Only what is there can be watched, so every moment has one. Deleting the entry deletes its
   moments; the question before that says so.
 - **One video of it.** A season pack holds many. The moment stores the file's name and is matched by the
   key places are kept under (film or episode, [streaming §43](streaming.md)), so it survives the entry's
@@ -49,7 +47,7 @@ the viewer is. A moment that is gone lets the film play, with a word about it.
 | `GET /moments/{id}` | where it is: entry, time, the video's `resume_key` |
 | `PATCH, DELETE /moments/{id}` | change the note, delete |
 | `GET /stream/{id}/moments` | those in the video that plays, in playing order |
-| `POST /stream/{id}/moments` | `{at_ms, note}`; 409 `not_saved` before the release is in the library, 409 `moments_full` |
+| `POST /stream/{id}/moments` | `{at_ms, note}`; 409 `not_saved` when the entry is gone, 409 `moments_full` |
 
 `at_ms` lies within the video (one second of grace); a note is at most 200 characters without control
 characters. The server takes the video from the stream, not from the caller.

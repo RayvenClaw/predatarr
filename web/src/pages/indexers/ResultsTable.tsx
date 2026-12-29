@@ -188,7 +188,7 @@ function Actions({ r, pictures }: { r: FoundRelease } & RowTools) {
             aria-label={`Download ${r.title} to this server`}
           >
             {!keep.isPending && <ActionIcon name="server" />}
-            <span className={s.actionText}>To this server</span>
+            <span className={s.actionText}>Download</span>
           </Button>
         )}
         {pictures && askOf(r) && canLoad(pictures.stateOf(r)) && (

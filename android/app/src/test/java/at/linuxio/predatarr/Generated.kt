@@ -2,12 +2,12 @@
 
 package at.linuxio.predatarr
 
+import at.linuxio.predatarr.data.gen.AddFoundIn as AddFoundIn_
+import at.linuxio.predatarr.data.gen.AddOwnIn as AddOwnIn_
 import at.linuxio.predatarr.data.gen.AliasIn as AliasIn_
 import at.linuxio.predatarr.data.gen.AliasOut as AliasOut_
 import at.linuxio.predatarr.data.gen.Alternative as Alternative_
 import at.linuxio.predatarr.data.gen.AlternativeTrace as AlternativeTrace_
-import at.linuxio.predatarr.data.gen.AnotherIn as AnotherIn_
-import at.linuxio.predatarr.data.gen.AnotherOut as AnotherOut_
 import at.linuxio.predatarr.data.gen.Answer as Answer_
 import at.linuxio.predatarr.data.gen.AnswerCountsOut as AnswerCountsOut_
 import at.linuxio.predatarr.data.gen.AnswerGroupOut as AnswerGroupOut_
@@ -125,13 +125,11 @@ import at.linuxio.predatarr.data.gen.FormatCounts as FormatCounts_
 import at.linuxio.predatarr.data.gen.FormatRow as FormatRow_
 import at.linuxio.predatarr.data.gen.FormatsApply as FormatsApply_
 import at.linuxio.predatarr.data.gen.FormatsOut as FormatsOut_
+import at.linuxio.predatarr.data.gen.FoundCopy as FoundCopy_
 import at.linuxio.predatarr.data.gen.GrabCheckOut as GrabCheckOut_
 import at.linuxio.predatarr.data.gen.GroupBlockList as GroupBlockList_
 import at.linuxio.predatarr.data.gen.GroupBlockOut as GroupBlockOut_
 import at.linuxio.predatarr.data.gen.GroupHunt as GroupHunt_
-import at.linuxio.predatarr.data.gen.Guide as Guide_
-import at.linuxio.predatarr.data.gen.GuideProvider as GuideProvider_
-import at.linuxio.predatarr.data.gen.GuideTier as GuideTier_
 import at.linuxio.predatarr.data.gen.Health as Health_
 import at.linuxio.predatarr.data.gen.HealthCheck as HealthCheck_
 import at.linuxio.predatarr.data.gen.HealthOut as HealthOut_
@@ -341,9 +339,6 @@ import at.linuxio.predatarr.data.gen.SourceHealth as SourceHealth_
 import at.linuxio.predatarr.data.gen.SourceOut as SourceOut_
 import at.linuxio.predatarr.data.gen.SourcesHealth as SourcesHealth_
 import at.linuxio.predatarr.data.gen.SourcesOut as SourcesOut_
-import at.linuxio.predatarr.data.gen.StartCopy as StartCopy_
-import at.linuxio.predatarr.data.gen.StartIn as StartIn_
-import at.linuxio.predatarr.data.gen.StartNzbIn as StartNzbIn_
 import at.linuxio.predatarr.data.gen.StatDay as StatDay_
 import at.linuxio.predatarr.data.gen.StatsDayOut as StatsDayOut_
 import at.linuxio.predatarr.data.gen.StatsOut as StatsOut_
@@ -364,7 +359,6 @@ import at.linuxio.predatarr.data.gen.StreamInfo as StreamInfo_
 import at.linuxio.predatarr.data.gen.StreamNzb as StreamNzb_
 import at.linuxio.predatarr.data.gen.StreamPassword as StreamPassword_
 import at.linuxio.predatarr.data.gen.StreamProgress as StreamProgress_
-import at.linuxio.predatarr.data.gen.StreamProvider as StreamProvider_
 import at.linuxio.predatarr.data.gen.StreamReady as StreamReady_
 import at.linuxio.predatarr.data.gen.StreamRow as StreamRow_
 import at.linuxio.predatarr.data.gen.StreamSettings as StreamSettings_
@@ -434,12 +428,12 @@ import at.linuxio.predatarr.data.gen.WebhookSyncOut as WebhookSyncOut_
 import kotlinx.serialization.descriptors.SerialDescriptor
 
 val generated: Map<String, SerialDescriptor> = mapOf(
+    "AddFoundIn" to AddFoundIn_.serializer().descriptor,
+    "AddOwnIn" to AddOwnIn_.serializer().descriptor,
     "AliasIn" to AliasIn_.serializer().descriptor,
     "AliasOut" to AliasOut_.serializer().descriptor,
     "Alternative" to Alternative_.serializer().descriptor,
     "AlternativeTrace" to AlternativeTrace_.serializer().descriptor,
-    "AnotherIn" to AnotherIn_.serializer().descriptor,
-    "AnotherOut" to AnotherOut_.serializer().descriptor,
     "Answer" to Answer_.serializer().descriptor,
     "AnswerCountsOut" to AnswerCountsOut_.serializer().descriptor,
     "AnswerGroupOut" to AnswerGroupOut_.serializer().descriptor,
@@ -557,13 +551,11 @@ val generated: Map<String, SerialDescriptor> = mapOf(
     "FormatRow" to FormatRow_.serializer().descriptor,
     "FormatsApply" to FormatsApply_.serializer().descriptor,
     "FormatsOut" to FormatsOut_.serializer().descriptor,
+    "FoundCopy" to FoundCopy_.serializer().descriptor,
     "GrabCheckOut" to GrabCheckOut_.serializer().descriptor,
     "GroupBlockList" to GroupBlockList_.serializer().descriptor,
     "GroupBlockOut" to GroupBlockOut_.serializer().descriptor,
     "GroupHunt" to GroupHunt_.serializer().descriptor,
-    "Guide" to Guide_.serializer().descriptor,
-    "GuideProvider" to GuideProvider_.serializer().descriptor,
-    "GuideTier" to GuideTier_.serializer().descriptor,
     "Health" to Health_.serializer().descriptor,
     "HealthCheck" to HealthCheck_.serializer().descriptor,
     "HealthOut" to HealthOut_.serializer().descriptor,
@@ -773,9 +765,6 @@ val generated: Map<String, SerialDescriptor> = mapOf(
     "SourceOut" to SourceOut_.serializer().descriptor,
     "SourcesHealth" to SourcesHealth_.serializer().descriptor,
     "SourcesOut" to SourcesOut_.serializer().descriptor,
-    "StartCopy" to StartCopy_.serializer().descriptor,
-    "StartIn" to StartIn_.serializer().descriptor,
-    "StartNzbIn" to StartNzbIn_.serializer().descriptor,
     "StatDay" to StatDay_.serializer().descriptor,
     "StatsDayOut" to StatsDayOut_.serializer().descriptor,
     "StatsOut" to StatsOut_.serializer().descriptor,
@@ -796,7 +785,6 @@ val generated: Map<String, SerialDescriptor> = mapOf(
     "StreamNzb" to StreamNzb_.serializer().descriptor,
     "StreamPassword" to StreamPassword_.serializer().descriptor,
     "StreamProgress" to StreamProgress_.serializer().descriptor,
-    "StreamProvider" to StreamProvider_.serializer().descriptor,
     "StreamReady" to StreamReady_.serializer().descriptor,
     "StreamRow" to StreamRow_.serializer().descriptor,
     "StreamSettings" to StreamSettings_.serializer().descriptor,

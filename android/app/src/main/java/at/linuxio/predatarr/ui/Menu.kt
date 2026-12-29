@@ -90,7 +90,7 @@ fun MenuPage() = Column(Modifier.fillMaxSize()) {
     TopBar("All pages", { shell.back() })
     SearchBar(q, "Go to a page or a title") { q = it }
     val asked = q.trim().lowercase()
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Sizes.pad, vertical = 12.dp), Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Sizes.edge, vertical = 12.dp), Arrangement.spacedBy(12.dp)) {
         val views = rememberLoaded<List<SavedView>>("views", Topic.SETUP) { get("views") }.value.orEmpty().filter { if (asked.isEmpty()) it.sidebar else asked in it.name.lowercase() }
         if (views.isNotEmpty()) Card(spacing = 0.dp, title = "Your views") { for (one in views) NavRow(one.name, null, Icons.Bookmark) { shell.findings = FindingsView.of(one.query); shell.go(Page.Findings) } }
         if (asked.isEmpty()) {

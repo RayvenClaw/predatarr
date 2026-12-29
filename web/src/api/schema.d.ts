@@ -3012,7 +3012,7 @@ export interface paths {
         put?: never;
         /**
          * The releases of the entry's film or episode the search found, Usenet with a link, best first
-         *     (as for "Try another copy": newest first, the entry's own release left out when its name matches).
+         *     (newest first, the entry's own release left out when its name matches).
          */
         post: operations["replacements"];
         delete?: never;
@@ -4814,7 +4814,8 @@ export interface paths {
         };
         /**
          * The saved NZBs this principal stopped part way through, newest first, at most eight: the data of
-         *     the Continue watching row on the dashboard. Empty when there is nothing to continue.
+         *     the Continue watching row on the dashboard. Only entries that are on this server. Empty when
+         *     there is nothing to continue.
          */
         get: operations["continue_watching"];
         put?: never;
@@ -5245,8 +5246,6 @@ export interface components {
             /** Format: int64 */
             grabs_per_day?: number | null;
             grabs_unit?: string | null;
-            /** @description Whether predatarr names itself Sonarr to it. Absent (older backups) keeps what is set here. */
-            identify_as_sonarr?: boolean | null;
             /** @description Searched by title because it ignores ids; absent (in older backups too) = no. */
             ignores_ids?: boolean;
             links: components["schemas"]["BackupLink"][];
@@ -7766,11 +7765,6 @@ export interface components {
             grabs_per_day?: number | null;
             grabs_unit?: string | null;
             /**
-             * @description Name predatarr Sonarr to this indexer (its `User-Agent` and `Accept`), for an indexer that
-             *     answers only the programs on its list. Omit to keep the stored choice (default off).
-             */
-            identify_as_sonarr?: boolean | null;
-            /**
              * @description The indexer ignores the ids it announces (its id searches bring other titles): leave the ids
              *     out and search it by the library item's title instead. Default `false`.
              */
@@ -7907,11 +7901,6 @@ export interface components {
             grabs_used: number;
             /** Format: int64 */
             id: number;
-            /**
-             * @description Name predatarr Sonarr to this indexer (its `User-Agent` and `Accept`), for an indexer that
-             *     answers only the programs on its list.
-             */
-            identify_as_sonarr: boolean;
             /**
              * @description The indexer announces id search (tvdbid, imdbid, …) but ignores the ids: predatarr leaves
              *     them out and searches it by the library item's title.
@@ -8183,8 +8172,6 @@ export interface components {
             api_key?: string | null;
             api_path?: string;
             base_url: string;
-            /** @description Test under Sonarr's name or predatarr's own; omit to use the choice stored for `indexer_id`. */
-            identify_as_sonarr?: boolean | null;
             /** Format: int64 */
             indexer_id?: number | null;
             /**
@@ -11275,8 +11262,6 @@ export interface components {
             offset?: number | null;
             /** @description `any` (default), `no` or `yes`. */
             password?: string | null;
-            /** @description `true`: only releases with a Play button (Usenet with a download link). */
-            playable?: boolean | null;
             protocol?: string | null;
             /** @description Words that must all be in the title; `"phrases"` and `-word` work. */
             q?: string | null;

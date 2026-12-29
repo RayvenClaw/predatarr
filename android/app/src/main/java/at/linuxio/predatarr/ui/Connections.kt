@@ -98,22 +98,21 @@ private fun rememberProviders() = rememberLoaded<List<ProviderOut>>("providers",
 internal fun ColumnScope.UsenetSettings() {
     val loaded = rememberProviders()
     val now = now
-    Muted("The servers a release is streamed from. Their passwords are stored encrypted.")
+    Note("The servers releases are downloaded from. Their passwords are stored encrypted.")
     ServiceList("usenet", loaded, loaded.value.orEmpty().map { p ->
         val quota = if (p.quotaGb > 0) "${size(p.quotaUsedBytes)} of ${number(p.quotaGb)} GB used" else null
         Served(p.id, p.name, parts("${p.host}:${p.port}", count(p.maxConnections, "connection"), quota, p.accountEndsOn?.let { "account ends on $it" }), p.enabled, if (p.priority == 0L) "Primary" else "Backup", if (p.priority == 0L) Mood.GOOD else Mood.BUSY)
-    }, "Add the server of your Usenet account to stream releases.", "Add a provider")
+    }, "Add the server of your Usenet account to download releases to the server.", "Add a provider")
     StreamSettings()
-    StreamGuide()
 }
 
 private class Limit(val key: String, val label: String, val hint: String, val least: Long, val most: Long, val of: (StreamSettings) -> Long)
 private val limits = listOf(
     Limit("stream_per_user", "Streams per user", "How many a person may run at once.", 1, 10) { it.streamPerUser },
-    Limit("stream_total", "Streams in all", "All people together. Each one holds connections to your providers.", 1, 32) { it.streamTotal },
+    Limit("stream_total", "Streams in all", "All people together.", 1, 32) { it.streamTotal },
     Limit("stream_idle_s", "Seconds idle before a stream ends", "One nobody asks about is stopped after this long.", 30, 3600) { it.streamIdleS },
     Limit("stream_detach_s", "Seconds a closed page keeps its stream", "Whoever comes back within this time finds the stream still there.", 5, 300) { it.streamDetachS },
-    Limit("download_limit_mbps", "Download cap, Mbit/s", "For what is read from your providers for streams and checks. 0 is no cap.", 0, 100_000) { it.downloadLimitMbps },
+    Limit("download_limit_mbps", "Download cap, Mbit/s", "For what is read from your providers for downloads and checks. 0 is no cap.", 0, 100_000) { it.downloadLimitMbps },
     Limit("serve_limit_mbps", "Sending cap, Mbit/s", "For what is sent to players and downloads. 0 is no cap.", 0, 100_000) { it.serveLimitMbps },
     Limit("library_check_days", "Check saved NZBs every so many days", "Asks for a few articles of one saved NZB every few minutes, and tells you when one has gone. 0 is only when you ask for it.", 0, 365) { it.libraryCheckDays },
 )
@@ -149,21 +148,6 @@ private fun StreamSettings() {
 }
 
 /** How many connections a number of streams takes. */
-@Composable
-private fun StreamGuide() = Card(title = "How many connections do you need?") {
-    var speed by rememberSaveable { mutableStateOf<Double?>(null) }
-    val asked = speed?.takeIf { it in 0.1..50.0 }
-    Muted("A stream reads ahead faster than it plays, so each takes several connections at once.")
-    NumberField(speed, "Speed of one connection, MB/s", hint = "0.75 unless you know better.", whole = false, least = 0.1, most = 50.0, empty = "0.75") { speed = it }
-    Await(rememberLoaded<Guide>("usenet guide $asked", Topic.SETUP) { get("usenet/guide", "mbps" to asked) }) { g ->
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Your primary providers give you ${count(g.totalConnections, "connection")}${if (g.backupConnections > 0) ", and ${number(g.backupConnections)} more on backups for articles that are missing" else ""}.")
-            for (t in g.tiers) Lines("${t.name}, ${t.mbitMin} to ${t.mbitMax} Mbit/s", "${t.connectionsMin} to ${t.connectionsMax} connections for each stream, so ${count(t.streams, "stream")} at once")
-            Muted(g.warning)
-        }
-    }
-}
-
 @Serializable
 private data class ProviderDraft(val name: String = "", val host: String = "", val port: Long? = 563, val user: String = "", val password: String = "", val connections: Long? = 8, val depth: Long = 2, val backup: Boolean = false, val on: Boolean = true, val ca: String = "", val noCa: Boolean = false, val end: String = "")
 
@@ -181,7 +165,7 @@ private fun ProviderForm(p: ProviderOut?) {
     val badPassword = if (d.password.length > 256) "At most 256 characters." else if (d.password.isNotEmpty()) null else if (p == null) "Enter the password of the account." else if (moved) "Enter it again, as the server, the name or the certificate changed." else null
     val badEnd = "Write it like 2027-01-31.".takeIf { d.end.isNotBlank() && runCatching { LocalDate.parse(d.end.trim()) }.isFailure }
     val wrong = nameFault(d.name) != null || badHost != null || badUser != null || badPassword != null || badEnd != null || d.port == null || d.port !in 1L..65535L || d.connections == null || d.connections !in 1L..100L
-    ServiceForm(p?.name ?: "New provider", "usenet/providers", p?.id, d.name, "Streams stop using this provider. The account itself is not touched.", d != start, wrong, what = {
+    ServiceForm(p?.name ?: "New provider", "usenet/providers", p?.id, d.name, "Downloads stop using this provider. The account itself is not touched.", d != start, wrong, what = {
         val all = mutableMapOf<String, Any?>("name" to d.name.trim(), "host" to host, "port" to d.port, "username" to d.user, "max_connections" to d.connections, "pipeline_depth" to d.depth, "priority" to if (d.backup) 1 else 0, "enabled" to d.on, "account_ends_on" to d.end.trim().ifEmpty { null })
         if (d.password.isNotEmpty()) all["password"] = d.password
         if (d.noCa) all["ca_pem"] = null else if (d.ca.isNotBlank()) all["ca_pem"] = d.ca.trim()
@@ -229,7 +213,7 @@ internal fun ColumnScope.ProxySettings() {
     val shell = shell
     val loaded = rememberLoaded<List<ProxyOut>>("proxies", Topic.SETUP) { get("proxies") }
     val all = loaded.value.orEmpty()
-    Muted("Save a proxy, or a WireGuard or OpenVPN connection, and choose it for an indexer, or for all Usenet traffic below.")
+    Note("Save a proxy, or a WireGuard or OpenVPN connection, and choose it for an indexer, or for all Usenet traffic below.")
     ServiceList("proxies", loaded, all.map { p ->
         val used = listOfNotNull(if (p.indexers > 0) count(p.indexers, "indexer") else null, if (p.downloadClients > 0) count(p.downloadClients, "download client") else null, if (p.notifyChannels > 0) count(p.notifyChannels, "channel") else null, if (p.usenet) "Usenet" else null, if (p.backupFor > 0) "as a backup" else null)
         val (said, mood) = when { p.onBackup -> "On its backup" to Mood.WARN; p.lastTestOk == true -> "Works" to Mood.GOOD; p.lastTestOk == false -> "Failed" to Mood.BAD; else -> "Not tested" to Mood.QUIET }
@@ -237,7 +221,7 @@ internal fun ColumnScope.ProxySettings() {
     }, "Everything goes out directly until you add one.", "Add a proxy")
     val set = rememberStreamSettings()
     if (all.isNotEmpty()) set.value?.let { s ->
-        Card { ProxyField("Usenet traffic goes through", s.proxyId, "Every stream reads from your providers through it. If it is down they fail, and never go direct. Changing it stops running streams.") { to -> shell.run { set.value = shell.api.send("PATCH", "usenet/settings", body("proxy_id" to to)); shell.app.live.bump(Topic.SETUP); shell.say("Saved.") } } }
+        Card { ProxyField("Usenet traffic goes through", s.proxyId, "Every download and check goes through it. If it is down they fail, and never go direct.") { to -> shell.run { set.value = shell.api.send("PATCH", "usenet/settings", body("proxy_id" to to)); shell.app.live.bump(Topic.SETUP); shell.say("Saved.") } } }
     }
 }
 
@@ -291,7 +275,7 @@ private fun ProxyForm(p: ProxyOut?) {
             Field(d.user, { d = d.copy(user = it) }, "User name", hint = "If it asks for one.", typed = Typed.ADDRESS)
             Field(d.password, { d = d.copy(password = it) }, "Password", hint = if (p?.hasPassword == true) "One is stored. Leave this empty to keep it." else null, error = shown(badPassword), typed = Typed.SECRET, last = true)
         }
-        Muted("The test asks www.cloudflare.com which address the request came from. Nothing else calls that site.")
+        Note("The test asks www.cloudflare.com which address the request came from. Nothing else calls that site.")
     }
 }
 
@@ -301,7 +285,7 @@ private fun ProxyForm(p: ProxyOut?) {
 internal fun ColumnScope.ClientSettings() {
     val now = now
     val loaded = rememberLoaded<List<DownloadClientOut>>("download clients", Topic.SETUP) { get("download-clients") }
-    Muted("SABnzbd or NZBGet, to send a saved NZB or a search result to. To send to Sonarr or Radarr instead, allow it in the settings of the instance.")
+    Note("SABnzbd or NZBGet, to send a saved NZB or a search result to. To send to Sonarr or Radarr instead, allow it in the settings of the instance.")
     ServiceList("download-clients", loaded, loaded.value.orEmpty().map { c ->
         val (said, mood) = last(c.lastError, c.lastErrorAt, c.lastSentAt, now, "Sent")
         Served(c.id, c.name, parts(if (c.kind == "sabnzbd") "SABnzbd" else "NZBGet", c.baseUrl, c.category, c.lastError.takeIf { mood == Mood.BAD }), c.enabled, said, mood)
@@ -355,7 +339,7 @@ private val channelKinds = listOf("ntfy" to "ntfy", "webhook" to "Webhook", "ema
 internal fun ColumnScope.ChannelSettings() {
     val now = now
     val loaded = rememberLoaded<List<ChannelOut>>("channels", Topic.SETUP) { get("notifications") }
-    Muted("Word of what needs a look, by ntfy, a webhook or email. A burst becomes one message, and the same news comes at most every ten minutes.")
+    Note("Word of what needs a look, by ntfy, a webhook or email. A burst becomes one message, and the same news comes at most every ten minutes.")
     ServiceList("notifications", loaded, loaded.value.orEmpty().map { c ->
         val (said, mood) = last(c.lastError, c.lastErrorAt, c.lastSentAt, now, "Sent")
         Served(c.id, c.name, parts(channelKinds.toMap()[c.kind], c.summary, "${c.events.size} of ${events.size} events", c.lastError.takeIf { mood == Mood.BAD }), c.enabled, said, mood)
@@ -406,7 +390,7 @@ private fun ChannelForm(c: ChannelOut?) {
         })
         body(*all.toList().toTypedArray())
     }, { tried = true }, test = if (c == null) null else ({ val r: NotifyTestResult = shell.api.make("POST", "notifications/${c.id}/test"); if (r.ok) "Sent. ${r.message}" else r.message })) {
-        Muted("Messages hold counts and the names of instances only, never a release, title, provider, user or address.")
+        Note("Messages hold counts and the names of instances only, never a release, title, provider, user or address.")
         if (c == null) Choice("What it is", channelKinds, d.kind) { d = d.copy(kind = it) }
         Field(d.name, { d = d.copy(name = it) }, "Name", placeholder = "My phone", error = shown(nameFault(d.name)))
         if (hidden != null) Muted(hidden)
@@ -444,7 +428,7 @@ private val serverErrors = mapOf(
 internal fun ColumnScope.MediaServerSettings() {
     val now = now
     val loaded = rememberLoaded<List<MediaServerOut>>("media servers", Topic.SETUP) { get("media-servers") }
-    Muted("After a hunt's import replaces a file, Jellyfin, Emby or Plex is told to look at the title again, so that it shows the audio and subtitles of the new file.")
+    Note("After a hunt's import replaces a file, Jellyfin, Emby or Plex is told to look at the title again, so that it shows the audio and subtitles of the new file.")
     ServiceList("media-servers", loaded, loaded.value.orEmpty().map { m ->
         val (said, mood) = last(m.lastError, m.lastErrorAt, m.lastOkAt, now, "Told")
         Served(m.id, m.name, parts(serverKinds.toMap()[m.kind], m.summary, "${number(m.refreshed)} titles told", if (m.notFound > 0) "${number(m.notFound)} not found" else null, if (mood == Mood.BAD) "it ${serverErrors.of(m.lastError)}" else null), m.enabled, said, mood)

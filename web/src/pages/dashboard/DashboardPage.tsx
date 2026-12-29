@@ -165,7 +165,7 @@ function InstanceCard({
 
       <div className={s.footer}>
         <InstanceButtons inst={inst} quiet />
-        <Link className={buttonClass("ghost", "sm")} to={`/instances/${inst.id}`}>
+        <Link className={cx(buttonClass("ghost", "sm"), ui.ghostEnd)} to={`/instances/${inst.id}`}>
           Details <span aria-hidden="true">→</span>
         </Link>
       </div>

@@ -4,11 +4,12 @@
 // and its read-ahead stays where it plays, the box stays inside the player on a phone and in full
 // screen. Exit code 1 when a check fails.
 const playwright = require("@playwright/test");
+const { watch } = require("./watch.cjs");
 // BROWSER=firefox or webkit, CHANNEL=chrome (a Chrome with H.264, where the image has one).
 const chromium = playwright[process.env.BROWSER || "chromium"];
 const CHANNEL = process.env.CHANNEL || undefined;
 const BASE = process.env.BASE || "http://127.0.0.1:18797";
-const FILM = /Play Demo.Film.2020.1080p.WEB.AV1-LONG/;
+const FILM = "Demo.Film.2020.1080p.WEB.AV1-LONG";
 const fails = [];
 let duration = 0;
 const check = (ok, what, extra) => {
@@ -83,12 +84,7 @@ const thumb = (page) =>
     data: { username: "admin", password: "demo-password-123" },
     headers: { Origin: BASE },
   });
-  await page.goto("/indexers/search");
-  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
-  await page.getByRole("button", { name: "Search" }).first().click();
-  await page.getByRole("button", { name: FILM }).click();
-  await page.waitForURL(/\/watch\//, { timeout: 20000 });
-  const id = /\/watch\/([^/?]+)/.exec(page.url())[1];
+  const id = await watch(page, FILM);
   const playing = () =>
     page.waitForFunction(
       () => {

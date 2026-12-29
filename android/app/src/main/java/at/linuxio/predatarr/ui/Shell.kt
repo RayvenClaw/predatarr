@@ -96,11 +96,6 @@ sealed interface Page {
 sealed interface Start {
     /** One of the NZB library, from [at] on if that is said. */
     @Serializable data class Entry(val id: Long, val at: Long? = null) : Start
-    /** A file that a manual search has left. */
-    @Serializable data class Kept(val key: String) : Start
-    /** A result of a search, and others of the same release to take if it fails. */
-    @Serializable data class Result(val indexer: Long, val token: String, val others: List<Copy> = emptyList(), val search: String? = null, val row: Long? = null) : Start
-    @Serializable data class Copy(val indexer: Long, val token: String)
     /** A moment of a video. */
     @Serializable data class Moment(val id: Long) : Start
     /** A stream that runs already. */

@@ -26,46 +26,60 @@ pub enum Cause {
 /// `fixed_by` of an outcome a rule change closed. Counted apart from fixes.
 pub const POLICY: &str = "policy";
 
-/// Open and close outcomes to match the findings just written for `instance_id`.
+/// Open and close outcomes to match the findings just written: those of `items`, or of the whole
+/// instance without them. A few items were judged again after every import, and going through every
+/// open outcome of a large library for them kept the write lock for a good part of a second.
 pub async fn sync_outcomes(
     tx: &mut SqliteConnection,
     instance_id: i64,
+    items: Option<&[i64]>,
     now: i64,
     cause: Cause,
 ) -> Result<(), sqlx::Error> {
+    // `?1` is the instance, `?2` the ids as JSON. The `+` keeps SQLite from going through the whole
+    // instance by its index where it can look up the few items by theirs.
+    let scoped = |instance: &str, item: &str| match items {
+        Some(_) => format!("+{instance} = ?1 AND {item} IN (SELECT value FROM json_each(?2))"),
+        None => format!("{instance} = ?1 AND ?2 IS NULL"),
+    };
+    let ids = items.map(|ids| serde_json::to_string(ids).unwrap_or_else(|_| "[]".into()));
     // Fixed (or, after a rule change, no longer flagged): the finding is ok now.
-    sqlx::query(
-        "UPDATE item_outcome SET closed_at = ?1, fixed_by = ?3
-         WHERE instance_id = ?2 AND closed_at IS NULL
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE item_outcome SET closed_at = ?3, fixed_by = ?4
+         WHERE {} AND closed_at IS NULL
            AND EXISTS (SELECT 1 FROM finding f WHERE f.item_id = item_outcome.item_id AND f.status = 'ok')",
-    )
-    .bind(now)
+        scoped("instance_id", "item_id")
+    )))
     .bind(instance_id)
+    .bind(&ids)
+    .bind(now)
     .bind((cause == Cause::Policy).then_some(POLICY))
     .execute(&mut *tx)
     .await?;
     // Still open: follow the target and kinds the finding has now.
-    sqlx::query(
-        "UPDATE item_outcome SET
-           target_id = (SELECT f.target_id FROM finding f WHERE f.item_id = item_outcome.item_id),
-           kinds = (SELECT f.kinds FROM finding f WHERE f.item_id = item_outcome.item_id)
-         WHERE instance_id = ?1 AND closed_at IS NULL
-           AND EXISTS (SELECT 1 FROM finding f WHERE f.item_id = item_outcome.item_id
-                       AND f.status IN ('violation', 'missing'))",
-    )
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE item_outcome SET target_id = f.target_id, kinds = f.kinds FROM finding f
+         WHERE {} AND closed_at IS NULL AND f.item_id = item_outcome.item_id
+           AND f.status IN ('violation', 'missing')
+           AND (item_outcome.target_id IS NOT f.target_id OR item_outcome.kinds <> f.kinds)",
+        scoped("item_outcome.instance_id", "item_outcome.item_id")
+    )))
     .bind(instance_id)
+    .bind(&ids)
     .execute(&mut *tx)
     .await?;
     // New violations.
-    sqlx::query(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO item_outcome (item_id, instance_id, target_id, kinds, opened_at)
-         SELECT f.item_id, i.instance_id, f.target_id, f.kinds, ?1
+         SELECT f.item_id, i.instance_id, f.target_id, f.kinds, ?3
          FROM finding f JOIN item i ON i.id = f.item_id
-         WHERE i.instance_id = ?2 AND f.status IN ('violation', 'missing')
+         WHERE {} AND f.status IN ('violation', 'missing')
            AND NOT EXISTS (SELECT 1 FROM item_outcome o WHERE o.item_id = f.item_id AND o.closed_at IS NULL)",
-    )
-    .bind(now)
+        scoped("i.instance_id", "f.item_id")
+    )))
     .bind(instance_id)
+    .bind(&ids)
+    .bind(now)
     .execute(&mut *tx)
     .await?;
     Ok(())

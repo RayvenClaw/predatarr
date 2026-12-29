@@ -689,7 +689,7 @@ async fn the_ai_api_shows_the_whole_streaming_flow_without_secrets() {
     let gone = r.app.send(req(Method::DELETE, "/api/v1/usenet/providers/1").cookie(&r.cookie)).await;
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.raw);
     let live = ai(&r, &key, "/streams").await;
-    assert_eq!(live.body["sessions"][0]["id"].as_str(), Some(bad_id.as_str()), "{}", live.raw);
+    assert_eq!(live.body["sessions"][0]["id"], again.body["id"], "{}", live.raw);
 }
 
 // ---- an MP4 release plays through the same chain (docs/specs/streaming.md §14) ----

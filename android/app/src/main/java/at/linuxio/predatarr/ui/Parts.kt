@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.node.DelegatableNode
@@ -105,6 +106,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -186,6 +188,10 @@ fun Label(text: String, modifier: Modifier = Modifier, color: Color = look.text)
 fun Muted(text: String, modifier: Modifier = Modifier, color: Color = look.muted, align: TextAlign? = null) =
     Text(text, modifier, color, style = Type.muted, textAlign = align)
 
+/** Muted words on the page itself, between its cards: they begin where the cards' titles do. */
+@Composable
+fun Note(text: String) = Muted(text, Modifier.padding(horizontal = 6.dp))
+
 @Composable
 fun Heading(text: String, modifier: Modifier = Modifier) = Text(text, modifier.semantics { heading() }, look.text, style = Type.heading)
 
@@ -229,10 +235,10 @@ fun Button(
     }
 }
 
-/** A word in the accent colour that does something. */
+/** A word in the accent colour that does something. Its words, not its ground, are in line with what is above and below them: at the left, or at the right if it [ends] a row. */
 @Composable
-fun TextButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) = Box(
-    modifier.heightIn(min = 40.dp).tap(Shapes.small, onTap = onClick).padding(horizontal = 12.dp), Alignment.Center,
+fun TextButton(text: String, modifier: Modifier = Modifier, ends: Boolean = false, onClick: () -> Unit) = Box(
+    modifier.offset(x = if (ends) 12.dp else (-12).dp).heightIn(min = 40.dp).tap(Shapes.small, onTap = onClick).padding(horizontal = 12.dp), Alignment.Center,
 ) { Text(text, color = look.accentText, style = Type.muted.strong()) }
 
 enum class Typed { TEXT, NAME, CODE, NUMBER, ADDRESS, SECRET }
@@ -323,10 +329,10 @@ fun Chip(text: String, active: Boolean = false, icon: ImageVector? = null, more:
 fun Chips(modifier: Modifier = Modifier, content: @Composable () -> Unit) =
     FlowRow(modifier, Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) { content() }
 
-/** Chips in one line that can be pushed aside. */
+/** Chips in one line that can be pushed aside. [inset] is 0 where the page or card has its margin already. */
 @Composable
-fun ChipLine(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) =
-    Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Sizes.edge), Arrangement.spacedBy(8.dp), content = content)
+fun ChipLine(modifier: Modifier = Modifier, inset: Dp = Sizes.edge, content: @Composable RowScope.() -> Unit) =
+    Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = inset), Arrangement.spacedBy(8.dp), content = content)
 
 @Composable
 fun Toggle(text: String, checked: Boolean, modifier: Modifier = Modifier, hint: String? = null, onChange: (Boolean) -> Unit) = Row(
@@ -418,22 +424,29 @@ fun Card(
 /** What the card below is about. */
 @Composable
 fun CardTitle(title: String, modifier: Modifier = Modifier, color: Color = look.accentText, action: String? = null, onAction: () -> Unit = {}) = Row(
-    modifier.fillMaxWidth().padding(horizontal = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+    modifier.fillMaxWidth().padding(horizontal = if (LocalOnCard.current) 0.dp else 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
 ) {
     Text(title, Modifier.weight(1f).semantics { heading() }, color, style = Type.card)
     // it is easy to hit all the same: a finger has 48 around the middle of everything
     if (action != null) Text(action, Modifier.tap(Shapes.small, onTap = onAction).padding(horizontal = 6.dp), look.accentText, style = Type.muted.strong())
 }
 
-/** A line between the rows of a card, from where their words begin. */
+/** Reaches out into the card's margin on both sides, for a row whose ground shows that it is chosen: the ground is wider than the card's words, its own words are in line with them. */
+fun Modifier.reach(by: Dp): Modifier = layout { content, room ->
+    val out = by.roundToPx()
+    val placed = content.measure(room.offset(horizontal = 2 * out))
+    layout((placed.width - 2 * out).coerceAtLeast(0), placed.height) { placed.place(-out, 0) }
+}
+
+/** A line between the rows of a card, from where their words begin: [from] is how far that is from the row's own margin. */
 @Composable
-fun Modifier.divided(on: Boolean, from: Dp): Modifier {
+fun Modifier.divided(on: Boolean, from: () -> Float): Modifier {
     if (!on) return this
     val color = look.border
     return drawWithContent {
         drawContent()
         val y = size.height - 0.5.dp.toPx()
-        drawLine(color, Offset(from.toPx(), y), Offset(size.width - 16.dp.toPx(), y), 1.dp.toPx())
+        drawLine(color, Offset(Sizes.pad.toPx() + from(), y), Offset(size.width - 16.dp.toPx(), y), 1.dp.toPx())
     }
 }
 

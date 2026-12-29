@@ -56,7 +56,7 @@ fun IndexSyncPage() = SubPage("Index sync") {
     val shell = shell
     val instances = rememberInstances()
     val indexers = rememberLoaded<List<IndexerOut>>("indexers", Topic.SETUP) { get("indexers") }.value.orEmpty()
-    Muted("Puts the linked indexers into Radarr and Sonarr as entries that lead to Predatarr. It changes only the entries it made.")
+    Note("Puts the linked indexers into Radarr and Sonarr as entries that lead to Predatarr. It changes only the entries it made.")
     if (instances.isEmpty()) Empty(Icons.Server, "No instances yet", "Add a Radarr or Sonarr first.", "To the instances") { shell.go(Page.Instances) }
     for (one in instances) SyncCard(one, indexers)
 }
@@ -290,7 +290,7 @@ fun CachePage() = SubPage("Cache and health") {
     if (indexers.isNotEmpty()) Card(spacing = 8.dp, title = "Health of the indexers") {
         for (ix in indexers) {
             val (text, mood) = state(ix.enabled, ix.state)
-            Row(Modifier.fillMaxWidth().tap { shell.go(Page.OneIndexer(ix.id)) }.padding(horizontal = 6.dp, vertical = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) { Lines(ix.name, ix.used(), ix.lastError?.let { INDEXER_ERROR.of(it) }); MoodTag(text, mood) }
+            Row(Modifier.fillMaxWidth().tap { shell.go(Page.OneIndexer(ix.id)) }.padding(vertical = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) { Lines(ix.name, ix.used(), ix.lastError?.let { INDEXER_ERROR.of(it) }); MoodTag(text, mood) }
         }
     }
 }
@@ -325,7 +325,7 @@ fun IndexerStatsPage() {
     var view by rememberDraft { StatsView() }
     val loaded = rememberLoaded<StatsOut>("indexer stats ${view.days} ${view.hours}") { if (view.hours != null) get("indexers/stats", "hours" to view.hours) else get("indexers/stats", "days" to view.days) }
     SubPage("Indexer statistics") {
-        ChipLine {
+        ChipLine(inset = 0.dp) {
             PickChip("Period", listOf(StatsView(7), StatsView(30), StatsView(90), StatsView(365), StatsView(hours = 24), StatsView(hours = 72), StatsView(hours = 168)).map { it to (it.hours?.let { h -> "$h hours, by the hour" } ?: "${it.days} days") }, view.copy(indexer = null), StatsView()) { view = it.copy(indexer = view.indexer) }
             PickChip("Indexer", listOf<Pair<Long?, String>>(null to "Every indexer") + loaded.value?.indexers.orEmpty().map { it.id to it.name }, view.indexer, null) { view = view.copy(indexer = it) }
         }
@@ -365,7 +365,7 @@ private fun OneIndexerStats(i: IndexerStatsOut, view: StatsView, now: Long) {
     val answers = i.cacheHits + i.queries
     val (text, mood) = state(i.enabled, i.state)
     Card {
-        Row(Modifier.tap { shell.go(Page.OneIndexer(i.id)) }.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) { Lines(i.name, i.lastOkAt?.let { "Last answered ${ago(it, now)}" } ?: "No answer yet"); MoodTag(text, mood) }
+        Row(Modifier.tap { shell.go(Page.OneIndexer(i.id)) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) { Lines(i.name, i.lastOkAt?.let { "Last answered ${ago(it, now)}" } ?: "No answer yet"); MoodTag(text, mood) }
         if (i.state != "ok") i.lastError?.let { Notice(INDEXER_ERROR.of(it)) }
         Tile("Answered in", time(i.latency.avgMs), "Half within ${time(i.latency.p50Ms)}, 95% within ${time(i.latency.p95Ms)}, the slowest ${time(i.latency.maxMs)}.")
         Tile("Searches that worked", part(i.searchesOk, searches), "${number(i.searchesOk)} of ${number(searches)}.")
@@ -434,7 +434,7 @@ fun AnswerStatsPage() {
     val loaded = rememberLoaded<AnswersOut>("answers $view") { get("indexers/answers", "hours" to view.hours, "instance" to view.instance, "indexer" to view.indexer) }
     val indexers = rememberLoaded<List<IndexerOut>>("indexers", Topic.SETUP) { get("indexers") }.value.orEmpty()
     SubPage("Answer statistics") {
-        ChipLine {
+        ChipLine(inset = 0.dp) {
             PickChip("Period", listOf(24 to "24 hours", 72 to "3 days", 168 to "7 days", 720 to "30 days"), view.hours, 24) { view = view.copy(hours = it) }
             InstanceChip(view.instance) { view = view.copy(instance = it) }
             PickChip("Indexer", listOf<Pair<Long?, String>>(null to "Every indexer") + indexers.map { it.id to it.name }, view.indexer, null) { view = view.copy(indexer = it) }
@@ -458,7 +458,7 @@ fun AnswerStatsPage() {
                 Card(spacing = 4.dp, title = "Kinds of requests") { for (k in a.byKind) Lines(callKinds.of(k.kind), "${count(k.answers, "answer")}, ${part(k.hits, k.answers)} from the cache, in ${time(k.latency.avgMs)}") }
                 if (view.instance == null && a.byInstance.isNotEmpty()) Card(spacing = 0.dp, title = "Each instance") { for (g in a.byInstance) NavRow(g.name, g.said(), Icons.Server) { view = view.copy(instance = g.id) } }
                 if (view.indexer == null && a.byIndexer.isNotEmpty()) Card(spacing = 0.dp, title = "Each indexer") { for (g in a.byIndexer) NavRow(g.name, g.said(), Icons.Rss) { view = view.copy(indexer = g.id) } }
-                Muted("Hours are UTC. Requests that were refused, with a wrong key for example, are not counted.", Modifier.padding(horizontal = Sizes.pad))
+                Muted("Hours are UTC. Requests that were refused, with a wrong key for example, are not counted.", Modifier.padding(horizontal = 6.dp))
             }
         }
     }

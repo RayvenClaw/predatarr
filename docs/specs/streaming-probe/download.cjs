@@ -2,10 +2,11 @@
 // the file under the release's title while the film goes on playing, and the file must be the posted
 // one, not the fMP4 the player gets. Exit code 1 when a check fails.
 const { chromium } = require("@playwright/test");
+const { watch } = require("./watch.cjs");
 const { createHash } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const BASE = process.env.BASE || "http://127.0.0.1:18797";
-const DUAL = /Play Demo.Film.2020.1080p.WEB.AV1-DUAL/;
+const DUAL = "Demo.Film.2020.1080p.WEB.AV1-DUAL";
 const fails = [];
 const check = (ok, what, extra) => {
   console.log(ok ? "ok  " : "FAIL", what, extra === undefined ? "" : JSON.stringify(extra));
@@ -30,15 +31,9 @@ const check = (ok, what, extra) => {
     data: { username: "admin", password: "demo-password-123" },
     headers: { Origin: BASE },
   });
-  await page.goto("/indexers/search");
-  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
-  await page.getByRole("button", { name: "Search" }).first().click();
-  await page.getByRole("button", { name: DUAL }).waitFor({ timeout: 20000 });
-  await page.getByRole("button", { name: DUAL }).click();
-  await page.waitForURL(/\/watch\//, { timeout: 20000 });
+  const id = await watch(page, DUAL);
   const link = page.getByRole("link", { name: "Download video" });
   await link.waitFor({ timeout: 40000 });
-  const id = page.url().match(/watch\/(\w+)/)[1];
 
   const [download] = await Promise.all([page.waitForEvent("download"), link.click()]);
   check(/^Demo\.Film\.2020\.1080p\.WEB\.AV1-DUAL\.\w+$/.test(download.suggestedFilename()), "the title names the file", download.suggestedFilename());

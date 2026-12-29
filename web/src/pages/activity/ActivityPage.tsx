@@ -75,12 +75,14 @@ function HuntRow({ h }: { h: Hunt }) {
           {h.season != null && ` · ${h.season === 0 ? "specials" : `season ${h.season}`}`}
         </strong>
         <Chip tone="outline">{h.trigger === "manual" ? "Manual" : "Automatic"}</Chip>
-        <Link className={ui.hint} to={`/instances/${h.instance_id}`}>
-          {h.instance_name}
-        </Link>
-        <span className={s.when}>
-          <RelTime at={h.created_at} />
-        </span>
+        <div className={s.origin}>
+          <Link className={ui.hint} to={`/instances/${h.instance_id}`}>
+            {h.instance_name}
+          </Link>
+          <span className={s.when}>
+            <RelTime at={h.created_at} />
+          </span>
+        </div>
       </div>
       <ul className={s.items} aria-label="Items">
         {h.items.map((i) => (

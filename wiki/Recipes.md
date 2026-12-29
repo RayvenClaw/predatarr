@@ -86,7 +86,7 @@ If the VPN fails, the traffic stops. It never goes out directly. This covers wha
 
 ## Share the player with the household
 
-1. Set up [streaming](https://github.com/RayvenClaw/predatarr/wiki/Streaming) and save releases to the [NZB library](https://github.com/RayvenClaw/predatarr/wiki/NZB-library).
+1. Set up the [player](https://github.com/RayvenClaw/predatarr/wiki/Player) and download releases to the [NZB library](https://github.com/RayvenClaw/predatarr/wiki/NZB-library).
 2. **Settings → Users and keys**: add a user with the role **viewer**.
 
-A viewer can watch that library and nothing else. By default one person can run one stream and the server three. You can change both under the Usenet providers.
+A viewer can watch what is on the server and nothing else. By default one person can run one stream and the server three. You can change both under the Usenet providers.

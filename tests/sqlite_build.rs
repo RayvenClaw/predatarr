@@ -23,6 +23,16 @@ async fn what_predatarr_uses_is_there() {
     runs(&pool, "SELECT json_extract('{\"a\":1}', '$.a')").await.unwrap();
 }
 
+/// The connections do not wait for one another to count memory nobody asks about.
+#[tokio::test]
+async fn connections_share_no_memory_lock() {
+    let (_dir, pool) = open().await;
+    let options: Vec<String> =
+        sqlx::query_scalar("SELECT compile_options FROM pragma_compile_options").fetch_all(&pool).await.unwrap();
+    assert!(options.iter().any(|o| o == "DEFAULT_MEMSTATUS=0"), "{options:?}");
+    assert!(!options.iter().any(|o| o == "ENABLE_MEMORY_MANAGEMENT"), "{options:?}");
+}
+
 #[tokio::test]
 async fn what_it_does_not_use_is_gone() {
     let (_dir, pool) = open().await;

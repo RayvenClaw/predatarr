@@ -90,8 +90,6 @@ function filters(v: unknown): Filters | null {
   out.sizeUnit = r.sizeUnit;
   if (r.password !== "any" && r.password !== "no" && r.password !== "yes") return null;
   out.password = r.password;
-  if (typeof r.playable !== "boolean") return null;
-  out.playable = r.playable;
   out.freeleech = r.freeleech === true;
   return out;
 }

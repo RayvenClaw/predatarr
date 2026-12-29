@@ -427,7 +427,7 @@ function Editor({
           would be out of view. */}
       <div
         ref={trackSaveBarHeight}
-        className={s.stickyBar}
+        className={cx(s.stickyBar, s.stickyBarWide)}
         // Nothing to save and nothing to say: a phone lets the bar rest at the form's end.
         data-idle={!dirty && !note && !save.error ? "" : undefined}
       >

@@ -123,7 +123,7 @@ pub async fn replacement_search(
 }
 
 /// The releases of the entry's film or episode the search found, Usenet with a link, best first
-/// (as for "Try another copy": newest first, the entry's own release left out when its name matches).
+/// (newest first, the entry's own release left out when its name matches).
 #[utoipa::path(
     post, path = "/api/v1/nzb-library/{id}/replacements", tag = "nzb-library",
     params(("id" = i64, Path)),

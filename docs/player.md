@@ -1,8 +1,7 @@
-# Streaming from Usenet
+# The player and the NZB library
 
-A Usenet release from the [manual search](indexers.md#manual-search) can be played in the browser right away, while
-its articles are still on their way. Nothing is downloaded to your disk first. It is a quick way to see whether a
-release is what its name says, or to watch it and be done.
+The NZB library keeps releases you found. **Download to this server** fetches one from Usenet, and what is on the server
+can be watched in the browser. Nothing plays straight from Usenet: a release has to be downloaded first.
 
 <p>
   <picture>
@@ -13,17 +12,18 @@ release is what its name says, or to watch it and be done.
 
 ## Set it up
 
-Streaming is off until predatarr has a Usenet account to read from.
+predatarr needs a Usenet account to download with.
 
 1. **Settings → Connections → Usenet providers → Add provider**: server, TLS port, login and the number of
-   connections predatarr may use. The page helps with that number. Your provider's limit has to cover predatarr and
-   your download client together.
+   connections predatarr may use. Your provider's limit has to cover predatarr and your download client together.
 2. Mark a second account as *Backup provider* if you have one: it is asked only for what the others lack. A block
    account can get a quota.
-3. Press the play button on a release in **Indexing → Manual search**.
+3. Press **Download to this server** on a release in **Indexing → Manual search**. It appears under
+   **Media → NZB library**, which shows how far the download is, and has a **Watch** button once it is there.
 
-Only TLS is used, and the certificate is always checked. By default one person can run one stream and the server
-three; that and the bandwidth are settings on the same page.
+Only TLS is used, and the certificate is always checked. The copies are stored encrypted and are as large as the
+release: `PREDATARR_OFFLINE_DIR` can put them on another disk ([configuration](configuration.md)). By default one person
+can run one stream and the server three; that and the bandwidth are settings on the same page.
 
 ## What plays
 
@@ -39,8 +39,8 @@ Except for XviD and DivX, video goes to your browser as it is, so the browser mu
 Safari, or Chrome or Edge with the right graphics hardware. The page says so before it starts. Dolby and DTS sound is
 turned into FLAC where the browser has no decoder. Of DTS-HD you hear the DTS core.
 
-If articles are missing, predatarr tries your other providers and then fills the gap; a release that cannot play says
-why and offers **Try another copy**.
+The download asks your other providers for what one lacks. If parts are missing everywhere, the library says how many; the
+video then has short gaps. A release that cannot play says why.
 
 ## In the player
 
@@ -54,8 +54,8 @@ why and offers **Try another copy**.
   stream only and lasts twelve hours at most. It has not been tried on real TVs yet. If yours refuses predatarr's own
   certificate, allow casting over plain http under the Usenet providers.
 - **Picture shaders** sharpen or upscale on your own graphics card, such as Anime4K or FSR.
-- **Browse files** shows what else the release holds. Pictures and EPUB books open in the page, and a season pack plays
-  episode after episode.
+- **Browse files** shows what else the release holds. Pictures and EPUB books open in the page, every file can be
+  downloaded, and a season pack plays episode after episode.
 - **Download video** saves the film as it was posted, unpacked.
 
 **Media → Streams** shows what is playing, what ended and why, and how your providers are doing.
@@ -69,24 +69,23 @@ why and offers **Try another copy**.
   </picture>
 </p>
 
-**Save NZB** on the player keeps a release under **Media → NZB library**. Watching it again needs no search and none of
-the indexer's downloads. **Play your own NZB** opens one from a file, pasted text or an address.
+**Add your own NZB** takes one from a file, pasted text or an address, and can download it to the server at once.
 
 - It works like a file browser: a click picks a row, Ctrl or Shift picks several, a double click opens. Drag what you
   picked onto a folder, use **Move**, or cut it and paste it in another folder (Ctrl+X, Ctrl+V). **Undo** puts it back. A
   right click opens a row's menu; F2 renames, Delete deletes, Alt+Up goes one folder up.
 - Sort entries into folders, give them a poster (a picture, or a frame of the film), or let **Suggest names** tidy up.
-- **Keep on this server** downloads an entry, encrypted, so that it plays even when Usenet has lost it. These copies
-  are large: `PREDATARR_OFFLINE_DIR` can put them on another disk ([configuration](configuration.md)).
+- An entry without a copy on the server is only its NZB: **Download** fetches the release, **NZB file** saves the NZB for
+  your own downloader. **Remove from this server** frees the space and keeps the entry.
 - predatarr can check now and then whether entries are still on Usenet, and find a replacement for one that is not.
-- **Search all NZBs** also finds every NZB a manual search fetched before.
-- **Viewers** are users who can watch this library and nothing else ([accounts](accounts.md#users-and-viewers)).
+- **Search all NZBs** also finds every NZB a manual search fetched before, and shows the pictures loaded for it.
+- **Viewers** are users who can watch what is on the server and nothing else ([accounts](accounts.md#users-and-viewers)).
 
 The NZBs are stored encrypted, with their passwords.
 
 ## Privacy
 
-What you search for by hand, watch or save is never named in a log, in the request log or to the
+What you search for by hand, watch or download is never named in a log, in the request log or to the
 [AI key](accounts.md#ai-keys), and no name is sent to any service but the indexers you search.
 
 The rules in full: [specs/streaming.md](specs/streaming.md), [specs/nzb-library.md](specs/nzb-library.md),

@@ -80,7 +80,7 @@ async fn evaluation_opens_one_outcome_per_violation_and_closes_it_when_ok() {
         .await
         .unwrap();
     let mut tx = app.state.db.begin().await.unwrap();
-    outcomes::sync_outcomes(&mut tx, id, opened + 60, outcomes::Cause::Library).await.unwrap();
+    outcomes::sync_outcomes(&mut tx, id, None, opened + 60, outcomes::Cause::Library).await.unwrap();
     tx.commit().await.unwrap();
     let open = open_ids(&app).await;
     assert!(!open.contains(&fixed) && open.contains(&unknown));
@@ -98,7 +98,7 @@ async fn evaluation_opens_one_outcome_per_violation_and_closes_it_when_ok() {
         .await
         .unwrap();
     let mut tx = app.state.db.begin().await.unwrap();
-    outcomes::sync_outcomes(&mut tx, id, predatarr::now() + 120, outcomes::Cause::Library).await.unwrap();
+    outcomes::sync_outcomes(&mut tx, id, None, predatarr::now() + 120, outcomes::Cause::Library).await.unwrap();
     tx.commit().await.unwrap();
     let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM item_outcome WHERE item_id = ?")
         .bind(fixed)
@@ -161,12 +161,12 @@ async fn a_rule_change_that_clears_a_finding_is_not_a_fix() {
         .await
         .unwrap();
     let mut tx = app.state.db.begin().await.unwrap();
-    outcomes::sync_outcomes(&mut tx, id, opened + 60, outcomes::Cause::Policy).await.unwrap();
+    outcomes::sync_outcomes(&mut tx, id, None, opened + 60, outcomes::Cause::Policy).await.unwrap();
     tx.commit().await.unwrap();
     // A later sync finds the other one fixed.
     sqlx::query("UPDATE finding SET status = 'ok' WHERE item_id = ?").bind(fixed).execute(&app.state.db).await.unwrap();
     let mut tx = app.state.db.begin().await.unwrap();
-    outcomes::sync_outcomes(&mut tx, id, opened + 120, outcomes::Cause::Library).await.unwrap();
+    outcomes::sync_outcomes(&mut tx, id, None, opened + 120, outcomes::Cause::Library).await.unwrap();
     tx.commit().await.unwrap();
     let by: Vec<(i64, Option<String>)> =
         sqlx::query_as("SELECT item_id, fixed_by FROM item_outcome WHERE closed_at IS NOT NULL ORDER BY item_id")

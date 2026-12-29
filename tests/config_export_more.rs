@@ -60,7 +60,7 @@ async fn own_table_settings_are_exported_without_keys_and_restored() {
             "/api/v1/indexers",
             json!({ "name": "NZBs", "protocol": "usenet", "base_url": "https://nzbs.example.com", "api_key": "IX-SECRET-KEY",
                     "queries_per_day": 100, "grabs_per_day": 20, "queries_unit": "rolling", "grabs_unit": "hour",
-                    "use_reported_limits": true, "identify_as_sonarr": true, "multi_languages": ["$original", "fra"] }),
+                    "use_reported_limits": true, "multi_languages": ["$original", "fra"] }),
         )
         .await
         .body["id"]
@@ -150,7 +150,7 @@ async fn own_table_settings_are_exported_without_keys_and_restored() {
     assert_eq!(radarr_out["original_languages"], json!([{ "kind": "movie", "arr_id": movie_arr, "lang": "fra" }]));
 
     // Change all of it, then restore: the file wins.
-    c.send(Method::PUT, &format!("/api/v1/indexers/{ix}"), json!({ "name": "NZBs", "protocol": "usenet", "base_url": "https://nzbs.example.com", "queries_unit": "day", "grabs_unit": "day", "use_reported_limits": false, "identify_as_sonarr": false, "multi_languages": [] })).await;
+    c.send(Method::PUT, &format!("/api/v1/indexers/{ix}"), json!({ "name": "NZBs", "protocol": "usenet", "base_url": "https://nzbs.example.com", "queries_unit": "day", "grabs_unit": "day", "use_reported_limits": false, "multi_languages": [] })).await;
     c.send(
         Method::PUT,
         &format!("/api/v1/client-keys/{client_id}"),
@@ -174,6 +174,9 @@ async fn own_table_settings_are_exported_without_keys_and_restored() {
     c.send(Method::DELETE, &format!("/api/v1/instances/{shows}/series/1/ignore"), json!({})).await;
     c.send(Method::PUT, &format!("/api/v1/items/{movie_item}/original-language"), json!({ "language": null })).await;
 
+    // A backup of 6.0.0 to 6.7.0 also names a setting that is gone.
+    let mut export = export;
+    export.body["indexers"][0]["identify_as_sonarr"] = json!(true);
     let dry = c.send(Method::POST, "/api/v1/backup/config?dry_run=true", export.body.clone()).await;
     assert_eq!(dry.body["clients_restored"], json!(["autobrr"]), "{}", dry.raw);
     let done = c.send(Method::POST, "/api/v1/backup/config", export.body.clone()).await;
@@ -187,7 +190,6 @@ async fn own_table_settings_are_exported_without_keys_and_restored() {
         (row["queries_unit"].as_str(), row["grabs_unit"].as_str(), row["use_reported_limits"].as_bool()),
         (Some("rolling"), Some("hour"), Some(true))
     );
-    assert_eq!(row["identify_as_sonarr"], true);
     assert_eq!(row["multi_languages"], json!(["$original", "fra"]));
     let clients = c.get("/api/v1/client-keys").await.body;
     assert_eq!(clients[0]["enabled"], true);

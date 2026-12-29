@@ -51,12 +51,12 @@ private class Show(val shell: Shell, val start: Start) {
     var info by mutableStateOf<StreamInfo?>(null)
     var trouble by mutableStateOf<String?>(null)
     var gone by mutableStateOf(false)
+    /** The library entry whose copy is not on the server: nothing plays straight from Usenet. */
+    var away by mutableStateOf<Long?>(null)
     /** Where to begin, in milliseconds: a moment, or what somebody has answered. */
     var from by mutableStateOf<Long?>(null)
     /** The way to a moment is not done yet. */
     var jumping by mutableStateOf(start is Start.Moment)
-    /** The search it comes from, for another copy of it. */
-    var origin by mutableStateOf((start as? Start.Result)?.takeIf { it.search != null && it.row != null }?.let { AnotherIn(row = it.row!!, search = it.search!!, tried = emptyList()) })
     private val api get() = shell.api
 
     suspend fun begin() {
@@ -64,14 +64,13 @@ private class Show(val shell: Shell, val start: Start) {
         val on = gone
         trouble = null
         gone = false
+        away = null
         info = null
         from = null
         jumping = start is Start.Moment
         try {
             when (start) {
-                is Start.Entry -> { from = start.at.takeIf { !on }; info = api.make("POST", "nzb-library/${start.id}/stream") }
-                is Start.Kept -> info = api.make("POST", "kept-nzbs/${start.key}/stream")
-                is Start.Result -> info = api.send("POST", "stream", StartIn(start.others.map { StartCopy(it.indexer, it.token) }, start.indexer, start.token))
+                is Start.Entry -> { from = start.at.takeIf { !on }; info = open(start.id) }
                 is Start.Running -> info = api.get("stream/${start.id}")
                 is Start.Moment -> jump(api.get("moments/${start.id}"))
             }
@@ -80,9 +79,11 @@ private class Show(val shell: Shell, val start: Start) {
         }
     }
 
+    private suspend fun open(entry: Long): StreamInfo? = try { api.make("POST", "nzb-library/$entry/stream") } catch (e: Refused) { if (e.code != "not_downloaded") throw e; away = entry; null }
+
     /** A release with several videos opens on its first one: that of the moment is taken instead. */
     private suspend fun jump(to: MomentPlace) {
-        info = api.make("POST", "nzb-library/${to.libraryId}/stream")
+        info = open(to.libraryId) ?: return
         while (info?.phase !in listOf("ready", "browse", "failed")) { delay(300); info = api.get("stream/${info!!.id}") }
         val now = info!!
         if (now.phase != "failed" && !(now.phase == "ready" && (to.onlyVideo || now.ready?.resumeKey == to.resumeKey))) {
@@ -138,10 +139,11 @@ fun WatchPage(start: Start) {
         TopBar(info?.fileName ?: "Watch", { shell.back() })
         when {
             show.gone -> Empty(Icons.Screen, "This stream has ended", "Streams stop after a few minutes without a viewer.", if (start is Start.Running) null else "Start it again") { tries++ }
+            show.away != null -> Empty(Icons.Disk, "Not on the server", "Only what was downloaded to the server can be watched.", "Download to the server") { shell.nzbs("The server downloads it. The NZB library shows how far it is.") { keep(get<List<NzbEntry>>("nzb-library").first { it.id == show.away }) }; shell.back() }
             show.trouble != null -> Empty(Icons.Server, "It could not be started", show.trouble!!, "Try again") { tries++ }
             info == null -> Muted("Starting the stream…", Modifier.padding(24.dp))
             info.phase == "browse" -> Files(show, info)
-            else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Sizes.pad, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
+            else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Sizes.edge, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
                 if (info.phase == "failed") Failed(show, info) else Muted("Preparing the stream…")
                 Steps(info, false)
                 Details(info)
@@ -153,21 +155,11 @@ fun WatchPage(start: Start) {
 @Composable
 private fun Failed(show: Show, info: StreamInfo) {
     val shell = shell
-    Notice(info.failure?.message ?: "It could not be prepared.", danger = true, title = "This release cannot be streamed")
-    show.origin?.let { from ->
-        Button("Try another copy", Modifier.fillMaxWidth(), Icons.Replace, primary = true, enabled = !shell.busy) {
-            shell.run {
-                shell.say("Looking for another release of it, and checking that your providers have it…")
-                val next = shell.api.send<AnotherIn, AnotherOut>("POST", "stream/${info.id}/another", from)
-                show.origin = AnotherIn(next.row, from.search, (from.tried - from.row + from.row).takeLast(64))
-                show.swap(next.stream)
-            }
-        }
-    }
+    Notice(info.failure?.message ?: "It could not be prepared.", danger = true, title = "This release cannot be played")
     if (info.unlockable) {
         var word by remember { mutableStateOf("") }
         Card {
-            Field(word, { word = it.take(256) }, "Password", hint = "It is not logged. Once it opens the release, it is kept with it in the NZB library, if you save it there.", typed = Typed.CODE, last = true)
+            Field(word, { word = it.take(256) }, "Password", hint = "It is not logged. Once it opens the release, it is kept with it in the NZB library.", typed = Typed.CODE, last = true)
             Button("Open the release", Modifier.fillMaxWidth(), Icons.Key, enabled = word.isNotBlank() && !shell.busy) { shell.run { show.swap(shell.api.send("POST", "stream/${info.id}/password", StreamPassword(word))); word = "" } }
         }
     }
@@ -181,11 +173,9 @@ private fun More(show: Show, info: StreamInfo) {
     val save = rememberSaver("video/x-matroska")
     Chips {
         if (info.browsable && info.phase in listOf("ready", "failed")) Chip("Files", icon = Icons.Folder) { shell.run { show.swap(shell.api.make("POST", "stream/${info.id}/browse")) } }
-        if (info.libraryId != null) Chip("In the NZB library", true, Icons.Check) { shell.open(Page.Nzbs(0)) }
-        else if (info.saveable) Chip("Save NZB", icon = Icons.Bookmark) { shell.nzbs("Saved to the NZB library.") { show.info = info.copy(libraryId = make<NzbEntry>("POST", "stream/${info.id}/save").id) } }
         if (info.phase == "ready") Chip("Download video", icon = Icons.Download) { save(info.fileName?.substringAfterLast('/') ?: "video.mkv", shell.api.url("stream/${info.id}/download")) }
     }
-    if (info.downloadStopped) Notice("Your providers could not deliver part of this video, so the file is incomplete. Save the NZB to fetch it with a downloader that can repair it.", danger = true, title = "The download stopped")
+    if (info.downloadStopped) Notice("The copy on the server lacks part of this video, so the file is incomplete. Save the NZB from the library to fetch it with a downloader that can repair it.", danger = true, title = "The download stopped")
 }
 
 // ---- while it plays ----
@@ -205,7 +195,7 @@ private fun Playing(show: Show, info: StreamInfo, ready: StreamReady) {
     if (from != null && (able || anyway)) Stage(show, info, ready, sounds, from)
     else Column(Modifier.fillMaxSize()) {
         TopBar(ready.releaseName, { shell.back() })
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Sizes.pad, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Sizes.edge, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
             if (!able && !anyway) {
                 Notice("The video is ${videoName(ready.videoCodec)}. It is sent as it is, and this phone says it has no decoder for it.", title = "This phone may not play this video")
                 Button("Try anyway", Modifier.fillMaxWidth(), Icons.Play, primary = true) { anyway = true }
@@ -290,7 +280,7 @@ private fun Stage(show: Show, info: StreamInfo, ready: StreamReady, sounds: Soun
     var menu by remember { mutableStateOf<String?>(null) }
     var poster by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     val acts = listOfNotNull(
-        Act(Icons.Pin, "Moments") { menu = "moments" }.takeIf { info.libraryId != null || info.saveable },
+        Act(Icons.Pin, "Moments") { menu = "moments" }.takeIf { info.libraryId != null },
         Act(Icons.List, "Chapters") { menu = "chapters" }.takeIf { ready.chapters.size > 1 },
         Act(Icons.Captions, "Subtitles", words != null) { menu = "subtitles" },
         Act(Icons.Sound, "Sound") { menu = "sound" }.takeIf { sounds.tracks.size > 1 },
@@ -299,13 +289,13 @@ private fun Stage(show: Show, info: StreamInfo, ready: StreamReady, sounds: Soun
     Column(Modifier.fillMaxSize()) {
         if (!large) TopBar(ready.releaseName, { shell.back() })
         FilmStage(
-            reel, below, (delayed * 1000).toLong(), watching.look, preset, eye, ready.chapters, moments, waitNote(info), large, small, acts, ready.releaseName,
+            reel, below, (delayed * 1000).toLong(), watching.look, preset, eye, ready.chapters, moments, "Loading from the server…", large, small, acts, ready.releaseName,
             // it stays the same picture when it grows
             if (large) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio((reel.frame.w.toFloat() / reel.frame.h).coerceIn(1f, 2.4f)),
             { fill(!large) }, { why -> keep(watching.shaded(ready.copyKey, null)); shell.say("The picture shader is off: $why.") },
-            { shell.run { poster = eye.look() }; Unit }.takeIf { info.saveable || info.libraryId != null },
+            { shell.run { poster = eye.look() }; Unit }.takeIf { info.libraryId != null },
         )
-        if (!large) Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Sizes.pad, vertical = 12.dp), Arrangement.spacedBy(12.dp)) {
+        if (!large) Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Sizes.edge, vertical = 12.dp), Arrangement.spacedBy(12.dp)) {
             Banners(info, ready, sounds, reel)
             NextUp(show, info, reel, watching.goOn) { keep(watching.copy(goOn = it)) }
             More(show, info)
@@ -410,12 +400,10 @@ private fun Tap(text: String, on: Boolean, enabled: Boolean = true, hint: String
 @Composable
 private fun Banners(info: StreamInfo, ready: StreamReady, sounds: Sounds, reel: Reel) {
     val h = ready.health
-    val here = info.progress.onDisk == "all"
     val lines = listOfNotNull(
-        if (h.verdict == "degraded") "Some articles are missing from your providers (${number(h.missing)} of ${number(h.sampled)} checked). Expect short glitches." else null,
-        if (h.slow && !here) "Your providers download at %.1f MB/s, but this video needs about %.1f MB/s. Expect stalls.".format(h.mbps, h.bitrateMbps) else null,
+        if (h.verdict == "degraded") "Some articles are missing from the copy on the server (${number(h.missing)} of ${number(h.sampled)} checked). Expect short glitches." else null,
         if (ready.silentAudioFrames > 0) "Part of this sound uses a coding the server cannot decode yet, so some stretches are silent." else null,
-        if (ready.missingArticles + ready.unavailableArticles > 0) "So far ${number(ready.missingArticles)} articles were missing and ${number(ready.unavailableArticles)} could not be fetched (${size(ready.gapBytes)} skipped)." else null,
+        if (ready.missingArticles + ready.unavailableArticles > 0) "So far ${number(ready.missingArticles)} articles were missing and ${number(ready.unavailableArticles)} could not be read (${size(ready.gapBytes)} skipped)." else null,
         if (ready.videoConverted) "The server converts this video. Starting and seeking can take a moment." else null,
         if (reel.audio == null && ready.audio.isNotEmpty()) "No sound: this phone cannot decode ${sounds.tracks.map { audioName(it.codec) }.distinct().joinToString(", ")}." else null,
     )
@@ -493,10 +481,8 @@ private fun ColumnScope.Moments(show: Show, info: StreamInfo, reel: Reel, moment
         Chip("+5 s") { at = (at + 5000).coerceAtMost(reel.duration) }
     }
     Field(note, { note = it.take(200) }, "Note, if you like", last = true)
-    if (info.libraryId == null) Muted("The release is saved to the NZB library with it.")
     Button("Save the moment", Modifier.fillMaxWidth(), Icons.Pin, primary = true, enabled = !shell.busy) {
         shell.nzbs("Moment saved at ${clock(at / 1000)}.") {
-            if (info.libraryId == null) show.info = info.copy(libraryId = make<NzbEntry>("POST", "stream/${info.id}/save").id)
             onChange((moments + send<MomentIn, Moment>("POST", "stream/${info.id}/moments", MomentIn(at, note.trim()))).sortedBy { it.atMs })
             onClose()
         }
@@ -536,12 +522,12 @@ private fun PosterQuestion(show: Show, info: StreamInfo, picture: android.graphi
     BottomSheet(picture, { "Use this picture as the poster?" }, onClose) { shown ->
         Column(Modifier.padding(horizontal = Sizes.pad), Arrangement.spacedBy(12.dp)) {
             Image(shown.asImageBitmap(), null, Modifier.fillMaxWidth().heightIn(max = 260.dp))
-            Muted(if (info.libraryId == null) "The NZB is saved to the library along with it." else if (info.libraryPoster) "It replaces the poster this release has." else "The NZB library shows it beside this release.")
+            Muted(if (info.libraryPoster) "It replaces the poster this release has." else "The NZB library shows it beside this release.")
             Button("Use as poster", Modifier.fillMaxWidth(), Icons.Image, primary = true, enabled = !shell.busy) {
                 shell.nzbs("The poster is set.") {
-                    val id = info.libraryId ?: make<NzbEntry>("POST", "stream/${info.id}/save").id
+                    val id = info.libraryId ?: return@nzbs
                     send<NzbImageUpload, NzbEntry>("PUT", "nzb-library/$id/poster", NzbImageUpload(hex(small(shown, 720))))
-                    show.info = show.info?.copy(libraryId = id, libraryPoster = true)
+                    show.info = show.info?.copy(libraryPoster = true)
                     onClose()
                 }
             }
@@ -577,8 +563,6 @@ fun audioName(codec: String): String = codec.lowercase().let { c ->
 
 private fun soundName(t: StreamAudio) = parts(t.name.ifEmpty { language(short(t.language).ifEmpty { "und" }).upper() }, if (t.convertedFrom != null) "converted on the server" else audioName(t.codec), when (t.channels) { 1L -> "mono"; 2L -> "stereo"; else -> "${t.channels} channels" })
 
-private fun source(p: StreamProgress) = when (p.onDisk) { "all" -> "this server"; "part" -> "this server and Usenet"; "none" -> "Usenet"; else -> null }
-
 private fun packing(f: StreamFile): String = listOfNotNull(
     when (f.packing) { "rar" -> "RAR archive, ${count(f.postedFiles, "volume")}"; "7z" -> "7z archive, ${count(f.postedFiles, "volume")}"; "zip" -> "ZIP archive, ${count(f.postedFiles, "volume")}"; "split" -> "split into ${number(f.postedFiles)} pieces"; else -> "plain file" },
     "compressed".takeIf { f.compressed }, "encrypted".takeIf { f.encrypted },
@@ -588,20 +572,8 @@ private val containers = mapOf("ebml" to "Matroska", "mp4" to "MP4", "ts" to "MP
 
 private fun work(p: StreamProgress): String? = p.work?.let { w ->
     val n = if (w.total > 0) "${number(w.done)} of ${number(w.total)}" else number(w.done)
-    when (w.what) { "files" -> "File $n"; "volumes" -> "Reading RAR volume $n"; "password" -> "Opening the archive"; "contents" -> "Looking inside the archive: $n"; "articles" -> "$n articles checked"; "speed" -> "Measuring the speed"; "index" -> "${size(p.bytesRead)} of the file read"; else -> null }
+    when (w.what) { "files" -> "File $n"; "volumes" -> "Reading RAR volume $n"; "password" -> "Opening the archive"; "contents" -> "Looking inside the archive: $n"; "articles" -> "$n articles checked"; "index" -> "${size(p.bytesRead)} of the file read"; else -> null }
 }
-
-/** Why Usenet is silent, or null as long as one of the providers answers. */
-private fun usenet(p: StreamProgress): String? {
-    if (p.onDisk == "all" || p.providers.isEmpty()) return null
-    val down = p.providers.filter { it.breaker != "closed" }
-    val held = p.providers.filter { it.breaker == "closed" && it.holdMs != null }
-    if (down.size + held.size < p.providers.size) return null
-    val next = (if (held.isEmpty()) down.map { it.retryInMs ?: 0 } else held.map { it.holdMs ?: 0 }).min().takeIf { it > 0 }?.let { " The next try is in ${millis(it)}." }.orEmpty()
-    return (if (held.isEmpty()) "Your Usenet providers are not answering." else "Usenet asked predatarr to try later, so it waits.") + next
-}
-
-private fun waitNote(info: StreamInfo): String? = if (info.progress.onDisk == "all") "Loading from this server…" else usenet(info.progress) ?: "Waiting for Usenet…"
 
 /** From the tap to the first picture: what is done, what runs, and how long it took. */
 @Composable
@@ -610,12 +582,11 @@ private fun Steps(info: StreamInfo, seen: Boolean) {
     val failed = info.phase == "failed"
     val ready = info.phase == "ready"
     val current = if (failed) p.timeline.getOrNull(p.timeline.size - 2)?.phase else info.phase
-    val names = listOf("fetching_nzb" to "Get the release file", "probing" to "Look at the files", "checking" to "Check that the articles are there", "opening" to "Read the video")
+    val names = listOf("probing" to "Look at the files on the server", "checking" to "Check that the articles are there", "opening" to "Read the video")
     val at = names.indexOfFirst { it.first == current }
     fun found(key: String): String? = when (key) {
-        "fetching_nzb" -> p.nzb?.let { "${count(it.files, "file")}, ${count(it.articles, "article")}, ${size(it.encodedBytes)}" }
         "probing" -> p.file?.let { "${containers.of(it.container)}, ${packing(it)}" }
-        "checking" -> p.checked?.let { "${number(it.sampled)} checked, ${if (it.missing == 0L) "none" else number(it.missing)} missing" + if (it.mbps > 0 && p.onDisk != "all") ", %.1f MB/s".format(it.mbps) else "" }
+        "checking" -> p.checked?.let { "${number(it.sampled)} checked, ${if (it.missing == 0L) "none" else number(it.missing)} missing" }
         else -> info.ready?.let { "${videoName(it.videoCodec)}, ${it.width}×${it.height}, ${duration(it.durationMs / 1000)}" }
     }
     fun took(key: String): Long? {
@@ -630,9 +601,9 @@ private fun Steps(info: StreamInfo, seen: Boolean) {
             val now = !ready && i == at
             StepRow(name, if (now) work(p) ?: found(key) else if (done) found(key) else null, if (now) took(key)?.let(::millis) else if (done) took(key)?.let(::millis) else null, done, now, now && failed)
         }
-        StepRow("Build the first part", if (p.segmentsBuilt > 0) "Built in ${millis(p.lastBuildMs)}" else if (p.segmentsBuilding > 0) "Building from ${source(p) ?: "Usenet"}" else null, null, p.segmentsBuilt > 0 || seen, ready && p.segmentsBuilt == 0L && !seen, false)
+        StepRow("Build the first part", if (p.segmentsBuilt > 0) "Built in ${millis(p.lastBuildMs)}" else if (p.segmentsBuilding > 0) "Building it" else null, null, p.segmentsBuilt > 0 || seen, ready && p.segmentsBuilt == 0L && !seen, false)
         StepRow("Show the first picture", null, null, seen, ready && !seen && p.segmentsBuilt > 0, false)
-        if (!failed && !seen && p.quietMs >= 10_000 && (!ready || p.segmentsBuilding > 0)) Notice("Nothing has moved for ${duration(p.quietMs / 1000)}. " + if (info.phase == "fetching_nzb") "Waiting for the indexer to answer." else usenet(p) ?: if (p.providers.isNotEmpty() && p.providers.all { it.inUse >= it.maxConnections }) "All connections to your Usenet providers are in use." else "Waiting for an answer from Usenet.")
+        if (!failed && !seen && p.quietMs >= 10_000 && (!ready || p.segmentsBuilding > 0)) Notice("Nothing has moved for ${duration(p.quietMs / 1000)}. Waiting for the server's disk.")
     }
 }
 
@@ -650,11 +621,10 @@ private fun StepRow(name: String, found: String?, time: String?, done: Boolean, 
 private fun Details(info: StreamInfo) {
     val p = info.progress
     val r = info.ready
-    if (p.nzb == null && p.file == null && p.providers.isEmpty()) return
+    if (p.nzb == null && p.file == null) return
     var open by rememberSaveable { mutableStateOf(false) }
     Card(spacing = 2.dp, title = "About this stream", action = if (open) "Hide" else "Show", onAction = { open = !open }) {
         FactIf("File", info.fileName)
-        FactIf("Streamed from", source(p)?.upper())
         if (!open) return@Card
         p.file?.let { Fact("Format", containers.of(it.container)); Fact("Posted as", packing(it)); Fact("Size", size(it.size)) }
         p.nzb?.let { Fact("NZB", "${count(it.files, "file")}, ${count(it.articles, "article")}") }
@@ -668,7 +638,6 @@ private fun Details(info: StreamInfo) {
             Fact("Parts", "${number(r.segments)} in the video, ${number(p.segmentsBuilt)} built so far${if (p.segmentsFailed > 0) ", ${number(p.segmentsFailed)} failed" else ""}")
         }
         if (p.bytesRead > 0) Fact("Read so far", size(p.bytesRead))
-        for (v in p.providers.takeIf { p.onDisk != "all" }.orEmpty()) Fact("Provider ${v.name}", parts("${v.inUse} of ${v.maxConnections} connections", when (v.breaker) { "open" -> "not answering"; "half_open" -> "trying again"; else -> null }, "asked to wait".takeIf { v.holdMs != null }, count(v.dialsFailed, "failed connection").takeIf { v.dialsFailed > 0 }))
     }
 }
 

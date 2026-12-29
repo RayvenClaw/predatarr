@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -76,6 +77,32 @@ class TourTest {
 
     @Test fun `every page opens`() = tour(Example.Made.FULL, "full")
     @Test fun `every page opens on a server that is still empty`() = tour(Example.Made.BARE, "bare")
+
+    /** What stands below each other in a card, or in two cards of a page, begins at one edge. */
+    @Test fun `words of a page begin at one edge`() = Example().use { example ->
+        example.made = Example.Made.FULL
+        app.enter(example.link, Example.KEY)
+        lateinit var shell: Shell
+        rule.setContent {
+            val scope = rememberCoroutineScope()
+            shell = remember { Shell(app, Nav(), scope) { Example.NOW } }
+            Frame(shell)
+        }
+        val alike = listOf(
+            Page.Storage to listOf("3.0 GB in 3 files", "The Glass Harbour"),
+            Page.IndexSync to listOf("How much", "Nothing is written to the instance."),
+            Page.Claims to listOf("Files compared", "release_title"),
+            Page.OneTitle(1) to listOf("overview", "source 0.5 · source 2 1.5"),
+        )
+        val faults = mutableListOf<String>()
+        for ((page, words) in alike) {
+            rule.runOnUiThread { shell.go(page) }
+            repeat(8) { Thread.sleep(15); rule.waitForIdle() }
+            val at = words.associateWith { rule.onAllNodes(hasText(it), useUnmergedTree = true).onFirst().fetchSemanticsNode().positionInRoot.x }
+            if (at.values.max() - at.values.min() > 1f) faults += "$page: $at"
+        }
+        assertEquals("", faults.joinToString("\n"))
+    }
 
     /** With the same server and arguments as [ServerTest]. The key it makes is deleted at the end. */
     @Test fun `every page opens on a server that runs`() {

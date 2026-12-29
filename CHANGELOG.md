@@ -17,6 +17,15 @@ All notable changes are listed here, newest first. The format follows
 - A notification for good news: items that a hunt or Bazarr brought up to their target. Choose it per channel under
   Settings, Connections ([spec](docs/specs/notifications.md)).
 
+### Changed
+
+- Faster on large libraries. With 200,000 items, planning a hunt cycle takes 1.1 s instead of 4.5 s, and judging a new
+  import 0.18 s instead of 0.5 s ([SPEC §7.7](docs/SPEC.md)). Large reads of the database no longer wait for one another.
+- The manual search reads the languages and the group of a release as Radarr and Sonarr do. `GER`, `PL` or `ITA.ENG`
+  now count as languages, and `VFF` is found under French too. Compared with 5,882 recorded answers of both apps,
+  languages agree in 99 % instead of 92 %, groups in 95 % instead of 90 %
+  ([spec §8.7](docs/specs/indexer-proxy.md)).
+
 ### Fixed
 
 - With more than 20 finished downloads waiting in Radarr's or Sonarr's queue, those after the twentieth were never
@@ -28,6 +37,27 @@ All notable changes are listed here, newest first. The format follows
   attempt ([spec](docs/specs/bazarr.md)).
 - In the Android app, *Start it again* and *Try again* in the player left most buttons of the app greyed out until it was
   restarted, and a restarted stream began at the start of the film.
+- Text, buttons and lines that did not line up, in the browser and in the Android app: tables start where their card's
+  title does, buttons are level with the titles and rows they belong to, an activity's time stays beside its instance on
+  a phone, and in the app all pages have the same margins and dividers start where the words do.
+
+### Removed
+
+- **Streaming from Usenet.** Nothing plays, opens or shows files straight from Usenet any more, in the browser, in the
+  Android app or through the API: several indexers forbid it. Releases, their videos, pictures and other files can still
+  be downloaded, and what was downloaded to the server can be watched ([docs](docs/player.md)). What this changes:
+  - The play button of the manual search is now **Download to this server**. The release appears in the NZB library and
+    can be watched once it is there. *Play your own NZB* is now *Add your own NZB*.
+  - A saved NZB that is not on the server has a **Download** button instead of **Watch**. Viewers see only what can be
+    watched.
+  - Gone: *Try another copy*, *Save NZB* in the player, the *Playable only* filter, and the guide to connections per
+    stream.
+  - API: `POST /stream`, `POST /stream/nzb`, `POST /stream/{id}/another`, `POST /stream/{id}/save`,
+    `POST /kept-nzbs/{key}/stream` and `GET /usenet/guide` are gone. `POST /nzb-library` and `POST /nzb-library/own` add
+    an entry. `POST /nzb-library/{id}/stream` answers 409 `not_downloaded` unless the release is on the server.
+- *Identify as Sonarr* on an indexer (in the Android app *Call itself Sonarr*). predatarr names itself to every indexer
+  now, so one that lets only Sonarr in will refuse it. A backup that holds the setting can still be restored
+  ([spec §9.1](docs/specs/indexer-proxy.md)).
 
 ## [6.7.0] - 2026-12-28
 
@@ -127,7 +157,7 @@ it. The image of this version has everything listed under 6.5.0.
 - The NZB library works like a file browser. Folders and NZBs share one list; several are picked with Ctrl, Shift or
   their checkboxes and are then moved, dragged, cut and pasted, or deleted together. There is a right-click menu, keys
   such as F2 and Delete, a top level to go up to, and Undo after a move. The folder tree stays in view beside a long
-  list ([docs](docs/streaming.md#the-nzb-library)).
+  list ([docs](docs/player.md#the-nzb-library)).
 
 ### Fixed
 

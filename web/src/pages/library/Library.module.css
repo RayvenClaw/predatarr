@@ -186,7 +186,8 @@
   display: grid;
   grid-template-columns: minmax(8rem, 13rem) 1fr;
   gap: var(--sp-5);
-  padding: var(--sp-5);
+  /* As the cards under it. */
+  padding: var(--pad-x);
 }
 
 .heroPoster {
@@ -306,6 +307,7 @@
 .facts > div {
   display: grid;
   grid-template-columns: minmax(7rem, 9rem) minmax(0, 1fr);
+  align-items: baseline;
   gap: var(--sp-3);
 }
 
@@ -331,6 +333,13 @@
 
 .links a {
   color: var(--accent-text);
+}
+
+/* A finger's links are high enough to stand apart by themselves. */
+@media (pointer: coarse) {
+  .links {
+    row-gap: 0;
+  }
 }
 
 .seasons {

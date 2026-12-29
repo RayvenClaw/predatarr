@@ -28,7 +28,7 @@ for (const [name, size] of [
     const button = page.getByRole("button", { name: "Use this browser's time zone" });
     await expect(button).toBeVisible();
     expect(await spill(button)).toBeLessThanOrEqual(0);
-    const field = page.getByRole("textbox", { name: "Your time zone" });
+    const field = page.getByRole("combobox", { name: "Your time zone" });
     const [b, f] = [(await button.boundingBox())!, (await field.boundingBox())!];
     const apart = b.x >= f.x + f.width || b.y >= f.y + f.height;
     expect(apart, "button beside or under the field").toBe(true);
@@ -326,15 +326,15 @@ test("nzb library: the list is a card, names get the room, a plain menu has no e
   expect(await item.evaluate((i) => parseFloat(getComputedStyle(i).paddingLeft))).toBeLessThan(16);
 });
 
-test("play your own NZB: the fields are as wide as the dialog's row of buttons", async ({
+test("add your own NZB: the fields are as wide as the dialog's row of buttons", async ({
   page,
 }) => {
   await open(page, "/nzb-library");
-  await page.getByRole("button", { name: "Play your own NZB" }).click();
+  await page.getByRole("button", { name: "Add your own NZB" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   const rights = await Promise.all(
-    [dialog.getByLabel("Name"), dialog.getByRole("button", { name: "Play" })].map(async (l) => {
+    [dialog.getByLabel("Name"), dialog.getByRole("button", { name: "Add" })].map(async (l) => {
       const b = (await l.boundingBox())!;
       return b.x + b.width;
     }),

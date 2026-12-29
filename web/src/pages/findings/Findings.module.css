@@ -504,6 +504,11 @@
   border-bottom: 1px solid var(--border);
 }
 
+/* The ✕ in the middle of the title's first line, as in a dialog. */
+.drawerHead > button {
+  margin-top: calc((1.5625rem - var(--control-h)) / 2);
+}
+
 .drawerTitle {
   margin: 0;
   font-size: var(--fs-xl);

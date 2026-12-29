@@ -376,8 +376,6 @@ pub struct ReleasesQuery {
     pub min_grabs: Option<i64>,
     /// `any` (default), `no` or `yes`.
     pub password: Option<String>,
-    /// `true`: only releases with a Play button (Usenet with a download link).
-    pub playable: Option<bool>,
     /// `true`: only freeleech releases (download factor 0 or tagged `freeleech`).
     pub freeleech: Option<bool>,
     /// At most this share of the download counts (0–10; 0.5 = half); a release that does not say does not pass.

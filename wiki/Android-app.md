@@ -30,7 +30,7 @@ This is kept on the phone. It changes nothing on the server or in the web interf
 
 ## Watch
 
-The player is the app's own. It plays from the search and from the NZB library, with audio tracks, subtitles and their look, chapters, moments, speed, a picture in a corner of the screen, and the same Anime4K and FidelityFX shaders as the web interface. Tap twice at the side to jump ten seconds.
+The player is the app's own. It plays what is on the server from the NZB library, with audio tracks, subtitles and their look, chapters, moments, speed, a picture in a corner of the screen, and the same Anime4K and FidelityFX shaders as the web interface. Tap twice at the side to jump ten seconds.
 
 ## What needs a browser
 

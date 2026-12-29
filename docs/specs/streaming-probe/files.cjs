@@ -3,6 +3,7 @@
 // the book is read chapter by chapter as plain text (its script does nothing); a release of two films
 // plays one, goes back to the list and plays the other. Exit code 1 when a check fails.
 const { chromium } = require("@playwright/test");
+const { watch } = require("./watch.cjs");
 const BASE = process.env.BASE || "http://127.0.0.1:18797";
 const fails = [];
 const check = (ok, what, extra) => { console.log(ok ? "ok  " : "FAIL", what, extra === undefined ? "" : JSON.stringify(extra)); if (!ok) fails.push(what); };
@@ -17,12 +18,9 @@ const check = (ok, what, extra) => { console.log(ok ? "ok  " : "FAIL", what, ext
   await page.addInitScript(() => { window.__viol = []; document.addEventListener("securitypolicyviolation", (e) => window.__viol.push(e.violatedDirective + " " + e.blockedURI)); });
   await ctx.request.post("/api/v1/auth/login", { data: { username: "admin", password: "demo-password-123" }, headers: { Origin: BASE } });
 
+  let stream = "";
   const start = async (title) => {
-    await page.goto("/indexers/search");
-    await page.getByPlaceholder("Search your indexers").fill("Demo");
-    await page.getByRole("button", { name: "Search" }).first().click();
-    await page.getByRole("button", { name: new RegExp("Play " + title.replace(/\./g, "\\.")) }).click();
-    await page.waitForURL(/\/watch\//, { timeout: 20000 });
+    stream = await watch(page, title.replace(/\./g, "\\."), "Demo");
   };
 
   // ---- a shelf: a book, pictures, files nobody opens ----
@@ -61,7 +59,6 @@ const check = (ok, what, extra) => { console.log(ok ? "ok  " : "FAIL", what, ext
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
   // The address opened by hand: the svg is a download, not a page that runs.
-  const stream = new URL(page.url()).pathname.split("/").pop();
   const files = await (await ctx.request.get(`/api/v1/stream/${stream}/files`)).json();
   const svgId = files.entries.find((e) => e.name.endsWith("sample.svg")).id;
   const raw = await ctx.request.get(`/api/v1/stream/${stream}/files/${svgId}/image`);

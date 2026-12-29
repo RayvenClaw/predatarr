@@ -2,21 +2,19 @@
 // audio switch keeps (position, paused/playing, speed, caption track), the Content Security
 // Policy, and a phone-sized touch session. Exit code 1 when a check fails.
 const { chromium } = require("@playwright/test");
+const { download, open, stop, watch } = require("./watch.cjs");
 const BASE = process.env.BASE || "http://127.0.0.1:18797";
-const DUAL = /Play Demo.Film.2020.1080p.WEB.AV1-DUAL/;
+const DUAL = "Demo.Film.2020.1080p.WEB.AV1-DUAL";
+let streamId = "";
 const fails = [];
 const check = (ok, what, extra) => { console.log(ok ? "ok  " : "FAIL", what, extra === undefined ? "" : JSON.stringify(extra)); if (!ok) fails.push(what); };
 
 async function start(ctx, page, who) {
   await ctx.request.post("/api/v1/auth/login", { data: { username: "admin", password: "demo-password-123" }, headers: { Origin: BASE } });
-  await page.goto("/indexers/search");
-  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
-  await page.getByRole("button", { name: "Search" }).first().click();
-  await page.getByRole("button", { name: DUAL }).waitFor({ timeout: 20000 });
+  const entry = await download(page, DUAL);
   // The heavy player chunk is not fetched (nor prefetched) by the pages before the watch page.
   check(!page.__reqs.some((u) => /assets\/Player-/.test(u)), "pages before the watch page do not download the player chunk", page.__reqs.filter((u) => /Player-/.test(u)));
-  await page.getByRole("button", { name: DUAL }).click();
-  await page.waitForURL(/\/watch\//, { timeout: 20000 });
+  streamId = await open(page, entry);
   await page.waitForFunction(() => { const e = document.querySelector("video"); return e && e.currentTime > 0.8 && !e.paused; }, null, { timeout: 40000 });
   check(page.__reqs.some((u) => /assets\/Player-.*\.js/.test(u)), "the watch page loads the player chunk on demand");
 }
@@ -37,11 +35,7 @@ async function xvid(browser) {
   const page = await ctx.newPage();
   hooks(page, problems);
   await ctx.request.post("/api/v1/auth/login", { data: { username: "admin", password: "demo-password-123" }, headers: { Origin: BASE } });
-  await page.goto("/indexers/search");
-  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
-  await page.getByRole("button", { name: "Search" }).first().click();
-  await page.getByRole("button", { name: /Play Demo.Film.2020.DVDRip.XviD-MP3/ }).click();
-  await page.waitForURL(/\/watch\//, { timeout: 20000 });
+  await watch(page, "Demo.Film.2020.DVDRip.XviD-MP3");
   await page.waitForFunction(() => { const e = document.querySelector("video"); return e && e.currentTime > 1.2 && !e.paused; }, null, { timeout: 60000 });
   const v = await page.evaluate(() => { const e = document.querySelector("video"); const c = document.createElement("canvas"); c.width = 64; c.height = 36; const g = c.getContext("2d"); g.drawImage(e, 0, 0, 64, 36); const d = g.getImageData(0, 0, 64, 36).data; let s = 0, s2 = 0; for (let i = 0; i < d.length; i += 4) { const y = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11; s += y; s2 += y * y; } const n = d.length / 4; return { w: e.videoWidth, h: e.videoHeight, t: e.currentTime, mean: s / n, sd: Math.sqrt(Math.max(0, s2 / n - (s / n) ** 2)), dur: e.duration }; });
   check(v.w === 320 && v.h === 180, "the converted XviD film plays at its own size", v);
@@ -53,8 +47,7 @@ async function xvid(browser) {
   check(true, "it seeks into the second segment and keeps playing");
   check((await page.evaluate(() => window.__viol)).length === 0, "xvid: no Content Security Policy violation");
   check(problems.length === 0, "xvid: no console errors", problems.slice(0, 4));
-  await page.goto("/indexers/search");
-  await page.waitForTimeout(2500);
+  await stop(page);
   await ctx.close();
 }
 
@@ -135,10 +128,8 @@ async function desktop(browser) {
   check(problems.length === 0, "no console errors or page errors", problems.slice(0, 5));
 
   // Leaving stops the stream.
-  const id = page.url().split("/watch/")[1].split(/[?#]/)[0];
-  await page.goto("/indexers/search");
-  await page.waitForTimeout(3000);
-  check((await ctx.request.get(`/api/v1/stream/${id}`)).status() === 404, "leaving the page stops the stream");
+  await stop(page);
+  check((await ctx.request.get(`/api/v1/stream/${streamId}`)).status() === 404, "leaving the page stops the stream");
   await ctx.close();
 }
 

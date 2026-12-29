@@ -19,7 +19,7 @@ use crate::db::indexers::{self as indexer_db, IndexerRow};
 use crate::db::nzb_library::{self as db, Inserted, NewEntry};
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
-use crate::indexers::upstream::{self, Caller, Identity, OWN_NZB_BYTES, OWN_NZB_RULES};
+use crate::indexers::upstream::{self, OWN_NZB_BYTES, OWN_NZB_RULES};
 use crate::stream::session::StreamFailure;
 use crate::stream::source::{self, NzbSource};
 use crate::usenet::nzb::{self, Nzb};
@@ -294,10 +294,9 @@ async fn download(st: &AppState, url: &reqwest::Url, proxy: Option<String>) -> R
         StreamFailure::new("nzb_unreachable", "The address did not deliver an NZB file.").with_detail(detail)
     };
     let http = st.indexers.typed_address_client(proxy.as_deref()).ok_or_else(|| unreachable("no client".into()))?;
-    let client = Caller { http, identity: Identity::default() };
     // Through a proxy the proxy resolves the name, so `download` itself refuses a name that can only be
     // local; direct, the client's resolver drops local answers.
-    let got = upstream::download(&client, url.as_str(), url, false, true, FETCH_TIMEOUT, &OWN_NZB_RULES)
+    let got = upstream::download(&http, url.as_str(), url, false, true, FETCH_TIMEOUT, &OWN_NZB_RULES)
         .await
         .map_err(|e| unreachable(e.code().to_owned()))?;
     Ok(got.body)

@@ -687,24 +687,20 @@ function Library() {
 
   return (
     <>
-      <div className={s.top}>
-        <PageHeader
-          title="NZB library"
-          description="Releases you saved. Download one to this server to watch it, or to get its videos, pictures and other files."
-          actions={
-            <>
-              {entries.length > 0 && (
-                <Button onClick={() => setOpen({ what: "suggest" })}>Suggest names</Button>
-              )}
-              <OwnNzbButton />
-            </>
-          }
-        />
-        {/* Also with an empty library: the manual search keeps NZBs that only this shows. */}
-        <Button size="sm" className={s.findButton} onClick={() => setOpen({ what: "find" })}>
-          Search all NZBs
-        </Button>
-      </div>
+      <PageHeader
+        title="NZB library"
+        description="Releases you saved. Download one to this server to watch it, or to get its videos, pictures and other files."
+        actions={
+          <>
+            {entries.length > 0 && (
+              <Button onClick={() => setOpen({ what: "suggest" })}>Suggest names</Button>
+            )}
+            <OwnNzbButton />
+            {/* Also with an empty library: the manual search keeps NZBs that only this shows. */}
+            <Button onClick={() => setOpen({ what: "find" })}>Search all NZBs</Button>
+          </>
+        }
+      />
       {body}
       {open?.what === "rename-entry" && (
         <NameDialog

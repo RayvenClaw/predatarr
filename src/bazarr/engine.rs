@@ -18,7 +18,7 @@ use crate::db::library::InstanceRow;
 use crate::db::outcomes;
 use crate::hunt::policy::TargetPolicies;
 use crate::hunt::sync::{self, SyncError};
-use crate::hunt::{Deps, Event, Resolved, Resolver, SeriesType, cycle, evaluate};
+use crate::hunt::{Deps, Event, Resolved, Resolver, SeriesType, cycle};
 use crate::lang::Lang;
 use crate::rules::{WantedSub, kinds};
 use crate::secrets::SecretString;
@@ -408,7 +408,7 @@ async fn conclude(
         }
     }
     cycle::refetch_fresh(deps, inst, &client, settings, &movies, &series, now).await?;
-    evaluate::instance(deps, inst.id).await.map_err(|e| SyncError::Db(sqlx::Error::Protocol(e.to_string())))?;
+    cycle::reevaluate(deps, inst, &movies, &series).await?;
 
     let ids: Vec<i64> = items.iter().map(|i| i.id).collect();
     let cooldown = now + i64::from(settings.item_cooldown);

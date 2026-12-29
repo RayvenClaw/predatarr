@@ -176,6 +176,11 @@
   border-bottom: 1px solid var(--border);
 }
 
+/* The ✕ in the middle of the title's first line, as in a dialog. */
+.drawerHead > button {
+  margin-top: calc((1.5625rem - var(--control-h)) / 2);
+}
+
 .drawerTitle {
   margin: 0;
   font-size: var(--fs-xl);
@@ -342,6 +347,8 @@
   .rowCheck {
     width: 1.5rem;
     height: 1.5rem;
+    /* Its middle on the title's first line. */
+    margin-top: calc((1lh - 1.5rem) / 2);
   }
 }
 

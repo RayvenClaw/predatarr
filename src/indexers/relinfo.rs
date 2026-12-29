@@ -7,9 +7,16 @@
 //! flags then use those marks to tell a release marker from a word of the movie's own title (the
 //! `Italian` in `The.Italian.Job.2003.1080p` is not a language, the `Italian` in
 //! `Title.2003.ITALIAN.1080p` is).
+//!
+//! The group and the languages are read as the *arr read them, by the release filter's port of their
+//! parsers (`crate::filter`); the tables here add what the *arr do not tell (`multi`, `vostfr`) and
+//! stand in where the port is not sure.
 
 use serde::Serialize;
 use utoipa::ToSchema;
+
+use crate::arr::ArrKind;
+use crate::filter::{language, title as arr_title};
 
 /// Titles longer than this (bytes) are not read.
 pub const MAX_TITLE: usize = 1024;
@@ -441,7 +448,35 @@ fn without_tail(title: &str) -> &str {
     rest
 }
 
-fn group_of(title: &str, ws: &[Word<'_>], marked: &[bool]) -> Option<String> {
+/// The group the *arr read: "" for none, `None` where that is not sure. Where their versions differ
+/// it is over a language at the end (`-GRP-GER`), which only the newer ones know for one.
+fn arr_group(title: &str, kind: ArrKind) -> Option<String> {
+    let mut read = arr_title::groups(title, kind)?;
+    if read.len() > 1 {
+        read.retain(|g| !language::names_one(kind, g));
+    }
+    if read.len() == 1 { read.pop() } else { None }
+}
+
+/// The group as the *arr reads it, or by its place in the name where that is not sure.
+fn group_of(title: &str, ws: &[Word<'_>], marked: &[bool], kind: ArrKind) -> Option<String> {
+    // A name without a release marker is a bare title: its last word is no group.
+    if marked.contains(&true)
+        && let Some(read) = arr_group(title, kind)
+    {
+        // The *arr also take the rest of a tag for a part of the group (`Raw-HD-GRP`, `VC-1-GRP`), and
+        // `[1080p]` at the end for a group. Neither says who made the release.
+        let tag = |s: &str| all_digits(s) || words(s).iter().all(known_word);
+        let mut group = read.trim();
+        while let Some((_, rest)) = group.split_once('-').filter(|(front, _)| tag(front)) {
+            group = rest;
+        }
+        return (!group.is_empty() && !tag(group)).then(|| group.to_owned());
+    }
+    group_by_place(title, ws, marked)
+}
+
+fn group_by_place(title: &str, ws: &[Word<'_>], marked: &[bool]) -> Option<String> {
     let rest = without_tail(title);
     if let Some(dash) = rest.rfind('-') {
         let cand = rest.get(dash.saturating_add(1)..).unwrap_or("");
@@ -464,6 +499,22 @@ fn group_of(title: &str, ws: &[Word<'_>], marked: &[bool]) -> Option<String> {
     let tail = inner.get(close.saturating_add(1)..)?.trim();
     let first = ws.first()?;
     ((2..=32).contains(&n) && !tail.is_empty() && !all_digits(name) && !known_word(first)).then(|| name.to_owned())
+}
+
+/// The languages the *arr reads in the release's part of the name, under the names used here.
+/// `text` starts at the first release marker, so a word of the title is no language, and `group` is
+/// not one either (`-ES`).
+fn arr_languages(text: &str, group: Option<&str>, kind: ArrKind) -> Vec<String> {
+    let without = group.and_then(|g| text.rsplit_once(g)).map(|(front, rest)| format!("{front}{rest}"));
+    let read = language::parse(kind, without.as_deref().unwrap_or(text));
+    let names = read.into_iter().filter(|l| ![language::UNKNOWN, language::ORIGINAL].contains(l));
+    names
+        .map(|l| match l {
+            "Spanish (Latino)" => "latino".to_owned(),
+            "Portuguese (Brazil)" => "brazilian".to_owned(),
+            l => l.to_lowercase(),
+        })
+        .collect()
 }
 
 /// Reads a release title.
@@ -580,6 +631,9 @@ pub fn parse(title: &str) -> ParsedRelease {
         set(&mut marked, i, 1);
     }
 
+    let kind = if f.season.or(f.episode).is_some() { ArrKind::Sonarr } else { ArrKind::Radarr };
+    out.group = group_of(title, &ws, &marked, kind);
+
     // Languages and flags count after the first release marker; before one they could be the title.
     let first_marker = marked.iter().position(|m| *m);
     let counts = |i: usize, safe: bool| match first_marker {
@@ -603,7 +657,13 @@ pub fn parse(title: &str) -> ParsedRelease {
         }
     }
 
-    out.group = group_of(title, &ws, &marked);
+    if let Some(text) = first_marker.and_then(|m| title.get(ws.get(m)?.start..)) {
+        for l in arr_languages(text, out.group.as_deref(), kind) {
+            if !out.languages.contains(&l) {
+                out.languages.push(l);
+            }
+        }
+    }
     out.resolution = f.resolution;
     out.source = f.source.map(str::to_owned);
     out.codec = f.codec.map(str::to_owned);
@@ -619,7 +679,6 @@ pub fn parse(title: &str) -> ParsedRelease {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
-    use crate::arr::ArrKind;
     use crate::filter::quality::{self, Source};
 
     /// What a title should read as: `""` and `0` mean "not said".
@@ -700,7 +759,7 @@ mod tests {
                 codec: "h265",
                 group: "GRP",
                 year: 2020,
-                langs: &["multi", "vff"],
+                langs: &["multi", "vff", "french"],
                 ..E::default()
             },
             E {
@@ -988,7 +1047,7 @@ mod tests {
                 codec: "h264",
                 group: "GRP",
                 year: 2019,
-                langs: &["truefrench"],
+                langs: &["truefrench", "french"],
                 ..E::default()
             },
             E {
@@ -1533,6 +1592,39 @@ mod tests {
             if group != Some("Group") {
                 assert_eq!(crate::arr::models::release_group_of(title).as_deref().filter(|g| *g == "xpost"), None);
             }
+        }
+    }
+
+    /// The words that Radarr and Sonarr read as a language, not only the written-out ones.
+    #[test]
+    fn short_language_words_count() {
+        for (title, languages) in [
+            ("Film.2019.GER.DL.1080p.BluRay.x264-GRP", vec!["german"]),
+            ("Show.S01E02.PL.1080p.WEB.h264-GRP", vec!["polish"]),
+            ("Film.2019.ITA.ENG.1080p.BluRay.x264-GRP", vec!["italian", "english"]),
+            ("Film.2019.VFQ.1080p.WEB.h264-GRP", vec!["vfq", "french"]),
+            ("Film.2019.Dublado.1080p.WEB.h264-GRP", vec!["brazilian"]),
+            // Neither a word of the title nor the group is a language.
+            ("The.Polish.Bride.1998.1080p.WEB.h264-GRP", vec![]),
+            ("Film.2019.1080p.WEB.h264-GreekTeam", vec![]),
+            ("The French Dispatch", vec![]),
+        ] {
+            assert_eq!(parse(title).languages, languages, "{title}");
+        }
+    }
+
+    #[test]
+    fn a_group_is_no_tag_and_no_extension() {
+        for (title, group) in [
+            ("Film.2019.1080p.WEB.h264-GRP-GER", Some("GRP")),
+            ("Film.2019.1080p.WEB.h264-GRP.part01.rar", Some("GRP")),
+            ("Film.2019.Raw-HD-GRP", Some("GRP")),
+            ("Film.2019.1080p.BluRay.VC-1-GRP", Some("GRP")),
+            ("[Group] Show - 05 [1080p]-EXTRA", Some("Group")),
+            ("Show - 05 [1080p]", None),
+            ("Film.2019.1080p.WEB.h264-ES", None),
+        ] {
+            assert_eq!(parse(title).group.as_deref(), group, "{title}");
         }
     }
 

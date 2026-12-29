@@ -1,8 +1,9 @@
 // AC-3 sound in a browser without an AC-3 decoder (docs/specs/streaming.md §21): a real Chromium
-// plays an AV1 + 5.1 AC-3 film from the search page, the 440 Hz tone is measured after the decoder,
+// plays an AV1 + 5.1 AC-3 film downloaded to the server first, the 440 Hz tone is measured after the decoder,
 // and it is still there after a seek. FILM=EAC3 plays the Dolby Digital Plus film instead (§34; start
 // the demo with DEMO_EAC3=1), FILM=DTS the DTS film (§26; DEMO_DTS=1). Exit code 1 when a check fails.
 const { chromium } = require("@playwright/test");
+const { watch } = require("./watch.cjs");
 const BASE = process.env.BASE || "http://127.0.0.1:18797";
 const EAC3 = process.env.FILM === "EAC3";
 const DTS = process.env.FILM === "DTS";
@@ -28,10 +29,7 @@ const listen = () => { const a = window.__analyser; const b = new Float32Array(a
   await ctx.request.post("/api/v1/auth/login", { data: { username: "admin", password: "demo-password-123" }, headers: { Origin: BASE } });
   await page.goto("/indexers/search");
   check(await page.evaluate((c) => !MediaSource.isTypeSupported(`audio/mp4; codecs="${c}"`), CODEC), `this browser has no ${CODEC} decoder`);
-  await page.locator('input[name="q"]').fill("Demo Film");
-  await page.getByRole("button", { name: "Search" }).first().click();
-  await page.getByRole("button", { name: new RegExp("Play " + RELEASE) }).click();
-  await page.waitForURL(/\/watch\//, { timeout: 20000 });
+  await watch(page, RELEASE);
   await page.waitForFunction(() => { const e = document.querySelector("video"); return e && e.currentTime > 0.3; }, null, { timeout: 40000 });
   await page.evaluate(() => {
     const c = new AudioContext();

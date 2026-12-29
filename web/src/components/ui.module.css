@@ -139,16 +139,17 @@
   min-width: 0;
 }
 
+/* The title and the words of the button beside it on one line, though the button is higher. */
 .cardHeader {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: space-between;
   gap: var(--sp-3);
   margin-bottom: var(--sp-3);
   flex-wrap: wrap;
 }
 
-/* A title alone stands level with what is beside it; one with a hint under it starts at the top. */
+/* A title alone has the middle of what is beside it, which can be more than words. */
 .cardHeader:has(> h2) {
   align-items: center;
 }
@@ -529,6 +530,12 @@ textarea.input {
   margin-bottom: var(--sp-3);
 }
 
+/* With no text under the title the buttons stand level with it: higher than its line, they stood
+   above its middle. */
+.pageHeader:not(:has(p)) > :last-child:not(:first-child) {
+  margin-bottom: calc((1.625rem * 1.25 - var(--control-h)) / 2);
+}
+
 .pageHeader > div {
   min-width: 0;
   max-width: 60rem;
@@ -796,6 +803,12 @@ textarea.input {
       center / 0.75rem 100% no-repeat scroll;
 }
 
+/* In a card or dialog the cells' own padding set a table's words 12px in from the title and text
+   over it: the table reaches out by that much on both sides. */
+:is(.card, .dialog) .tableWrap {
+  margin-inline: calc(-1 * var(--sp-3));
+}
+
 /* A line of help over a table: clear of its headings. */
 .hint + .tableWrap {
   margin-top: var(--sp-2);
@@ -813,6 +826,11 @@ textarea.input {
 @media (max-width: 639px), (min-width: 768px) and (max-width: 1023px) {
   .tableWrap > .tableCards {
     min-width: 0;
+  }
+
+  /* As cards the cells have no padding of their own. */
+  :is(.card, .dialog) .tableWrap:has(> .tableCards) {
+    margin-inline: 0;
   }
 
   .tableCards,
@@ -1003,6 +1021,11 @@ textarea.input {
   color: var(--text-muted);
 }
 
+/* Over cards: the figures start where the cards' titles do. Five or more to a row need the room. */
+.tiles:not(.card *, .tilesFlat, :has(> :nth-child(5))) > .tile {
+  padding-inline: var(--pad-x);
+}
+
 /* Inside a card: no second card around each figure. */
 .tilesFlat .tile {
   background: var(--surface-2);
@@ -1137,6 +1160,12 @@ textarea.input {
   margin-inline-start: calc(-1px - var(--sp-2));
 }
 
+/* The same at the end of a row: the words end where the card's other content does. */
+.ghostEnd,
+.toolbarEnd > .ghost:last-child {
+  margin-inline-end: calc(-1px - var(--sp-2));
+}
+
 .inlineWrap {
   display: flex;
   flex-wrap: wrap;
@@ -1180,6 +1209,12 @@ textarea.input {
   /* Pulled back by the wider padding above, so the words still start at the text's edge. */
   .ghostRow {
     margin-inline-start: calc(-1px - var(--sp-3));
+  }
+
+  .ghostEnd,
+  .toolbarEnd > .ghost:last-child {
+    /* No pixel for the frame: a page's own margin is not wider than this. */
+    margin-inline-end: calc(-1 * var(--sp-3));
   }
 
   /* Padded to 44px, not stretched to it: a label of two lines keeps the same air above and

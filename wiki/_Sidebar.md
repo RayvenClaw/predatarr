@@ -32,7 +32,7 @@
 **Find and watch**
 - [Library](https://github.com/RayvenClaw/predatarr/wiki/Library)
 - [Upcoming titles](https://github.com/RayvenClaw/predatarr/wiki/Upcoming-titles)
-- [Streaming](https://github.com/RayvenClaw/predatarr/wiki/Streaming)
+- [Player](https://github.com/RayvenClaw/predatarr/wiki/Player)
 - [NZB library](https://github.com/RayvenClaw/predatarr/wiki/NZB-library)
 
 **Run**

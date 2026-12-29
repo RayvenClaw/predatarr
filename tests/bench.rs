@@ -193,6 +193,81 @@ async fn items_api_meets_the_latency_budget_at_200k_items() {
     assert!(worst <= Duration::from_millis(50), "GET /items p95 {worst:?} exceeds the 50 ms budget");
 }
 
+/// What one import costs on a large library (SPEC §7.7): the *arr brought in an episode, its series is
+/// judged again, and the next cycle plans. Reported with what was written to the database, because a
+/// write of the whole library holds the only write lock and wears the disk.
+#[tokio::test]
+#[ignore = "release-mode benchmark; see the module docs"]
+async fn one_import_costs_the_same_on_a_large_library() {
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let app = app_on_disk(&[], dir.path()).await;
+    let st = &app.state;
+    let def = serde_json::to_string(&common::arr::spec_target()).unwrap();
+    let target = lib::insert_target(&st.db, "t", &def, 1).await.unwrap().unwrap();
+    let id = common::arr::add_instance(st, "sonarr", "http://127.0.0.1:1").await;
+    lib::set_assignments(&st.db, id, &[AssignmentRow { arr_tag_id: None, series_type: None, target_id: Some(target) }])
+        .await
+        .unwrap();
+    let mut items: Vec<ItemRecord> = (0..ITEMS).map(record).collect();
+    lib::replace_items(&st.db, id, &items, &[], predatarr::now()).await.unwrap();
+    predatarr::hunt::evaluate::instance(st.hunt.deps(), id).await.unwrap();
+    let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM item_outcome WHERE closed_at IS NULL")
+        .fetch_one(&st.db)
+        .await
+        .unwrap();
+    let wal = dir.path().join("predatarr.db-wal");
+    let reset = || async {
+        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(&st.db).await.unwrap();
+    };
+
+    let (mut times, mut written) = (Vec::new(), Vec::new());
+    for n in 0..20 {
+        // An episode of another series each time gets the wanted audio.
+        let i = 1 + n * 4000;
+        let file = FileEvidence {
+            file_id: 1_000_000 + i as i64,
+            relative_path: format!("new {i}.mkv"),
+            audio: Some(parse_track_list("ger/eng")),
+            embedded_subs: Some(parse_track_list("ger")),
+            external_subs: Some(vec![]),
+            quality: QualityInfo { name: "Bluray-1080p".into(), resolution: 1080, source: "bluray".into() },
+            ..FileEvidence::default()
+        };
+        items[i] = predatarr_finish(items[i].clone(), Some(file));
+        lib::upsert_items(&st.db, id, &items[i..=i], predatarr::now()).await.unwrap();
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM item WHERE series_arr_id = ?")
+            .bind(items[i].series_arr_id)
+            .fetch_all(&st.db)
+            .await
+            .unwrap();
+        reset().await;
+        let t = Instant::now();
+        predatarr::hunt::evaluate::items(st.hunt.deps(), id, &ids).await.unwrap();
+        times.push(t.elapsed());
+        written.push(std::fs::metadata(&wal).unwrap().len());
+    }
+    let t = Instant::now();
+    predatarr::db::history::snapshot(&st.db, id, predatarr::now()).await.unwrap();
+    println!("bench: of that, recording the counts {:.2?}", t.elapsed());
+    let settings = predatarr::settings::InstanceSettings::default();
+    let inst = lib::get_instance(&st.db, id).await.unwrap().unwrap();
+    let mut plans = Vec::new();
+    for _ in 0..10 {
+        let t = Instant::now();
+        let plan = predatarr::hunt::cycle::plan(st.hunt.deps(), &inst, &settings, predatarr::now()).await.unwrap();
+        plans.push(t.elapsed());
+        assert!(!plan.is_empty());
+    }
+    written.sort_unstable();
+    println!(
+        "bench: one import among {ITEMS} items ({open} open findings): judged in p95 {:.2?}, {} KiB written (median); \
+         planning a cycle p95 {:.2?}",
+        p95(times),
+        written[written.len() / 2] / 1024,
+        p95(plans)
+    );
+}
+
 fn p99(mut v: Vec<Duration>) -> Duration {
     v.sort();
     v[(v.len() * 99 / 100).min(v.len() - 1)]

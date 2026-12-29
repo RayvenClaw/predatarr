@@ -41,7 +41,7 @@ listed and left alone. Later changes sync by themselves.
 - **Protects keys.** Download links lead through predatarr, magnets too, so an indexer's key never reaches
   Radarr or Sonarr. Requests are checked and built anew, never passed on as they came.
 - **Drops what does not belong**: releases of other titles that an indexer returns for an id search.
-- **Checks Usenet releases** when you have a [Usenet provider](streaming.md#set-it-up): one that is clearly
+- **Checks Usenet releases** when you have a [Usenet provider](player.md#set-it-up): one that is clearly
   incomplete is reported as gone, so the next is taken.
 
 ## Limits
@@ -92,16 +92,16 @@ indexers behind predatarr share one entry.
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="screenshots/search-dark.webp">
-    <img src="screenshots/search-light.webp" alt="Manual search: releases from all indexers in one table with age, size, resolution, codec and group, each with play and download buttons" width="100%">
+    <img src="screenshots/search-light.webp" alt="Manual search: releases from all indexers in one table with age, size, resolution, codec and group, each with download buttons" width="100%">
   </picture>
 </p>
 
 **Indexing → Manual search** asks every indexer at once and shows the results in one table that can be
 filtered and sorted. A release on several indexers says so. From a row you can:
 
-- **play** a Usenet release [in the browser](streaming.md), without downloading it first;
+- **download** a Usenet release to the server, to [watch it](player.md) from the NZB library;
 - **load the pictures** posted in it;
-- **download** the NZB or torrent, or send an NZB to a [download client](connections.md#download-clients).
+- **save** the NZB or torrent, or send an NZB to a [download client](connections.md#download-clients).
 
 Leave the box empty for the newest releases. `{TvdbId:81189}`, `{TmdbId:603}` and `{ImdbId:tt0133093}` search
 by id. *Only cached answers* asks no indexer at all. What you search for by hand is never named in a log.

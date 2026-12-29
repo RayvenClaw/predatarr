@@ -369,7 +369,7 @@ asks first, with the providers it already has for streaming (`src/indexers/compl
 
 A release can be downloaded and imported and still leave its item in violation: its name says
 "German" or "DL" and the file has no such track, or it says nothing and the *arr takes it for its
-score. The player already reads a video's header from Usenet (streaming.md §7), so `/dl` can look
+score. The header of a video can be read from Usenet with a few articles (streaming.md §7), so `/dl` can look
 before the download client fetches gigabytes.
 
 - **When.** `check_grab_audio` (per instance, **off** by default: like `refuse_no_upgrade_grabs` it
@@ -439,7 +439,7 @@ id, group, when it ends, the item and the imports behind it; migration `0081`). 
 feed, then drops the releases that carry that group and name that title, before the release filter and as the rule
 `blocked_group` (an entry in the request log of §8.6, decision `filtered`):
 
-- **Group:** read from the release name with the manual search's lenient reader (`relinfo`), compared in lower case
+- **Group:** read from the release name with the manual search's reader (`relinfo`, §8.7), compared in lower case
   with the *arr's own group of the imports.
 - **Title:** the same name check as §5.7 (`ItemNames`), over every name the library knows for the title; a release
   whose name cannot be told (`unclear`) or that names another title is kept.
@@ -1107,9 +1107,9 @@ sorted, filtered and text-searched there, so a few thousand rows cost the browse
   indexers is one row: the same title words (`elsewhere::words`), the same protocol and a size within
   2 %, each copy on another indexer. The first copy found keeps the row and its place; the others are
   listed in its `copies` (row id, indexer, download path), `matched` counts releases, and the facets
-  still count every copy. The page shows "on N indexers" and its Play sends the copies as
-  `alternates` to `POST /stream`, which fetches the next one when a file does not arrive or is not
-  an NZB (streaming.md §42). Download and Send use the first copy only.
+  still count every copy. The page shows "on N indexers" and *Download to this server* sends the copies as
+  `alternates` to `POST /nzb-library`, which fetches the next one when a file does not arrive or is not
+  an NZB (streaming.md §42). NZB file and Send use the first copy only.
 - `POST /api/v1/search/{id}/stop` stops the collecting at once and keeps what came: the releases stay
   readable, the state becomes `cancelled`, the answer is the status (200; a finished search is left
   as it is; 404 when gone). Indexers still working end as `done` with `error: "cancelled"` and
@@ -1162,8 +1162,7 @@ Query parameters (anything else is a 400): `q`, `sort`, `dir` (`asc`|`desc`), `o
 - Filters: `indexer` (ids), `protocol` (`usenet`,`torrent`), `resolution` (`2160`,`1080`,…), `source`,
   `codec`, `audio`, `hdr`, `group`, `category` (`movies`,`tv`,`audio`,`pc`,`console`,`xxx`,`books`,
   `other`), `language`, `min_size`, `max_size` (bytes), `max_age` (days), `min_seeders`, `min_grabs`,
-  `password` (`any` default | `no` | `yes`), `playable` (`true`: a Usenet release with a download
-  link, i.e. the Play button works), and the indexer's own flags **[built 2026-11-04]**: `freeleech`
+  `password` (`any` default | `no` | `yes`), and the indexer's own flags **[built 2026-11-04]**: `freeleech`
   (`true`: only releases whose download counts for nothing), `max_download_factor` (0–10: at most
   that share of the download counts, `0.5` is half), `tag` (the indexer's tags, any of them).
 
@@ -1195,11 +1194,26 @@ A lenient, table-driven reader of release names, pure and bounded (titles above 
 read): resolution (480/576/720/1080/2160 from `p`/`i` forms and `4K`/`UHD`), source (`bluray`, `remux`,
 `web-dl`, `webrip`, `hdtv`, `dvd`, `cam`, …), codec (`h264` for x264/AVC, `h265` for x265/HEVC, `av1`,
 `xvid`, `mpeg2`, `vc1`), audio (the best of `atmos`, `truehd`, `dts-hd`, `dts`, `ddp`, `ac3`, `aac`,
-`flac`, `opus`, `mp3`), `hdr` (`dv`, `hdr10+`, `hdr10`, `hdr`, `hlg`), the release group (after the
-last dash, when it looks like one), the year, season and episode (`S01E02`, `1x02`, `S01` alone is a
-`season_pack`), language words (`german`, `french`, `multi`, `vostfr`, …) and flags (`proper`,
-`repack`, `internal`, `3d`, `sample`, `extended`, …). This is for browsing; it is not the *arr's
-quality parser and never decides a download.
+`flac`, `opus`, `mp3`), `hdr` (`dv`, `hdr10+`, `hdr10`, `hdr`, `hlg`), the release group, the year,
+season and episode (`S01E02`, `1x02`, `S01` alone is a `season_pack`), languages (`german`, `french`,
+…, with `multi`, `dual`, `vostfr` and the like) and flags (`proper`, `repack`, `internal`, `3d`,
+`sample`, `extended`, …). This is for browsing; it is not the *arr's quality parser and never decides a
+download.
+
+The group and the languages are read by the release filter's port of the *arr's own parsers
+([release-filter](release-filter.md) §5.4, §6.5) since 2026-12-29: languages from the first release marker
+on, so `GER`, `PL` or `ITA.ENG` count and a word of the title does not, and `VFF` or `TRUEFRENCH` is
+`french` too. Where the port is not sure of the group, the word after the last dash is taken when it looks
+like one. What the *arr take for a group and is a tag (`[1080p]` at the end, the `HD` of `Raw-HD-GRP`) is
+none here. `tests/relinfo_corpus.rs` counts how often the reader agrees with the recorded answers of Radarr
+and Sonarr, and fails when that falls:
+
+| Names read alike | Before | Since |
+|---|---|---|
+| Languages, 5 882 release shapes | 92.3 % | 99.2 % |
+| Group, 5 882 release shapes | 90.1 % | 95.1 % |
+| Languages, 2 000 random names | 84.2 % | 94.7 % |
+| Group, 2 000 random names | 74.7 % | 87.6 % |
 
 #### GUI
 
@@ -1213,7 +1227,7 @@ runs, and a Stop button; then a table.
 **On a narrow page (under 768 px) each release is a card, not a table row**: the title, then size,
 age and indexer, then the other facts of the shown columns that the release has (a column that
 would hold a dash is left out; Downloads, Seeders / peers and Files carry their name), then the
-actions at touch size with Play and Download written out. Nothing scrolls sideways. The headers
+actions at touch size with "Download" (to this server) and "NZB file" written out. Nothing scrolls sideways. The headers
 are gone there, so a "Sort" menu beside the filters chooses the column and the direction. The
 indexer chips fold behind an "Indexers" button that says how many failed, the filter panel ends
 with a "Show N releases" button that closes it, and the page buttons are under the cards only (a
@@ -1223,17 +1237,17 @@ stylesheet alone decides.
 The table and what goes with it:
 
 - columns (sortable by clicking the header, `aria-sort`): Title, Indexer, Age, Size, Resolution,
-  Source, Codec, Audio, Group, Category, Grabs, Seeders/Peers, Files, Languages, Year, with Play (a
-  Usenet release), Download, Magnet and Details as actions; columns can be hidden and the choice is
+  Source, Codec, Audio, Group, Category, Grabs, Seeders/Peers, Files, Languages, Year, with Download to this server (a
+  Usenet release), the NZB or torrent file, Magnet and Details as actions; columns can be hidden and the choice is
   kept;
 - a text box for the results and a filter panel above the table (closed until opened, so the table is
   what the page shows) built from the facets (indexer, protocol, resolution, source, codec, audio,
-  HDR, category, language, group), size range, age, minimum seeders and grabs, password and
-  playable only; chosen filters show as removable chips with a "clear all", also while the panel is
+  HDR, category, language, group), size range, age, minimum seeders and grabs, and
+  password; chosen filters show as removable chips with a "clear all", also while the panel is
   closed; Stop keeps what was found (`POST /search/{id}/stop`);
 - a pager with the page size (25, 50, 100, 250, 500), first/previous/next/last and "x–y of N
   (of M)";
-- the whole state (search, text, filters, sort, page size) survives a visit to a stream and back, as
+- the whole state (search, text, filters, sort, page size) survives a visit to another page and back, as
   before (§13 of the streaming spec); a search the server forgot is run again.
 
 #### As built (backend, 2026-10-30)
@@ -1244,7 +1258,7 @@ Where the contract left a choice, or the implementation differs from the first d
   `peers`, `files`, `resolution` and `year` newest/biggest first, the text columns A to Z.
 - **`max_age`** drops releases without a date (they cannot be shown to be that recent); `min_seeders`
   and `min_grabs` drop releases that carry no such number (a Usenet release has no seeders);
-  `playable=false` is no filter; `password=no` keeps releases the indexer did not flag.
+  `password=no` keeps releases the indexer did not flag.
 - **A total that does not count.** An answer without a `total` makes the parser report the page's own
   size, so a total is believed (and stops the paging, and shows as `reported_total`) only when it is
   larger than the page; otherwise a page shorter than the one asked for ends the indexer. An indexer
@@ -1262,8 +1276,8 @@ Where the contract left a choice, or the implementation differs from the first d
 
 ### 8.8 Kept NZBs and release images **[built, 2026-11-11]**
 
-**Kept NZBs.** Every NZB the manual search fetches from an indexer (Play, Download, Send, Try another
-copy, Replace, Load images) is kept in the database for good, in `search_nzb`, so the same release
+**Kept NZBs.** Every NZB the manual search fetches from an indexer (Download to this server, NZB file,
+Send, Replace, Load images) is kept in the database for good, in `search_nzb`, so the same release
 never costs the indexer a second download. A release is known by its link: the key is
 `SHA-256("search-nzb" ‖ indexer id ‖ link URL)`, hex. A kept NZB is used before the indexer is asked
 and counts against no budget; it logs no request row (the indexer was not asked). Only NZBs are kept,
@@ -1276,7 +1290,7 @@ the NZB Library's *Search all NZBs* lists (nzb-library.md, Searching everything 
 number of files, their size, the NZB's SHA-256 (what the library knows its entries by, so a kept NZB that
 was saved is told apart), and, sealed with the secret key, the release's title (AAD
 `search_nzb:<key>:name`) and a `{{key}}` from its end (AAD `search_nzb:<key>:password`), without which
-a kept encrypted release could not play again. The title is the only name of the release anywhere in the
+a kept encrypted release could not be opened again. The title is the only name of the release anywhere in the
 database and is never in the clear; no log, request row, audit entry or `/ai/*` answer carries it. A
 title the indexer did not send is replaced by the first file's name. A table of its own, so listing
 5000 kept NZBs reads none of the sealed bodies. It moves with `rekey`, stays in snapshots, and an NZB
@@ -1349,26 +1363,9 @@ Reuses the hardened `HttpClient` (rustls with verification, redirects off, `Guar
 dropping link-local addresses; `src/arr/client.rs`). Fixed `User-Agent: predatarr/<version>`; no
 cookies; `Accept-Encoding: gzip` (decompressed with a hard output cap).
 
-**Identify as Sonarr** (`indexer.identify_as_sonarr`, off by default, set by hand on the indexer). Some
-indexers answer only the programs on their list. With it on, every request to that indexer (caps, searches,
-RSS, the Test button, release files and their redirects) carries the headers a real Sonarr sends, recorded
-from Sonarr 4.0.20.3014 against a mock on 2026-12-22:
-
-| Request | `User-Agent` | `Accept` |
-|---|---|---|
-| Caps, search, RSS | `Sonarr/4.0.20.3014 (alpine 3.24.4)` | `application/rss+xml, text/rss+xml, application/xml, text/xml` |
-| Torrent file | the same | `application/x-bittorrent` |
-| NZB file | the same | none (predatarr sends `*/*`) |
-
-The version is the one of the first connected Sonarr that told one, so it ages with that Sonarr and not
-with predatarr; without one it is the version above. It is used only when it is dotted numbers. It covers
-Radarr's searches too: they stay `t=movie`, which Sonarr itself never sends. Switching it starts the
-indexer over (caps, health, cache), as a new proxy does, so one that was refused is asked again at once;
-the key is not asked for, since it goes to the same server. Not imitated: Sonarr's `br` in
-`Accept-Encoding` (predatarr could not read such an answer), its `traceparent`, its order of query
-parameters and its TLS handshake. An indexer that checks more than the name can tell the difference. No other
-outbound request (the *arr, title sources, notifications) ever carries it. Test:
-`tests/indexer_identity.rs`.
+predatarr always names itself, to every indexer. A setting that named it Sonarr to an indexer (6.0.0 to
+6.7.0) was removed on 2026-12-29 at the user's wish; a backup that still holds it is read without it.
+Test: `tests/indexer_identity.rs`.
 
 ### 9.2 URL rules
 

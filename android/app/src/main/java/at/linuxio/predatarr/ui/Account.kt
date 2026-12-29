@@ -237,7 +237,7 @@ private fun ColumnScope.SessionSettings() {
     val shell = shell
     val now = now
     val loaded = rememberLoaded<List<SessionInfo>>("sessions", Topic.SETUP) { get("sessions") }
-    Muted("Browsers that are signed in to Predatarr. This app is not among them, as it has a key of its own.")
+    Note("Browsers that are signed in to Predatarr. This app is not among them, as it has a key of its own.")
     Await(loaded) { all ->
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             fun end(some: List<SessionInfo>, said: String) = shell.run {
@@ -248,7 +248,7 @@ private fun ColumnScope.SessionSettings() {
             else Card(spacing = 12.dp) {
                 for (one in all.sortedByDescending { it.lastSeenAt }) Row(verticalAlignment = Alignment.CenterVertically) {
                     Lines(parts(one.username, one.device), parts("seen ${ago(one.lastSeenAt, now)}", one.ip), "Signed in ${moment(one.createdAt)}, until ${moment(one.expiresAt)}")
-                    TextButton("End") { shell.question = Question("End this session?", "The browser that signed in as ${one.username} on ${moment(one.createdAt)} is signed out at once.", "End it", danger = true) { end(listOf(one), "Signed out.") } }
+                    TextButton("End", ends = true) { shell.question = Question("End this session?", "The browser that signed in as ${one.username} on ${moment(one.createdAt)} is signed out at once.", "End it", danger = true) { end(listOf(one), "Signed out.") } }
                 }
             }
             val mine = all.filter { it.username == shell.home.link.user }
@@ -271,7 +271,7 @@ private fun ColumnScope.UserSettings() {
     var adding by remember { mutableStateOf(false) }
     val nameRule = Regex("[A-Za-z0-9._@+-]{1,256}")
     fun act(said: String, work: suspend () -> Unit) = shell.run { try { work() } finally { shell.app.live.bump(Topic.SETUP) }; shell.say(said) }
-    Muted("Admins can change everything. Viewers only watch the NZB library, in the browser. You cannot delete yourself or the last admin.")
+    Note("Admins can change everything. Viewers only watch the NZB library, in the browser. You cannot delete yourself or the last admin.")
     Await(loaded) { all ->
         Card(spacing = 12.dp) {
             for (u in all) NavRow(u.username, parts("signed in ${ago(u.lastLoginAt, now)}", if (u.twoFactor) "second step on" else null, if (u.passkeys > 0) count(u.passkeys, "passkey") else null, if (u.sessions > 0) count(u.sessions, "session") else null).upper(), Icons.User, trailing = { Tag(if (u.role == "admin") "Admin" else "Viewer") }) { opened = u }
@@ -317,7 +317,7 @@ private fun ColumnScope.KeySettings(path: String) {
     val loaded = rememberLoaded<List<ApiKeyInfo>>(path, Topic.SETUP) { get(path) }
     var adding by remember { mutableStateOf(false) }
     var made by remember { mutableStateOf<CreatedApiKey?>(null) }
-    Muted(if (ai) "For an AI agent that looks for faults in this installation. Such a key can only read, and never sees a stored key or password. The agent calls /api/v1/ai with “Authorization: Bearer” and the key." else "For scripts and other tools, which send it in the X-Api-Key header. A key may do everything unless it can only read, and it can expire.")
+    Note(if (ai) "For an AI agent that looks for faults in this installation. Such a key can only read, and never sees a stored key or password. The agent calls /api/v1/ai with “Authorization: Bearer” and the key." else "For scripts and other tools, which send it in the X-Api-Key header. A key may do everything unless it can only read, and it can expire.")
     made?.let { key ->
         Card(title = key.name) {
             Notice("It is shown only once. A lost key cannot be recovered, only deleted.", title = "Copy this key now")
@@ -331,7 +331,7 @@ private fun ColumnScope.KeySettings(path: String) {
             for (k in all) Row(verticalAlignment = Alignment.CenterVertically) {
                 val own = !ai && k.id == shell.home.link.keyId
                 Lines(k.name + if (own) " (this app)" else "", parts("used ${ago(k.lastUsedAt, now)}", if (!ai && k.scope == "read") "only reads" else null, if (k.expired) "expired" else k.expiresAt?.let { "until ${day(it)}" }).upper(), "Made ${moment(k.createdAt)}")
-                if (!own) TextButton("Delete") {
+                if (!own) TextButton("Delete", ends = true) {
                     shell.question = Question("Delete ${k.name}?", "Whatever uses this key is refused from now on. This cannot be undone.", "Delete", danger = true) { shell.run { try { shell.api.delete("$path/${k.id}") } catch (e: Refused) { if (e.status != 404) throw e }; shell.app.live.bump(Topic.SETUP) } }
                 }
             }

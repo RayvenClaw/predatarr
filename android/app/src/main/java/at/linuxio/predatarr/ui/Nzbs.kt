@@ -96,8 +96,17 @@ private class Stored(val entry: NzbEntry?, val kept: KeptNzb?, val images: List<
     val at = entry?.savedAt ?: kept!!.keptAt
     val bytes = entry?.postedBytes ?: kept!!.postedBytes
     val indexer = entry?.indexer ?: kept?.indexer.orEmpty()
-    val start: Start = if (entry != null) Start.Entry(entry.id) else Start.Kept(kept!!.key)
+    val id = entry?.id?.toString() ?: kept!!.key
 }
+
+/** Its copy is on the server: only then can it be watched. */
+val NzbEntry.here get() = offline?.state == "done"
+private val NzbEntry.coming get() = offline?.state == "queued" || offline?.state == "downloading"
+
+/** Has the server download it, unless it is there or on its way. */
+suspend fun Api.keep(e: NzbEntry) { if (!e.here && !e.coming) make<NzbEntry>("PUT", "nzb-library/${e.id}/offline") }
+
+private const val COMING = "The server downloads it. It can be watched once it is there."
 
 @Composable
 fun NzbFolderPage(folder: Long) = Column(Modifier.fillMaxSize()) {
@@ -123,6 +132,7 @@ fun NzbList(folder: Long?, modifier: Modifier = Modifier) = Column(modifier.fill
     var one by remember { mutableStateOf<NzbEntry?>(null) }
     var filtering by remember { mutableStateOf(false) }
     var pictures by remember { mutableStateOf<Stored?>(null) }
+    var left by remember { mutableStateOf<KeptNzb?>(null) }
     var gallery by rememberSaveable { mutableStateOf(false) }
     var asking by remember { mutableStateOf<String?>(null) }
     var moving by remember { mutableStateOf<Set<Mark>?>(null) }
@@ -136,7 +146,7 @@ fun NzbList(folder: Long?, modifier: Modifier = Modifier) = Column(modifier.fill
         if (!find.on) Chip("New folder", icon = Icons.FolderPlus) { if (nzbs.path(folder).size >= Nzbs.DEPTH) shell.say("Folders go ${Nzbs.DEPTH} levels deep at most.") else asking = "new" }
         Chip(sorts.first { it.first == sort }.second, sort != "new", Icons.Sort) { asking = "sort" }
         Chip(if (find.set > 0) "Filter · ${find.set}" else "Filter", find.set > 0, Icons.Filter) { filtering = true }
-        Chip("Own NZB", icon = Icons.Play) { asking = "own" }
+        Chip("Own NZB", icon = Icons.Plus) { asking = "own" }
         Chip("Posters", gallery, Icons.Image) { gallery = !gallery }
         if (nzbs.entries.isNotEmpty()) Chip("Suggest names", icon = Icons.Wand) { suggesting = emptyList() }
         if (here != null || nzbs.unsorted != null) Chip(if (here != null) "Folder" else nzbs.unsorted!!.name, icon = Icons.More) { asking = "folder" }
@@ -157,14 +167,14 @@ fun NzbList(folder: Long?, modifier: Modifier = Modifier) = Column(modifier.fill
         }
         FindSheet(filtering, find, stored.map { it.indexer }.filter { it.isNotEmpty() }.distinct().sorted(), { filtering = false }) { find = it }
         if (found.isEmpty()) Empty(Icons.Search, "Nothing found", kept.trouble ?: "No stored NZB fits these words and filters.", if (find.set > 0) "Clear the filters" else null) { find = Find(find.words) }
-        else if (gallery) PosterGrid(Modifier.weight(1f), found, { it.start.toString() }, { it.name }, { s -> s.entry?.let { shell.api.poster(it) } ?: s.images.firstOrNull()?.let { shell.api.image(it) } }, { null }) { s -> if (s.images.isNotEmpty()) pictures = s else if (s.entry != null) one = s.entry else shell.go(Page.Watch(s.start)) }
+        else if (gallery) PosterGrid(Modifier.weight(1f), found, { it.id }, { it.name }, { s -> s.entry?.let { shell.api.poster(it) } ?: s.images.firstOrNull()?.let { shell.api.image(it) } }, { null }) { s -> if (s.images.isNotEmpty()) pictures = s else if (s.entry != null) one = s.entry else left = s.kept }
         else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
             item { Muted("${number(found.size)} of ${number(stored.size)} NZBs", Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) }
-            itemsIndexed(found, { _, s -> s.start.toString() }) { at, s ->
-                CardRow(at == 0, at == found.lastIndex, onClick = { if (s.entry != null) one = s.entry else shell.go(Page.Watch(s.start)) }) {
+            itemsIndexed(found, { _, s -> s.id }) { at, s ->
+                CardRow(at == 0, at == found.lastIndex, onClick = { if (s.entry != null) one = s.entry else left = s.kept }) {
                     Box(if (s.images.isNotEmpty()) Modifier.tap { pictures = s } else Modifier) { Poster(s.entry?.let { shell.api.poster(it) } ?: s.images.firstOrNull()?.let { shell.api.image(it) }, 44.dp, posterSize) }
                     Lines(s.name, if (s.entry != null) nzbs.name(s.entry.folderId) else "From a search", parts(s.indexer, size(s.bytes), ago(s.at, now)))
-                    if (s.kept != null) KeptMenu(s.kept)
+                    if (s.kept != null) IconButton(Icons.More, "More about ${s.name}", tint = look.muted) { left = s.kept }
                 }
             }
         }
@@ -173,7 +183,7 @@ fun NzbList(folder: Long?, modifier: Modifier = Modifier) = Column(modifier.fill
         val entries = nzbs.entries.filter { it.folderId == base }.by(sort)
         FindSheet(filtering, find, emptyList(), { filtering = false }) { find = it }
         fun toggle(mark: Mark) { chosen = if (mark in chosen) chosen - mark else chosen + mark }
-        if (folders.isEmpty() && entries.isEmpty()) Empty(Icons.Bookmark, if (folder == null) "Nothing saved yet" else "Empty", if (folder == null) "Play a release from the manual search, and save its NZB. Then it is here to watch again, without a search." else "Hold an NZB to choose it, and move it here.", if (folder == null) "Search for a release" else null, Modifier.weight(1f)) { shell.go(Page.FindRelease()) }
+        if (folders.isEmpty() && entries.isEmpty()) Empty(Icons.Bookmark, if (folder == null) "Nothing saved yet" else "Empty", if (folder == null) "Download a release from the manual search to the server. Then it is here to watch." else "Hold an NZB to choose it, and move it here.", if (folder == null) "Search for a release" else null, Modifier.weight(1f)) { shell.go(Page.FindRelease()) }
         else if (gallery && chosen.isEmpty()) Column(Modifier.weight(1f)) {
             if (folders.isNotEmpty()) ChipLine(Modifier.padding(bottom = 8.dp)) { for (f in folders) Chip(f.name, icon = Icons.Folder) { shell.go(Page.Nzbs(f.id)) } }
             PosterGrid(Modifier.weight(1f), entries, { it.id }, { it.name }, { shell.api.poster(it) }, { nzbs.seen[it.id] }) { one = it }
@@ -199,7 +209,10 @@ fun NzbList(folder: Long?, modifier: Modifier = Modifier) = Column(modifier.fill
                         States(e, seen)
                         if (seen != null && !seen.watched && seen.seconds > 0 && seen.duration > 0) Bar(seen.seconds.toFloat() / seen.duration)
                     }
-                    if (mark in chosen) Pic(Icons.Check, look.accentText) else if (chosen.isEmpty()) IconButton(Icons.Play, "Watch ${e.name}", tint = look.accentText) { shell.go(Page.Watch(Start.Entry(e.id))) }
+                    if (mark in chosen) Pic(Icons.Check, look.accentText) else if (chosen.isEmpty()) {
+                        if (e.here) IconButton(Icons.Play, "Watch ${e.name}", tint = look.accentText) { shell.go(Page.Watch(Start.Entry(e.id))) }
+                        else if (!e.coming) IconButton(Icons.Disk, "Download ${e.name} to the server", tint = look.accentText) { shell.nzbs(COMING) { keep(e) } }
+                    }
                 }
             }
         }
@@ -220,7 +233,12 @@ fun NzbList(folder: Long?, modifier: Modifier = Modifier) = Column(modifier.fill
     EntrySheet(nzbs, one, { one = null }, { moving = setOf(Mark(false, it)) }) { suggesting = listOf(it) }
     MoveSheet(nzbs, moving, { moving = null }) { chosen = emptySet() }
     SuggestSheet(suggesting) { suggesting = null }
-    PictureViewer(pictures?.name, pictures?.images.orEmpty(), { pictures = null }) { pictures?.let { shell.go(Page.Watch(it.start)) } }
+    val pictured = pictures
+    PictureViewer(
+        pictured?.name, pictured?.images.orEmpty(), { pictures = null }, { pictured?.entry?.let { shell.go(Page.Watch(Start.Entry(it.id))) }; Unit }.takeIf { pictured?.entry?.here == true },
+        { shell.nzbs(COMING) { pictured?.let { keep(it.entry ?: saved(it.kept!!)) } }; Unit }.takeIf { pictured != null && pictured.entry?.let { it.here || it.coming } != true },
+    )
+    KeptSheet(left) { left = null }
     if (asking != null) {
         val target = here ?: nzbs.unsorted
         var icon by remember { mutableStateOf(false) }
@@ -302,14 +320,15 @@ private fun EntrySheet(nzbs: Nzbs, shown: NzbEntry?, onClose: () -> Unit, onMove
                     if (e.availability == "partial") Muted("${number(e.missingArticles)} of ${number(e.checkedArticles)} articles asked about are gone.")
                 }
             }
-            Button("Watch", Modifier.fillMaxWidth(), Icons.Play, primary = true) { onClose(); shell.go(Page.Watch(Start.Entry(e.id))) }
+            if (e.here) Button("Watch", Modifier.fillMaxWidth(), Icons.Play, primary = true) { onClose(); shell.go(Page.Watch(Start.Entry(e.id))) }
+            else Button(if (e.coming) "On its way to the server" else "Download to the server", Modifier.fillMaxWidth(), Icons.Disk, primary = true, enabled = !e.coming && !shell.busy) { shell.nzbs(COMING) { keep(e) } }
             Column {
                 @Composable fun Do(icon: ImageVector, text: String, hint: String? = null, danger: Boolean = false, act: () -> Unit) = NavRow(text, hint, icon, if (danger) look.danger else look.accent, arrow = false) { onClose(); act() }
                 if (e.availability == "partial" || e.availability == "expired") Do(Icons.Replace, "Find a replacement", "Searches your indexers for the same film or episode") { asking = "replace" to e }
                 Do(Icons.Check, "Check it is still there", "Asks your Usenet providers") { shell.nzbs(null) { val next = make<NzbEntry>("POST", "nzb-library/${e.id}/check"); shell.say(when (next.availability) { "ok" -> "It is all there."; "partial" -> "Parts of it are gone."; "expired" -> "It is gone from Usenet."; else -> "The providers could not say." }) } }
                 Do(Icons.Hidden, if (seen?.watched == true) "Mark as not watched" else "Mark as watched") { shell.nzbs(null) { change("PUT", "nzb-library/${e.id}/watched", WatchedIn(seen?.watched != true)) } }
-                val again = e.offline?.state == "failed" || e.offline?.state == "done" && e.offline.missing > 0
-                if (e.offline == null || again) Do(Icons.Disk, if (again) "Try the download again" else "Keep on this server", "So that it stays when Usenet drops it") { shell.nzbs("The server downloads it.") { make<NzbEntry>("PUT", "nzb-library/${e.id}/offline") } }
+                val again = e.here && (e.offline?.missing ?: 0) > 0
+                if (again) Do(Icons.Disk, "Try the download again", "For the articles it lacks") { shell.nzbs("The server downloads it.") { make<NzbEntry>("PUT", "nzb-library/${e.id}/offline") } }
                 if (e.offline != null) Do(Icons.Disk, "Remove from this server") { shell.nzbs("Its copy on the server is gone.") { delete("nzb-library/${e.id}/offline") } }
                 Do(Icons.FolderMove, "Move to a folder") { onMove(e.id) }
                 Do(Icons.Pencil, "Rename") { asking = "rename" to e }
@@ -328,17 +347,18 @@ private fun EntrySheet(nzbs: Nzbs, shown: NzbEntry?, onClose: () -> Unit, onMove
     ReplaceSheet(e.takeIf { what == "replace" }) { asking = null }
 }
 
+/** The library's entry of what a search has left. */
+private suspend fun Api.saved(kept: KeptNzb): NzbEntry = make("POST", "kept-nzbs/${kept.key}/save")
+
 @Composable
-private fun KeptMenu(kept: KeptNzb) {
+private fun KeptSheet(kept: KeptNzb?, onClose: () -> Unit) {
     val shell = shell
     val save = rememberSaver("application/x-nzb")
-    var open by remember { mutableStateOf(false) }
-    IconButton(Icons.More, "More about ${kept.name}", tint = look.muted) { open = true }
     DeedSheet(
-        kept.name.takeIf { open }, { open = false },
-        listOf(
-            Deed(Icons.Play, "Watch") { shell.go(Page.Watch(Start.Kept(kept.key))) },
-            Deed(Icons.Bookmark, "Save to the library") { shell.nzbs("Saved to the library.") { make<NzbEntry>("POST", "kept-nzbs/${kept.key}/save") } },
+        kept?.name, onClose,
+        if (kept == null) emptyList() else listOf(
+            Deed(Icons.Disk, "Download to the server") { shell.nzbs(COMING) { keep(saved(kept)) } },
+            Deed(Icons.Bookmark, "Save to the library") { shell.nzbs("Saved to the library.") { saved(kept) } },
             Deed(Icons.Download, "Save the NZB on this phone") { save("${kept.name}.nzb", shell.api.url("kept-nzbs/${kept.key}/download")) },
         ),
     )
@@ -525,17 +545,18 @@ fun SendSheet(name: String?, onClose: () -> Unit, send: suspend Api.(kotlinx.ser
     }
 }
 
-/** Plays an NZB somebody has. */
+/** Adds an NZB somebody has to the library. */
 @Composable
 fun OwnNzbSheet(open: Boolean, onClose: () -> Unit) {
     val shell = shell
-    BottomSheet("Play your own NZB".takeIf { open }, { it }, onClose) {
+    BottomSheet("Add your own NZB".takeIf { open }, { it }, onClose) {
         var from by remember { mutableIntStateOf(0) }
         var text by remember { mutableStateOf("") }
         var address by remember { mutableStateOf("") }
         var name by remember { mutableStateOf("") }
         var file by remember { mutableStateOf<String?>(null) }
         var proxy by remember { mutableStateOf<Long?>(null) }
+        var download by remember { mutableStateOf(true) }
         val proxies = rememberLoaded<List<Named>>("proxy names", Topic.SETUP) { get("proxies") }.value.orEmpty()
         val choose = rememberChooser("*/*", most = 16 * 1024 * 1024) { chosen ->
             val read = chosen.bytes.decodeToString()
@@ -555,13 +576,13 @@ fun OwnNzbSheet(open: Boolean, onClose: () -> Unit) {
                 else -> Field(text, { text = it; file = null }, "The text of the NZB", lines = 5)
             }
             Field(name, { name = it.take(255) }, "Name", hint = "Without one, that of the first file is taken.", last = true)
-            Muted("Only one stream runs at a time. You can save it to the NZB library while it plays.")
-            Button("Play", Modifier.fillMaxWidth(), Icons.Play, primary = true, enabled = !shell.busy && if (from == 1) address.isNotBlank() else text.isNotBlank()) {
-                shell.run {
-                    val body = if (from == 1) StartNzbIn(name = name.ifBlank { null }, url = address.trim(), proxy = proxy) else StartNzbIn(name = name.ifBlank { null }, text = text)
-                    val stream = shell.api.send<StartNzbIn, StreamInfo>("POST", "stream/nzb", body)
+            Toggle("Download it to the server", download, hint = "Everything it lists, from your Usenet providers. Only then can it be watched.") { download = it }
+            Button("Add", Modifier.fillMaxWidth(), Icons.Plus, primary = true, enabled = !shell.busy && if (from == 1) address.isNotBlank() else text.isNotBlank()) {
+                shell.nzbs("It is in the NZB library.") {
+                    val body = if (from == 1) AddOwnIn(name = name.ifBlank { null }, url = address.trim(), proxy = proxy) else AddOwnIn(name = name.ifBlank { null }, text = text)
+                    val entry = send<AddOwnIn, NzbEntry>("POST", "nzb-library/own", body)
+                    if (download) keep(entry)
                     onClose()
-                    shell.go(Page.Watch(Start.Running(stream.id)))
                 }
             }
         }
@@ -656,7 +677,7 @@ private fun IconSheet(folder: NzbFolder?, onClose: () -> Unit) {
 
 /** The pictures of a release, one after the other, over the whole screen. */
 @Composable
-fun PictureViewer(name: String?, images: List<ReleaseImage>, onClose: () -> Unit, onWatch: (() -> Unit)? = null) {
+fun PictureViewer(name: String?, images: List<ReleaseImage>, onClose: () -> Unit, onWatch: (() -> Unit)? = null, onKeep: (() -> Unit)? = null) {
     val shell = shell
     Layer(name?.let { it to images }, onClose) { (title, all), way ->
         Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = way.at)).windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -664,6 +685,7 @@ fun PictureViewer(name: String?, images: List<ReleaseImage>, onClose: () -> Unit
             Row(Modifier.padding(Sizes.edge), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Text(title, Modifier.weight(1f), Color.White, Type.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (onWatch != null) IconButton(Icons.Play, "Watch", tint = Color.White) { onClose(); onWatch() }
+                if (onKeep != null) IconButton(Icons.Disk, "Download to the server", tint = Color.White) { onClose(); onKeep() }
                 IconButton(Icons.Close, "Close", tint = Color.White, onClick = onClose)
             }
             HorizontalPager(pager, Modifier.weight(1f)) { at -> WholePicture(shell.api.image(all[at])) }

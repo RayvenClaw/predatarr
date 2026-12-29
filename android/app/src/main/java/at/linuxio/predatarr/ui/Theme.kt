@@ -116,9 +116,9 @@ object Motion {
 }
 
 object Sizes {
-    /** The margin of pages and cards. */
+    /** The margin inside cards and sheets. */
     val pad = 16.dp
-    /** The margin of lists and of what floats. */
+    /** The margin of pages, lists and of what floats. */
     val edge = 12.dp
     /** The smallest height of anything to tap. */
     val control = 48.dp

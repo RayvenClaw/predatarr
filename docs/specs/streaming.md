@@ -1,9 +1,11 @@
-# Native NZB streaming
+# Playing releases in the browser
 
-Status: built section by section; each section says what is done. Off until a Usenet provider is saved.
+Status: built section by section; each section says what is done.
 
-A release picked in the manual search plays in the browser while its articles still arrive from
-Usenet. Everything is native Rust: NNTP, yEnc, archive offset mapping, the segment cache and the
+A release that was downloaded to this server (nzb-library.md, *Copies on this server*) plays in the browser.
+**Nothing plays straight from Usenet**, since 7.0.0; §46 says what that changed. The dated sections below were written
+when it still did: where one speaks of Usenet or a provider while playing, read the copy on this server.
+Everything is native Rust: NNTP and yEnc for the download, archive offset mapping, the segment cache and the
 remuxer. There is no ffmpeg. **Video is never transcoded**: H.264, HEVC and AV1 packets are copied
 unchanged into fragmented MP4 for HLS.
 
@@ -15,9 +17,10 @@ unchanged into fragmented MP4 for HLS.
 | Video | Copy only. The browser decides what it can decode; the player checks the codec string with `MediaCapabilities` before playing and says so when it can't. |
 | Audio | Copy when the browser can play it (AAC, Opus, FLAC, MP3; AC3/E-AC3 on Edge and Safari). AC-3 elsewhere is converted to FLAC on the server (§21); v1.1 also plans E-AC3 and DTS-core decoders. TrueHD (no public spec) is refused when it is the only track. |
 | Subtitles | Text only (SRT, ASS) as WebVTT. Image subtitles are out of scope (they would need burning in). |
-| Providers | A setting in predatarr: host, TLS port, user, password (write-only, encrypted at rest), connections predatarr may use, priority (primary or backup). The settings page shows a guide for how many connections a number of streams needs. |
+| Providers | A setting in predatarr: host, TLS port, user, password (write-only, encrypted at rest), connections predatarr may use, priority (primary or backup). |
 | Dependencies | No new heavy crates. NNTP, yEnc, NZB, RAR, EBML and MP4 are written in-house. |
-| Failure policy | An article is retried, hedged, tried on a backup provider, then zero-filled and reported. Missing container headers or keyframe index fail before playback starts, never during it. PAR2 repair during playback is impossible (needs the whole release). |
+| Source | Only the copy on this server (§46). Usenet providers are for downloading. |
+| Failure policy | While downloading, an article is retried, hedged and tried on a backup provider. One the copy lacks is zero-filled and reported. Missing container headers or keyframe index fail before playback starts, never during it. PAR2 repair during playback is impossible (needs the whole release). |
 
 Out of scope: compressed or encrypted archives, 7z, AVI/TS sources, MKV without Cues, image
 subtitles, video transcoding, TrueHD decoding.
@@ -25,10 +28,12 @@ subtitles, video transcoding, TrueHD decoding.
 ## 2. Architecture
 
 ```
-Search ──Play──▶ POST /api/v1/stream ──▶ Session
-                                          │ NZB (existing grab path, counts the grab budget)
+Search ──Download to this server──▶ NZB library entry
+                                          │ src/usenet  nzb · nntp · pool · yenc · fetch (retries, hedging)
                                           ▼
-   src/usenet  nzb · nntp · pool · yenc · fetch (priority, retries, hedging) · cache (LRU)
+   src/offline copy on this server: the decoded articles, sealed
+                                          ▼
+Library ──Watch──▶ POST /api/v1/nzb-library/{id}/stream ──▶ Session
                                           ▼
    src/vfs     layout (yEnc offsets) · detect (magic, PAR2 names) · rar · split · reader
                                           ▼
@@ -91,7 +96,7 @@ Search ──Play──▶ POST /api/v1/stream ──▶ Session
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/v1/stream` | Fetch the NZB through `grab()` (logged as a manual download: the request log's `source` is a closed list owned by the indexer proxy, and a stream is a manual action) and start preparing. Idempotent per user and release. |
+| `POST /api/v1/nzb-library/{id}/stream` | Start preparing an entry that is on this server; 409 `not_downloaded` for any other. Idempotent per user and entry. |
 | `GET /api/v1/stream/{id}` | State, progress, completeness, tracks, codec strings, playability. |
 | `GET …/master.m3u8`, `video.m3u8`, `init.mp4`, `seg/{n}.m4s`, `subs/{n}.vtt` | HLS. Session cookie auth so `<video>` and hls.js work. |
 | `DELETE /api/v1/stream/{id}` | Stop. |
@@ -101,11 +106,9 @@ Search ──Play──▶ POST /api/v1/stream ──▶ Session
 Session ids are 128-bit random values; a session is visible to the user who started it. Limits:
 one stream per user, three in total (settings).
 
-## 3. Connection guide (shown on the providers page)
+## 3. (removed)
 
-connections ≈ ⌈1.5 × release bitrate ÷ measured throughput per connection⌉ + 2 (hedging).
-Rough sizes: 1080p WEB-DL (8–15 Mbit/s) 3–6; 1080p remux (25–40) 6–12; 4K remux (60–80) 15–25.
-The provider's total limit must cover predatarr **and** SABnzbd, which share the account.
+The guide to connections per stream went with playing from Usenet (§46).
 
 ## 4. Verification
 
@@ -130,7 +133,7 @@ The provider's total limit must cover predatarr **and** SABnzbd, which share the
 | M1 | Usenet core: yEnc, NZB, NNTP, pool, scheduler, cache, mock server, providers setting and UI |
 | M2 | VFS: detection, PAR2 names, offset map, RAR, split, reader, health check |
 | M3 | Remux: indexes, playlists, fMP4 writer, audio and subtitle tracks, session lifecycle |
-| M4 | Player: Play button, watch page, controls, codec check, progress, errors |
+| M4 | Player: watch page, controls, codec check, progress, errors |
 | M5 | Hardening: fuzz, resource limits, security review, e2e, rollout behind a feature flag |
 | v1.1 | Pure-Rust AC3 (done, §21), E-AC3, DTS-core decoders with FLAC output |
 
@@ -221,21 +224,14 @@ the reference for client, pool and scheduler tests, and later for the end-to-end
   (AAD `usenet_provider:<id>:password`) and is never returned by the API.
 - API (admin only, session or API key like the other settings): `GET/POST /api/v1/usenet/providers`,
   `PATCH/DELETE /api/v1/usenet/providers/{id}`, `POST …/{id}/test` (connect, log in, `DATE`, fetch
-  nothing; reports login time and round trip). `GET /api/v1/usenet/guide` returns the connection
-  guide of §3 with the configured numbers.
+  nothing; reports login time and round trip).
 - Shapes. A provider is `{id, name, host, port, username, has_password, max_connections,
   pipeline_depth, priority (0 primary, 1 backup), enabled, has_ca, created_at, updated_at}`; the
   password and the CA text are accepted on write only (`password`, `ca_pem`; on PATCH an absent
   `password` keeps the stored one and `ca_pem: null` removes the CA). Names are unique (409
   `name_taken`). `POST …/test` answers `{ok, login_ms, round_trip_ms, message}`: errors are
   mapped to a short generic message (could not connect, certificate not trusted, login refused,
-  no answer), the detail goes to the log, never the password. `GET /guide` answers
-  `{providers: [{id,name,priority,max_connections}] (enabled ones), total_connections (enabled
-  primaries), backup_connections, mbps_per_connection, tiers: [{name, mbit_min, mbit_max,
-  connections_min, connections_max, streams}], warning}`; `mbps` is an optional query parameter
-  (0.1–50 MB/s, default 0.75, a typical single-connection rate; the Test button reports a real
-  one later), connections per tier are `ceil(1.5 × Mbit/s ÷ (mbps × 8)) + 2` at the tier's low and
-  high bit rate, and `streams` is `floor(total_connections / connections_max)`. Changing the host,
+  no answer), the detail goes to the log, never the password. Changing the host,
   port or user name of a provider needs the password again (400 `password_required`), so a stored
   password never follows the account to another server.
 - Validation: name 1–64 chars; host a DNS name or IP, no scheme or path; port 1–65535; username and
@@ -308,6 +304,8 @@ not the names); split files (names as the fallback order). PAR2 packets (file de
 real file names, and the 16 KiB hash of each file, so obfuscated posts can be matched and ordered.
 
 ### 7.5 Health check
+
+The copy on this server is what is checked (§46): no provider is asked and no speed is measured.
 
 Before playback: `STAT` the first and last article of every selected file and a sample of ≈2 % of
 the rest (at least 8, at most 200 per file), then a throughput probe (fetch 4 consecutive
@@ -471,8 +469,7 @@ profile 7 is out of scope.
 - State machine: `fetching_nzb → probing → checking → opening → ready`, or `failed(reason)`. The
   reason is a short fixed code (`nzb_unreachable`, `no_media`, `unsupported`, `incomplete`,
   `not_seekable`, `no_video`, `too_slow`) plus a user text; internal detail goes to the log only.
-- `POST` is idempotent per (user, indexer, release token): a second call returns the running
-  session. Limits: one session per user, three in total (settings later); a new one past the
+- `POST` is idempotent per (user, library entry): a second call returns the running session. Limits: one session per user, three in total (settings later); a new one past the
   limit is refused with 429 and the reason.
 - A session owns the release (`vfs::release`), the health result, the `remux::segmenter::Stream`,
   a small LRU of built segments (64 MiB), counters (segments served, stalls, gaps) and
@@ -535,6 +532,8 @@ played). Per segment, the text costs nothing extra:
 
 ## 11. Health check in detail (`vfs::health`, written before the code)
 
+Since §46 the articles are looked up in the copy on this server, and the throughput probe is gone.
+
 Runs once, before playback starts (§7.5). Input: one target per media-bearing file (its name and
 `FileLayout`; the caller builds them from the `ArticleFile`s of the release), the `Fetcher`.
 
@@ -554,9 +553,8 @@ Runs once, before playback starts (§7.5). Input: one target per media-bearing f
 
 ## 12. The player (`web/src/pages/watch`, written before the code)
 
-Route `/watch/:id`. The Play button on a Usenet search result posts `{indexer, token}` to
-`POST /api/v1/stream` and navigates here with the session id; a 400 or 429 is shown on the result
-row and nothing navigates.
+Routes `/watch/library/:entry`, which starts or joins the stream of a library entry (§29), and `/watch/:id`.
+For an entry that is not on this server the page says so and offers the download.
 
 ### 12.1 States
 
@@ -619,7 +617,7 @@ What predatarr adds, as children of the skin so that it also shows in full scree
   (visible with the controls) opens a menu of the tracks (language, codec, channels). Choosing one
   loads the other playlist **at the current time**; the player keeps the paused/playing state, the
   playback speed and the chosen caption track (matched by language and name) across the switch.
-- **"Waiting for Usenet…"** over the picture while the video is stalled waiting for data.
+- **"Loading from this server…"** over the picture while the video is stalled waiting for data.
 - **Position.** The position is saved every 5 s under the stream's `resume_key` (§12.5) and the chosen
   resume position is applied as the engine's start position.
 - **No blur over the film.** The skin's `backdrop-filter` is switched off through its variables and
@@ -651,16 +649,10 @@ Known cost: the skin's DOM and class names are private, so the audio button is s
 our own CSS module and the public `--media-*` custom properties.
 ### 12.4 Status
 
-- `health.verdict = degraded`: "Some articles are missing from your providers; expect short
-  glitches."
-- `health.slow`: "Your providers download at X MB/s but this film needs about Y MB/s; expect
-  stalls."
+- `health.verdict = degraded`: the copy lacks articles; the page says to expect short glitches.
 - While playing the page keeps polling every 5 s, which also keeps the server's idle reaper away,
   and shows the live gap counters (articles missing or unavailable, bytes zero-filled).
-- A stalled video (`waiting`) shows "Waiting for Usenet…" over the picture. When no provider can serve,
-  the same text says why and when the next try is: not answering (`breaker`, `retry_in_ms`) or, after a
-  "try later" answer, on hold (`hold_ms`). A read waits out such a pause (20 s at most), so the wait is
-  the normal case there and the note is what makes it readable.
+- A stalled video (`waiting`) shows "Loading from this server…" over the picture.
 
 ### 12.5 Leaving and resuming
 
@@ -678,7 +670,7 @@ Every control has a visible label or an `aria-label`; the seek bar is a `role="s
 
 ### 12.8 Recovering from errors (2026-11-09)
 
-A Usenet provider can pause for a minute (breaker, "try later" hold), and a segment the server
+The server can restart or be out of reach for a minute, and a segment it
 cannot build yet answers 502 `segment_failed`. hls.js's default budget (six tries over about half
 a minute, ten seconds to the first byte) ran out long before that; Video.js then showed its error
 dialog and the film stayed stopped until a reload. Now (`web/src/pages/watch/recovery.ts`):
@@ -706,7 +698,7 @@ dialog and the film stayed stopped until a reload. Now (`web/src/pages/watch/rec
 
 Tests: `recovery.test.ts` (policy, plan, the recovery against a fake engine) and
 `Player.test.tsx` (wiring through `mediaRef`, the note, the dialog closed while reconnecting).
-Not verified in a real browser against a real provider pause: hls.js's behaviour after
+Not verified in a real browser against a real pause: hls.js's behaviour after
 `startLoad` following a fatal error is taken from its source (1.6.19), not watched.
 
 ### 9.4 Content Security Policy
@@ -729,7 +721,7 @@ fails when the browser reports any violation, so a package update that changes t
 A stream that failed used to leave one line in the log ("NZB has a DOCTYPE") and
 nothing else to look at. The read-only AI API (docs/specs/ai-api.md §5) now shows the whole flow.
 
-Every stream comes from a manual search, so nothing about one may name what was watched: no release
+Every stream is of a release somebody picked, so nothing about one may name what was watched: no release
 title, NZB subject, file name, track name or release link, in the logs or in this API. The player
 gets the name from the normal API, for its owner alone. Errors and health reasons are written
 without names where they are made, so a log line cannot carry one either.
@@ -759,18 +751,13 @@ without names where they are made, so a log line cannot carry one either.
   after fixing a provider or an indexer the same release now starts a fresh session, and a failed
   session does not count toward the limits.
 
-### 12.1 Back to the search (written before the code)
+### 12.1 Back to the search
 
-Stopping a stream used to land on an empty manual search, so the search had to be done again. The
-search page now remembers itself for the browser tab (`sessionStorage`, key
-`predatarr.manual-search.v1`): the form (text, kind, season, episode, chosen indexers and
-categories), the narrowing filter, the sort, how many rows are shown and the last request. On
-return it restores them and **runs the last request again** instead of storing the results: the
-server answers it from its search cache, and the answer carries fresh release tokens (the stored
-ones expire after the link lifetime, so replaying them would make Play fail). Stored data is
-validated field by field and dropped when anything is off; a full or blocked storage just means the
-page forgets, as before. "Stop and go back" and the browser's back button both land on the page as
-it was.
+The search page remembers itself for the browser tab (`sessionStorage`, key `predatarr.manual-search.v1`): the form,
+the filters, the sort, how many rows are shown and the last request. On return it restores them and **runs the last
+request again** instead of storing the results: the server answers it from its search cache with fresh release tokens
+(stored ones expire after the link lifetime). Stored data is validated field by field and dropped when anything is off;
+a full or blocked storage just means the page forgets.
 
 ## 14. More formats, natively (written before the code)
 
@@ -834,7 +821,7 @@ These two cover nearly every video release on Usenet.
 Not done, and why each is harder than a container reader:
 
 - **MPEG-TS / M2TS.** There is no index. An exact VOD playlist needs the time of every keyframe,
-  which means reading the whole file from Usenet. Options: (a) estimate segment durations from the
+  which means reading the whole file. Options: (a) estimate segment durations from the
   first and last PTS and the byte offsets, cut each segment at the first keyframe at or after its
   nominal start (a pure function of the file), accept EXTINF values that are off by up to a GOP,
   and let the player re-sync on the real PTS; (b) a growing index built as playback proceeds
@@ -1295,13 +1282,13 @@ until one works (at most 8 candidates):
 
 1. the NZB's head: `<head><meta type="password">key</meta></head>` (what uploaders' tools write);
 2. `{{key}}` at the end of the release title (the convention of Usenet downloaders), taken from the
-   search result's title when the stream starts;
+   search result's title when the release is added to the library;
 3. nothing else: no guessing, no common-password list, no key typed by hand in this version.
 
 `nzb::Password` carries it: `Debug` prints nothing, the bytes are wiped on drop, at most 256 bytes
-without control characters. It lives in memory for the life of the stream session and is never logged,
-shown on the page or returned by the AI API. It is stored only when the user saves the release to the
-NZB Library, and then sealed (nzb-library.md). The title is stripped of `{{key}}` before the grab is
+without control characters. It is never logged,
+shown on the page or returned by the AI API, and is stored only sealed, with the entry of the
+NZB library (nzb-library.md). The title is stripped of `{{key}}` before the grab is
 written to the request log.
 
 ### 18.2 What is supported
@@ -1351,9 +1338,8 @@ already failed. The page keeps polling meanwhile, or the reaper would take the s
 Ten tries per stream, because each costs a key derivation on the server (up to 2^22 rounds), and one at a time:
 the first takes the NZB, so a second gets 409 until the first has answered. The password is a
 `nzb::Password` like an offered one: `Debug` shows nothing, it is never logged or returned, the AI API
-never sees it, and it is stored only sealed. It counts once it has opened the release: then it goes with the
-NZB if that is saved later, and into the entry if the NZB was saved earlier, so an entry stops asking the
-first time the right password is typed. A wrong guess reaches neither.
+never sees it, and it is stored only sealed. It counts once it has opened the release: then it goes
+into the entry, so an entry stops asking the first time the right password is typed. A wrong guess does not.
 
 ### 18.5.1 Not done
 
@@ -1456,23 +1442,16 @@ marked, so "cannot be streamed" says where it stopped. Once the film can play it
 - `work`: what the current step is doing, `{what, done, total}`. `what` is `files` (first article of
   each file), `volumes` (RAR headers, one read per volume), `password` (a key derivation or a trial,
   no count), `contents` (first bytes of each member of an archive), `articles` (the `STAT` sample),
-  `speed` (the test download, no count), `index` (the container's index, counted in `bytes_read`).
+  `index` (the container's index, counted in `bytes_read`).
   `remembered` says the start used what an earlier one of a saved release learned
-  (docs/specs/nzb-library.md): those steps pass in moments, and the speed shown is the one measured then.
+  (docs/specs/nzb-library.md): those steps pass in moments.
 - `bytes_read`: bytes taken from the media file, so "Reading the video" visibly moves or does not.
 - `quiet_ms`: since anything moved. This is the figure that tells slow from stuck.
 - `nzb`, `file`, `checked`: what is known so far, each set when its step ends, also on a stream that
   later fails.
 - `segments_built`, `segments_failed`, `segments_building`, `last_build_ms`: the first segment is
   where a stream that passed everything can still hang.
-- `on_disk` (2026-12-22): `all`, `part` or `none` of the release's articles (repair files aside) are
-  read from an offline copy on this server (docs/specs/nzb-library.md); absent until the NZB is known.
-  Looked at when the NZB arrives and again when the stream is ready, so a copy removed or finished
-  while the film plays is not noticed. With `all` the page names this server instead of Usenet and
-  leaves out the providers and the download speed, which say nothing about such a stream. The Streams
-  page shows the same per stream.
-- `providers`: per provider the connections in use against the cap and the breaker state. A pool's
-  last error text stays out (users get no error details); the AI API has it.
+- `on_disk` and `providers` are gone (§46): every stream reads from this server.
 
 `file` is `{container, packing, compressed, encrypted, size, posted_files}`: `container` is the kind
 the first bytes showed (`ebml`, `mp4`, `ts`, `avi`, `flv`), `packing` is `file`, `split`, `rar` or
@@ -1485,7 +1464,7 @@ and `bytes_read` from it, and the packing fields in its release summary. The int
 `detail` stays out of the normal API, as before; the page shows the fixed code.
 
 **Polling.** Every 500 ms while preparing, 1 s until the film can play, then 5 s. The answer costs a
-few locks and the provider snapshot, which is what the AI API already reads.
+few locks.
 
 **Rejected.** A server-sent stream of events: polling already runs for the idle reaper, and one more
 answer field is cheaper than a second channel. Counting per-article progress in the fetcher: it is
@@ -1548,7 +1527,7 @@ length is not reached, the browser reports a failed download, and the page says 
 (`StreamInfo.download_stopped`) while it is open. A gap the player hits while a download runs cuts it too:
 the counters are per file, not per reader, and the download would most likely hit the same one. Rejected:
 carrying on and counting (a hole nobody sees), and retrying inside the route (the fetcher has already
-tried every provider). For a release with articles that are really gone, Save NZB hands it to a
+tried every provider). For a release with articles that are really gone, the library's NZB file can go to a
 downloader that can repair it.
 
 **Lifetime.** The download keeps its session alive by touching it per chunk, so a download paused for
@@ -1564,8 +1543,7 @@ Credentials are rechecked between chunks at the event stream's interval with the
 browser can resume through the proxy. Two downloads at a time per session (a resume can overlap its dead
 predecessor), then `429 download_limit`: a download manager's many ranges would compete with the player.
 
-The download and the player share the provider's connections. Nothing holds the download back for the
-player's sake; that is the user's own choice, and a slow film is what the page's stall note is for.
+Nothing holds the download back for the player's sake; that is the user's own choice.
 
 **A file that cannot be streamed** is downloaded from the file list (§22): the failure card has Browse files
 once the release was read, and every row has Download. `GET /stream/{id}/files/{n}/download` shares this
@@ -1680,7 +1658,7 @@ EPUB in the page, and sees every other file listed without being able to open it
 | Actions | `video`: Play. `image`: view. `epub`: read. Every row, `other` too: Download (§20). HEIC and ICO are `other`: no browser but Safari shows the one, none needs the other here. An AVIF starts like an MP4, so a picture is looked for before a video. SVG can carry script, which a browser runs only when the SVG is a page: it is shown in an `<img>` (which runs none and loads nothing) and served with `Content-Disposition: attachment`, so its address opened by hand downloads it. |
 | Cost of listing | Nothing beyond what finding the video cost, plus the first article of the files that §16 skips by name (`.jpg`, `.png`, `.txt`, `.nfo`, …), and only when one of them is opened. Their rows show the size the post states (encoded size, marked as approximate), classified by extension. |
 | Limits | 5 000 rows are sent; more is reported as `truncated` (a release is looked into up to 2 000 files, 200 per 7z archive). A picture larger than 32 MiB is not opened (it is read into memory whole); a book larger than 256 MiB, or 64 MiB inside a compressed archive (which is unpacked from its start to reach the end of the ZIP), is not opened either. One EPUB chapter is read up to 4 MiB inflated, a picture of a book up to 32 MiB. Reading a picture or a part of a book gets 60 s. At most 3 are read at once for the whole server. |
-| Saving | "Save NZB" works in the `browse` phase like on a film: the NZB goes to the library (docs/specs/nzb-library.md) whether or not it holds a video. Opening the entry again starts a stream of it, which reads the release (nothing is remembered for a start without a video) and shows the same list with the same actions; the library's "Watch" opens it like any other entry. |
+| Library | An entry on this server without a video opens the same way: *Watch* starts a stream of it, which reads the release (nothing is remembered for a start without a video) and shows this list. |
 | One stream | Browsing, playing and viewing are all the same session: the per-user limit of one stream is unchanged, and viewing keeps the session alive like polling does. |
 | Privacy | As §13: file names are sent to the owner of the session on `GET /stream/{id}/files` only. They are not logged, not in the request log, not in the history, not in `/ai/streams*`, which gets `browse`: the number of videos, pictures, books and other files, whether the list was cut, and how many pictures and book parts were handed out. Names lose control and direction-changing characters (a name must not make `gnp.exe` read as `exe.png`) and stop at 1 024 characters. |
 
@@ -2124,42 +2102,30 @@ on.
   was at hand); whether a given TV takes FLAC from §21 or HEVC; AirPlay of a link (rather than
   mirroring) from Safari.
 
-## 28. Playing your own NZB (written before the code)
+## 28. Adding your own NZB
 
-An NZB that did not come from a search plays like one that did: a file the person has, text they
-pasted, or an address that serves one.
+An NZB that did not come from a search goes into the NZB library like one that did: a file the person has, text they
+pasted, or an address that serves one. From there it is downloaded to this server and watched.
 
-- **Start:** `POST /api/v1/stream/nzb` takes `{text}` or `{url, proxy?}` (exactly one) and an
-  optional `name`. It starts the same session (`begin`), answers the same `StreamInfo`, and every
-  later route (state, media, save, files, download) is the one a search stream uses. The stream's
-  key is `own:` plus the digest of the text, or `url:` plus the digest of the address, so the same
-  file again joins the running stream. The per-user and total limits apply (§9.2): a second start
-  while one runs answers 429 `stream_limit`, and the page says so.
-- **Text:** up to 16 MiB (`OWN_NZB_BYTES`; the request body, which carries it as JSON with the quotes
-  escaped, may be 24 MiB; larger is 413 before it is read). The GUI reads an uploaded `.nzb` as text
-  in the browser. `nzb::parse` checks it inside the session, off the async threads: a file that is
-  no NZB fails the stream with `bad_nzb` and a fixed text, so the page shows it like any failure.
-- **Address:** https only, no credentials, no whitespace, at most 2048 characters. An address that is
-  a local or link-local literal is refused with 400 before anything is fetched. The fetch is
-  `upstream::download` with the rules of an indexer's release link (`OWN_NZB_RULES`: a body that
-  looks like an NZB, an HTML or JSON answer refused, three redirects at most and only to the same
-  host, each hop re-checked) and **public addresses only**, as for a link from a public indexer: the
-  client's resolver drops local answers, and names that can only be local (`.lan`, `.local`, no dot)
-  are refused. `proxy` names a saved proxy (Settings, Proxies) to fetch through; the proxy then
-  resolves the name. The fetch runs inside the session, so a refusal or a dead address fails the
-  stream with `nzb_unreachable` and a fixed text; the address and the file never reach a log.
-- **Name:** `name` if given, else the first file's name in the NZB, else "Unnamed release". It is the
-  title of the stream and of a library entry.
-- **Save:** the same `POST /stream/{id}/save` (the NZB is sealed in the library as for any stream).
-- **Auth:** the same as the other stream routes (a login or API key; every principal is an admin).
-- **Names:** like a manual search, the text, the address and the names inside never reach a log, the
-  request log or the AI API.
-- **Page:** an "Open an NZB" card on the NZB library page (button, drop target, paste, address) and
-  a drop target on the search page. Dropping on a page that is not one of these does nothing.
-- **Proof:** `tests/stream_api.rs` (`an_nzb_given_as_text_plays_joins_itself_and_can_be_saved`,
-  `an_nzb_start_is_checked_before_anything_is_fetched_or_played`), unit tests in
-  `src/http/routes/stream_own.rs`. Unverified: a fetch from a real host (the existing download tests
-  cover `upstream::download` itself).
+- **Add:** `POST /api/v1/nzb-library/own` takes `{text}` or `{url, proxy?}` (exactly one) and an optional `name`, and
+  answers the entry: 201, or 200 when the library already held this NZB. The page has a *Download it to the server*
+  choice beside it, which starts the copy at once.
+- **Text:** up to 16 MiB (`OWN_NZB_BYTES`; the request body, which carries it as JSON with the quotes escaped, may be
+  24 MiB; larger is 413 before it is read). The GUI reads an uploaded `.nzb` as text in the browser. `nzb::parse`
+  checks it off the async threads; a file that is no NZB is refused with a fixed text.
+- **Address:** https only, no credentials, no whitespace, at most 2048 characters. An address that is a local or
+  link-local literal is refused with 400 before anything is fetched. The fetch is `upstream::download` with the rules
+  of an indexer's release link (`OWN_NZB_RULES`: a body that looks like an NZB, an HTML or JSON answer refused, three
+  redirects at most and only to the same host, each hop re-checked) and **public addresses only**, as for a link from
+  a public indexer: the client's resolver drops local answers, and names that can only be local (`.lan`, `.local`, no
+  dot) are refused. `proxy` names a saved proxy (Settings, Proxies) to fetch through; the proxy then resolves the name.
+  The address and the file never reach a log.
+- **Name:** `name` if given, else the first file's name in the NZB, else "Unnamed release".
+- **Auth:** a login or API key of an administrator.
+- **Page:** *Add your own NZB* on the NZB library page (button, drop target, paste, address) and a drop target on the
+  search page. Dropping on a page that is not one of these does nothing.
+- **Proof:** `tests/stream_api.rs` and the unit tests in `src/http/routes/nzb_add.rs`. Unverified: a fetch from a real
+  host (the existing download tests cover `upstream::download` itself).
 
 ## 29. Surviving a reload
 
@@ -2178,7 +2144,7 @@ The page used to stop its stream the moment it unloaded, so F5 killed a film tha
 - **Restartable addresses:** `/watch/library/:entry` starts (or joins, since the stream's key is the
   entry's digest) the stream of a library entry and then shows it. A bookmark, F5 or an installed
   app's shortcut works; the resume question (§12.5, §24) picks the place up. The library's Watch
-  button is a link to it. A stream from a search has no such address (its link expires), so a reload
+  button is a link to it. A reload
   of `/watch/<id>` within the grace re-attaches, and after it says the stream has ended.
 - **Proof:** session unit tests (`a_page_that_is_gone_…`, `a_stream_kept_for_a_return_…`), the route
   test in `tests/stream_api.rs`, `web/src/pages/watch/WatchPage.test.tsx`.
@@ -2492,7 +2458,7 @@ caps in bytes per second.
 - **Download cap:** a token bucket (`usenet::throttle`, the generic cell rate form, one second of
   burst) in the fetch path: after an article came down and its connection went back to the pool, the
   fetcher waits for its encoded bytes before decoding. It covers everything that goes through the
-  fetcher (streams, library checks, the grab check). Off, it costs one atomic load per article. A
+  fetcher (downloads to this server, library checks, the grab check). Off, it costs one atomic load per article. A
   caller over the cap sleeps; no thread blocks, and no connection is held while it does.
 - **Sending cap:** the same bucket in front of what is sent to players: a segment waits until the cap
   allows its bytes before the response starts (so the average holds, not each packet), and a
@@ -2500,8 +2466,7 @@ caps in bytes per second.
   Over a cast link it applies too.
 - **Proof:** `usenet::throttle` tests (paused time), `usenet::fetch` cap test, `tests/stream_api.rs`
   (`stream_limits_and_caps_are_settings…`), `UsenetCard.test.tsx`. Unverified: a real provider
-  under a cap, whether a low sending cap makes hls.js stall (the page then shows "Waiting for
-  Usenet…" for what is the cap).
+  under a cap, whether a low sending cap makes hls.js stall.
 
 ## 37. Two primary providers at once, and a data quota
 
@@ -2838,36 +2803,14 @@ Not verified: a real GPU (frame times, phones, Intel/AMD/Apple drivers), Firefox
 H.264 film from a provider (the browser test plays a canvas stream), HDR sources, and how Anime4K's
 output compares with mpv's on the same frame.
 
-## 42. Another copy when a release fails (2026-11-09)
+## 42. Another copy of a release
 
-A release that cannot be streamed (missing articles, an archive that will not open, an indexer that
-does not deliver) used to leave only "Back". Now:
-
-- **Copies of one release.** The manual search lists a release found on several indexers once
-  (indexer-proxy.md §8.7, `merge`). Play sends the other copies as `alternates` (at most 4) with
-  `POST /api/v1/stream`; the session fetches them in turn when a file does not arrive or is not an
-  NZB. A copy whose link expired or that is not Usenet is skipped, not refused.
-- **"Try another copy".** The failed view of a stream started from the search offers it.
-  `POST /api/v1/stream/{id}/another` with `{search, row, tried}` looks in that search for another
-  release of the same film or episode: Usenet, with a link, the same `suggest::item_key` (title
-  letters and digits plus `S01E02` or the year), not a row already tried and not a copy of one
-  (same title words). The same resolution comes first, then the newest. Up to 3 candidates are
-  fetched and checked with the grab completeness check (indexer-proxy §5.8, verdicts remembered as
-  there); the first that is not clearly incomplete starts, and only then is the failed stream
-  stopped. Answers: 200 `{stream, row}`; 404 `no_other_copy`, `search_gone` or a gone stream; 400
-  when the name says no film or episode.
-- **The browser** remembers, for the tab only, which search and row each stream came from and the
-  rows tried since (`predatarr.watch.origin.v1` in sessionStorage: ids and numbers, never a name,
-  cleared with the other session traces at sign-out). Streams from the NZB library or an own NZB
-  have no origin and no button.
-- **Names.** The fetches go through the manual grab path (request log without names), the logs
-  carry counts only ("a stream moved to another copy", fetched/incomplete).
-
-Tests: `search_store` (merging), `stream_another` (candidates), `tests/stream_api.rs`
-(`try_another_copy_moves_a_failed_stream_to_another_release_of_the_film`,
-`a_start_falls_back_to_another_indexers_copy_when_the_first_file_is_no_nzb`), web `origin.test.ts`,
-`WatchPage.test.tsx`, `Search.test.tsx`. Not verified against real indexers listing one post under
-slightly different names, or against a real provider.
+- **Copies of one release.** The manual search lists a release found on several indexers once (indexer-proxy.md §8.7,
+  `merge`). *Download to this server* sends the other copies as `alternates` (at most 4) with
+  `POST /api/v1/nzb-library`, which fetches them in turn when a file does not arrive or is not an NZB. A copy whose
+  link expired or that is not Usenet is skipped, not refused.
+- **Another release** of the same film or episode for a saved entry: nzb-library.md, *Replacing an entry*. "Try another
+  copy" in the player went with playing from Usenet (§46).
 
 ## 43. The place and the watched mark per film or episode (2026-11-09)
 
@@ -2899,7 +2842,7 @@ key).
 ## 44. A picture over the seek bar (2026-11-12)
 
 Pointing at the seek bar showed the time and the chapter and no picture, so finding a scene meant
-seeking and waiting, each time for a whole segment from Usenet. Now the skin's thumbnail box shows
+seeking and waiting, each time for a whole segment. Now the skin's thumbnail box shows
 the picture of the moment under the pointer.
 
 ### 44.1 Decisions
@@ -2920,7 +2863,7 @@ the picture of the moment under the pointer.
   drawn (AV1 and VP9 hand theirs out at once, which is why the first probe saw nothing). Taking the
   picture out of the buffer for the next one opens the source again. A decode that fails throws
   its source away, so the next picture starts with a new one.
-- **What it reads from Usenet.** Matroska: the cluster the segment's cue points at (the keyframe is
+- **What it reads.** Matroska: the cluster the segment's cue points at (the keyframe is
   its first video block; up to 8 clusters are read before giving up), not the whole segment. MP4
   and MOV: the one sample. MPEG-TS, AVI and FLV have no index that finds one frame cheaper than the
   segment, so there the segment's video is built and cut to its first frame: the browser still
@@ -3015,6 +2958,9 @@ canvas; how much a keyframe of a real 4K film weighs.
 
 ## 45. How long a viewer waits (2026-12-22)
 
+Measured while films still played straight from Usenet (§46). What it changed in the player and the reading of the
+file still serves playing from this server; what it says of connections serves the download.
+
 Three waits matter: from Play to the first picture, from a seek to the picture there, and the buffer
 running dry. The diagnostics (§13) showed where they came from: a start could spend
 nearly all of its time on RAR volumes; the fetcher downloaded more than twice what was read of the
@@ -3088,7 +3034,7 @@ seek, and a full line gains nothing from more).
 
 ### 45.2 Measured
 
-`examples/stream_perf.rs`: the real session, fetcher, pools and remuxers against the mock news server
+`examples/stream_perf.rs` as it was then (the part that simulated a line to Usenet is gone, `SUMS` and `DECODE` stay): the real session, fetcher, pools and remuxers against the mock news server
 behind a simulated line, segments asked for as hls.js does. Two providers with 20 and 10 connections,
 30 ms away, 2.5 MB/s per connection, 40 MB/s in all; one article takes about 330 ms there, so nothing
 that is not at hand can be quicker. Old and new code one after the other on the same machine,
@@ -3121,3 +3067,27 @@ server with the old page and the new: 1,017 → 413, every file once.
 Not verified: a real provider (its articles' latency, how it takes connections that are closed in the
 first half of an article after a seek), Safari (a preload it does not hand over would be loaded twice),
 a real phone.
+
+## 46. Only from this server (7.0.0)
+
+Playing from Usenet while the articles arrived was the first form of this feature. Several indexers forbid it, so it was
+taken out at the user's wish, everywhere: the browser, the Android app and the API. It is not to come back.
+
+- **What can be opened.** Only an entry of the NZB library whose copy on this server is done
+  (nzb-library.md, *Copies on this server*). `POST /nzb-library/{id}/stream` answers 409 `not_downloaded` for any
+  other. This is checked on the server, so no old client gets around it. The same holds for every way in: the file list,
+  pictures, books, the video download, cast links and player apps all belong to such a stream.
+- **What a stream reads.** The copy and nothing else. The session has no connection to a provider: an article the copy
+  lacks is a gap, not a question to Usenet. Providers, quotas and the download cap play no part in it.
+- **When the copy goes.** Removing the copy or the entry ends its streams (`copy_removed`).
+- **What is gone from the API.** `POST /stream`, `POST /stream/nzb`, `POST /stream/{id}/another`,
+  `POST /stream/{id}/save`, `POST /kept-nzbs/{key}/stream` and `GET /usenet/guide`; `saveable`, `on_disk` and
+  `providers` of `StreamInfo`; the search filter `playable`.
+- **What took their place.** `POST /nzb-library` adds a release of the manual search (`{indexer, token, alternates}`)
+  and `POST /nzb-library/own` an NZB of one's own (§28); `PUT /nzb-library/{id}/offline` downloads it. The button of the
+  search does both.
+- **What stays with Usenet.** Downloading: the copies, the pictures of a release (indexer-proxy.md §8.8), the
+  availability check, the checks of a grab.
+- **Continue watching** lists only what is on this server.
+
+Rejected: playing the part of a copy that has arrived so far. That is streaming with a file in between.

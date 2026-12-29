@@ -8,6 +8,16 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 
 @Serializable
+data class AddFoundIn(
+    val alternates: List<FoundCopy> = emptyList(), val indexer: Long = 0, val token: String = "",
+)
+
+@Serializable
+data class AddOwnIn(
+    val name: String? = null, val proxy: Long? = null, val text: String? = null, val url: String? = null,
+)
+
+@Serializable
 data class AliasIn(
     val title: String = "",
 )
@@ -25,16 +35,6 @@ data class Alternative(
 @Serializable
 data class AlternativeTrace(
     val clauses: List<ClauseTrace> = emptyList(), val result: String = "",
-)
-
-@Serializable
-data class AnotherIn(
-    val row: Long = 0, val search: String = "", val tried: List<Long> = emptyList(),
-)
-
-@Serializable
-data class AnotherOut(
-    val row: Long = 0, val stream: StreamInfo = StreamInfo(),
 )
 
 @Serializable
@@ -713,6 +713,11 @@ data class FormatsOut(
 )
 
 @Serializable
+data class FoundCopy(
+    val indexer: Long = 0, val token: String = "",
+)
+
+@Serializable
 data class GrabCheckOut(
     val checked: Long = 0, val incomplete: Long = 0, val unchecked: Long = 0,
 )
@@ -731,23 +736,6 @@ data class GroupBlockOut(
 @Serializable
 data class GroupHunt(
     val dryRun: Boolean? = null, val instanceId: Long = 0, val season: Long? = null, val seriesArrId: Long = 0,
-)
-
-@Serializable
-data class Guide(
-    val backupConnections: Long = 0, val mbpsPerConnection: Double = 0.0, val providers: List<GuideProvider> = emptyList(),
-    val tiers: List<GuideTier> = emptyList(), val totalConnections: Long = 0, val warning: String = "",
-)
-
-@Serializable
-data class GuideProvider(
-    val id: Long = 0, val maxConnections: Long = 0, val name: String = "", val priority: Long = 0,
-)
-
-@Serializable
-data class GuideTier(
-    val connectionsMax: Long = 0, val connectionsMin: Long = 0, val mbitMax: Long = 0, val mbitMin: Long = 0, val name: String = "",
-    val streams: Long = 0,
 )
 
 @Serializable
@@ -874,9 +862,9 @@ data class IndexerBulkResult(
 data class IndexerIn(
     val accountEndsOn: String? = null, val allowHttp: Boolean? = null, val apiKey: String? = null, val apiPath: String? = null,
     val baseUrl: String = "", val cacheMaxAgeMinutes: Long? = null, val enabled: Boolean? = null, val grabsPerDay: Long? = null,
-    val grabsUnit: String? = null, val identifyAsSonarr: Boolean? = null, val ignoresIds: Boolean? = null, val linkAll: Boolean? = null,
-    val maxConcurrent: Long? = null, val minIntervalMs: Long? = null, val multiLanguages: List<String>? = null, val name: String = "",
-    val priority: Long? = null, val protocol: String = "", val proxyId: Long? = null, val queriesPerDay: Long? = null, val queriesUnit: String? = null,
+    val grabsUnit: String? = null, val ignoresIds: Boolean? = null, val linkAll: Boolean? = null, val maxConcurrent: Long? = null,
+    val minIntervalMs: Long? = null, val multiLanguages: List<String>? = null, val name: String = "", val priority: Long? = null,
+    val protocol: String = "", val proxyId: Long? = null, val queriesPerDay: Long? = null, val queriesUnit: String? = null,
     val rssPrefetchMinutes: Long? = null, val timeoutS: Long? = null, val useReportedLimits: Boolean? = null,
 )
 
@@ -896,13 +884,13 @@ data class IndexerOut(
     val accountEndsOn: String? = null, val allowHttp: Boolean = false, val apiKeySet: Boolean = false, val apiPath: String = "",
     val backoffUntil: Long? = null, val baseUrl: String = "", val cacheMaxAgeMinutes: Long? = null, val caps: CapsOut? = null,
     val capsFetchedAt: Long? = null, val createdAt: Long = 0, val enabled: Boolean = false, val failures: Long = 0, val grabsPerDay: Long? = null,
-    val grabsToday: Long = 0, val grabsUnit: String = "", val grabsUsed: Long = 0, val id: Long = 0, val identifyAsSonarr: Boolean = false,
-    val ignoresIds: Boolean = false, val lastError: String? = null, val lastOkAt: Long? = null, val learnedAt: Long? = null,
-    val learnedQueriesPerDay: Long? = null, val limited: String? = null, val links: List<LinkOut> = emptyList(), val maxConcurrent: Long = 0,
-    val minIntervalMs: Long = 0, val multiLanguages: List<String> = emptyList(), val name: String = "", val priority: Long = 0,
-    val protocol: String = "", val proxyId: Long? = null, val queriesPerDay: Long? = null, val queriesToday: Long = 0, val queriesUnit: String = "",
-    val queriesUsed: Long = 0, val reported: ReportedOut = ReportedOut(), val rssFeeds: Long = 0, val rssPrefetchMinutes: Long? = null,
-    val state: String = "", val timeoutS: Long = 0, val updatedAt: Long = 0, val useReportedLimits: Boolean = false,
+    val grabsToday: Long = 0, val grabsUnit: String = "", val grabsUsed: Long = 0, val id: Long = 0, val ignoresIds: Boolean = false,
+    val lastError: String? = null, val lastOkAt: Long? = null, val learnedAt: Long? = null, val learnedQueriesPerDay: Long? = null,
+    val limited: String? = null, val links: List<LinkOut> = emptyList(), val maxConcurrent: Long = 0, val minIntervalMs: Long = 0,
+    val multiLanguages: List<String> = emptyList(), val name: String = "", val priority: Long = 0, val protocol: String = "",
+    val proxyId: Long? = null, val queriesPerDay: Long? = null, val queriesToday: Long = 0, val queriesUnit: String = "", val queriesUsed: Long = 0,
+    val reported: ReportedOut = ReportedOut(), val rssFeeds: Long = 0, val rssPrefetchMinutes: Long? = null, val state: String = "",
+    val timeoutS: Long = 0, val updatedAt: Long = 0, val useReportedLimits: Boolean = false,
 )
 
 @Serializable
@@ -935,8 +923,8 @@ data class IndexerStatsOut(
 
 @Serializable
 data class IndexerTest(
-    val allowHttp: Boolean? = null, val apiKey: String? = null, val apiPath: String? = null, val baseUrl: String = "",
-    val identifyAsSonarr: Boolean? = null, val indexerId: Long? = null, val proxyId: Long? = null, val timeoutS: Long? = null,
+    val allowHttp: Boolean? = null, val apiKey: String? = null, val apiPath: String? = null, val baseUrl: String = "", val indexerId: Long? = null,
+    val proxyId: Long? = null, val timeoutS: Long? = null,
 )
 
 @Serializable
@@ -1690,9 +1678,8 @@ data class ReleasesQuery(
     val audio: String? = null, val category: String? = null, val codec: String? = null, val dir: String? = null, val freeleech: Boolean? = null,
     val group: String? = null, val hdr: String? = null, val indexer: String? = null, val language: String? = null, val limit: Long? = null,
     val maxAge: Long? = null, val maxDownloadFactor: Double? = null, val maxSize: Long? = null, val merge: Boolean? = null, val minGrabs: Long? = null,
-    val minSeeders: Long? = null, val minSize: Long? = null, val offset: Long? = null, val password: String? = null, val playable: Boolean? = null,
-    val protocol: String? = null, val q: String? = null, val resolution: String? = null, val sort: String? = null, val source: String? = null,
-    val tag: String? = null,
+    val minSeeders: Long? = null, val minSize: Long? = null, val offset: Long? = null, val password: String? = null, val protocol: String? = null,
+    val q: String? = null, val resolution: String? = null, val sort: String? = null, val source: String? = null, val tag: String? = null,
 )
 
 @Serializable
@@ -1990,21 +1977,6 @@ data class SourcesOut(
 )
 
 @Serializable
-data class StartCopy(
-    val indexer: Long = 0, val token: String = "",
-)
-
-@Serializable
-data class StartIn(
-    val alternates: List<StartCopy> = emptyList(), val indexer: Long = 0, val token: String = "",
-)
-
-@Serializable
-data class StartNzbIn(
-    val name: String? = null, val proxy: Long? = null, val text: String? = null, val url: String? = null,
-)
-
-@Serializable
 data class StatDay(
     val ambiguous: Long = 0, val day: Long = 0, val expanded: Long = 0, val extraQueries: Long = 0, val instanceId: Long = 0, val renamed: Long = 0,
     val wouldRename: Long = 0,
@@ -2065,7 +2037,7 @@ data class StreamChapter(
 
 @Serializable
 data class StreamChecked(
-    val mbps: Double = 0.0, val missing: Long = 0, val sampled: Long = 0, val verdict: String = "",
+    val missing: Long = 0, val sampled: Long = 0, val verdict: String = "",
 )
 
 @Serializable
@@ -2092,15 +2064,14 @@ data class StreamFiles(
 
 @Serializable
 data class StreamHealth(
-    val bitrateMbps: Double = 0.0, val mbps: Double = 0.0, val missing: Long = 0, val sampled: Long = 0, val slow: Boolean = false,
-    val verdict: String = "",
+    val bitrateMbps: Double = 0.0, val missing: Long = 0, val sampled: Long = 0, val verdict: String = "",
 )
 
 @Serializable
 data class StreamInfo(
     val browsable: Boolean = false, val downloadStopped: Boolean = false, val failure: StreamFailure? = null, val fileName: String? = null,
     val id: String = "", val libraryId: Long? = null, val libraryPoster: Boolean = false, val notice: StreamFailure? = null, val phase: String = "",
-    val progress: StreamProgress = StreamProgress(), val ready: StreamReady? = null, val saveable: Boolean = false, val unlockable: Boolean = false,
+    val progress: StreamProgress = StreamProgress(), val ready: StreamReady? = null, val unlockable: Boolean = false,
 )
 
 @Serializable
@@ -2115,16 +2086,9 @@ data class StreamPassword(
 
 @Serializable
 data class StreamProgress(
-    val articlesInFlight: Long = 0, val bytesRead: Long = 0, val checked: StreamChecked? = null, val elapsedMs: Long = 0, val file: StreamFile? = null,
-    val lastBuildMs: Long = 0, val nzb: StreamNzb? = null, val onDisk: String? = null, val providers: List<StreamProvider> = emptyList(),
-    val quietMs: Long = 0, val remembered: Boolean = false, val segmentsBuilding: Long = 0, val segmentsBuilt: Long = 0, val segmentsFailed: Long = 0,
-    val timeline: List<StreamStep> = emptyList(), val work: StreamWork? = null,
-)
-
-@Serializable
-data class StreamProvider(
-    val breaker: String = "", val dialsFailed: Long = 0, val holdMs: Long? = null, val inUse: Long = 0, val maxConnections: Long = 0,
-    val name: String = "", val retryInMs: Long? = null,
+    val bytesRead: Long = 0, val checked: StreamChecked? = null, val elapsedMs: Long = 0, val file: StreamFile? = null, val lastBuildMs: Long = 0,
+    val nzb: StreamNzb? = null, val quietMs: Long = 0, val remembered: Boolean = false, val segmentsBuilding: Long = 0, val segmentsBuilt: Long = 0,
+    val segmentsFailed: Long = 0, val timeline: List<StreamStep> = emptyList(), val work: StreamWork? = null,
 )
 
 @Serializable
@@ -2140,8 +2104,8 @@ data class StreamReady(
 @Serializable
 data class StreamRow(
     val bytesRead: Long = 0, val createdAt: Long = 0, val endedAt: Long? = null, val endedBy: String? = null, val failureCode: String? = null,
-    val failureMessage: String? = null, val health: String? = null, val id: String = "", val mine: Boolean = false, val onDisk: String? = null,
-    val packing: String? = null, val phase: String = "",
+    val failureMessage: String? = null, val health: String? = null, val id: String = "", val mine: Boolean = false, val packing: String? = null,
+    val phase: String = "",
 )
 
 @Serializable

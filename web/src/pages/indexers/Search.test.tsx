@@ -267,7 +267,6 @@ describe("the search model", () => {
         minSeeders: "3",
         minGrabs: "x",
         password: "no",
-        playable: true,
       },
     });
     expect(q).toEqual({
@@ -283,7 +282,6 @@ describe("the search model", () => {
       max_age: 7,
       min_seeders: 3,
       password: "no",
-      playable: true,
       merge: true,
     });
   });
@@ -303,15 +301,10 @@ describe("the search model", () => {
       ...DEFAULT_VIEW,
       text: "x",
       offset: 50,
-      filters: { ...EMPTY_FILTERS, resolution: ["1080", "720"], playable: true },
+      filters: { ...EMPTY_FILTERS, resolution: ["1080", "720"] },
     };
     const chips = filterChips(view, facets());
-    expect(chips.map((c) => c.label)).toEqual([
-      "Text: x",
-      "Resolution: 1080p",
-      "Resolution: 720p",
-      "Playable only",
-    ]);
+    expect(chips.map((c) => c.label)).toEqual(["Text: x", "Resolution: 1080p", "Resolution: 720p"]);
     const without = chips[1]?.remove(view);
     expect(without?.filters.resolution).toEqual(["720"]);
     expect(without?.offset).toBe(0);
@@ -737,7 +730,7 @@ describe("searching and filtering the results", () => {
     expect(within(filtersPanel()).queryByRole("textbox", { name: "Seeders at least" })).toBeNull();
   });
 
-  it("sends size, age, seeders, grabs, password and playable filters", async () => {
+  it("sends size, age, seeders, grabs and password filters", async () => {
     const { api } = serve({ status: withTorrents });
     await startSearch();
     const panel = within(filtersPanel());
@@ -775,14 +768,12 @@ describe("searching and filtering the results", () => {
     fireEvent.change(panel.getByRole("combobox", { name: "Password protected" }), {
       target: { value: "no" },
     });
-    fireEvent.click(panel.getByRole("checkbox", { name: /Playable only/ }));
     await waitFor(() =>
       expect(lastParams(api)).toMatchObject({
         max_age: "7",
         min_seeders: "5",
         min_grabs: "2",
         password: "no",
-        playable: "true",
       }),
     );
     const chips = screen.getByRole("list", { name: "Active filters" }).textContent ?? "";
@@ -793,7 +784,6 @@ describe("searching and filtering the results", () => {
       "Seeders ≥ 5",
       "Downloads ≥ 2",
       "Not password protected",
-      "Playable only",
     ]) {
       expect(chips).toContain(part);
     }

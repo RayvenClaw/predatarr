@@ -1162,7 +1162,7 @@ async fn write_findings_in(
     }
     bulk.commit().await?;
     let mut tx = super::begin_write(db).await?;
-    super::outcomes::sync_outcomes(&mut tx, instance_id, now, cause).await?;
+    super::outcomes::sync_outcomes(&mut tx, instance_id, scope, now, cause).await?;
     tx.commit().await
 }
 

@@ -293,6 +293,9 @@
 
 .dot {
   grid-area: dot;
+  /* Beside the label's first line, also when it has two. */
+  align-self: start;
+  margin-top: calc((var(--fs-sm) * 1.5 - 0.55rem) / 2);
   margin-right: 0.4rem;
   width: 0.55rem;
   height: 0.55rem;
