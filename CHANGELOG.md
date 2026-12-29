@@ -28,6 +28,9 @@ All notable changes are listed here, newest first. The format follows
   attempt ([spec](docs/specs/bazarr.md)).
 - In the Android app, *Start it again* and *Try again* in the player left most buttons of the app greyed out until it was
   restarted, and a restarted stream began at the start of the film.
+- Text, buttons and lines that did not line up, in the browser and in the Android app: tables start where their card's
+  title does, buttons are level with the titles and rows they belong to, an activity's time stays beside its instance on
+  a phone, and in the app all pages have the same margins and dividers start where the words do.
 
 ## [6.7.0] - 2026-12-28
 

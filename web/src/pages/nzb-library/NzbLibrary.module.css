@@ -104,14 +104,15 @@
 td.pickCell.pickCell {
   width: 1%;
   padding: 0;
-  vertical-align: middle;
+  vertical-align: top;
 }
 
 .pickBox {
   display: grid;
   place-items: center;
   min-width: 2.5rem;
-  min-height: 2.5rem;
+  /* Level with the row's buttons and the name's first line. */
+  min-height: calc(var(--control-h-sm) + 2 * var(--cell-y));
   cursor: pointer;
 }
 
@@ -607,6 +608,16 @@ span.toggle {
     display: none;
   }
 
+  /* The boxes, of the rows and of the line over them, start where the buttons do. */
+  .pickBox {
+    justify-items: start;
+    min-width: 2rem;
+  }
+
+  .bar {
+    padding-left: var(--sp-3);
+  }
+
   .list,
   .list tbody,
   .list tr,
@@ -645,6 +656,7 @@ span.toggle {
   .list tbody td.actions {
     grid-column: 1 / -1;
     width: auto;
+    padding-inline: 0;
   }
 
   .actionButtons {

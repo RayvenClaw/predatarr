@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { Alert, buttonClass, Card, Chip, RelTime, ui } from "../../components/ui";
+import { Alert, buttonClass, Card, Chip, cx, RelTime, ui } from "../../components/ui";
 import { formatCount } from "../../lib/format";
 import { VIEWS, type ViewKey } from "../discovery/model";
 import { useDiscoveryStatus, useRules } from "../discovery/queries";
@@ -137,7 +137,7 @@ export function DiscoveryCard({ className }: { className?: string }) {
               Review shows
             </Link>
           )}
-          <Link className={buttonClass("ghost", "sm")} to="/discovery">
+          <Link className={cx(buttonClass("ghost", "sm"), ui.ghostEnd)} to="/discovery">
             Rules and settings <span aria-hidden="true">→</span>
           </Link>
         </div>

@@ -63,7 +63,8 @@
 .head {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  /* The name and the buttons' words on one line. */
+  align-items: baseline;
   justify-content: space-between;
   gap: var(--sp-2) var(--sp-3);
 }
@@ -186,6 +187,11 @@
   display: flex;
   align-items: center;
   gap: var(--sp-2);
+}
+
+/* The row takes its line from the name, not from the lower edge of the box. */
+.pick > :not(input) {
+  align-self: baseline;
 }
 
 /* The box starts at the edge the lines under it start at, not the browser's 4px in. */

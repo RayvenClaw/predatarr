@@ -54,7 +54,8 @@ full-page capture drops the touch emulation and showed a mouse's control sizes.
 `align.audit.ts` measures what has to be level or in view: a table row's text against its buttons, the
 headings of Findings, the sidebar's connection icon, the chosen tab's line, the NZB library's buttons
 from 768 to 1100 px, Export on every target, the dashboard's and Why stuck's counts, the request
-log's filters, a dialog's ✕ and an activity row on a touch screen.
+log's filters, a dialog's and the finding drawer's ✕, a table's first words under its card's
+title, and an activity row on a touch screen.
 
 `fit.audit.ts` looks between the widths the others use: every page at nine widths from 320 to 2560 px, its
 folded sections open, with the clock set so that times are at their longest ("59 minutes ago"). It fails
