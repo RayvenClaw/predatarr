@@ -17,6 +17,7 @@ use crate::db::hunts::{self as hdb, Candidate, hunt_state};
 use crate::db::library::{self as db, InstanceRow};
 use crate::db::outcomes;
 use crate::db::probes;
+use crate::notify;
 use crate::rules::{FileEvidence, kinds};
 use crate::settings::{InstanceSettings, Order, SubtitleFix};
 
@@ -391,6 +392,7 @@ pub async fn track(
                 hdb::set_resolved(&deps.db, item, now).await?;
                 touched_hunts.extend(outcomes::finish_grab(&deps.db, item, "fixed", now).await?);
                 outcomes::label_fix(&deps.db, &[item], "hunt", now).await?;
+                notify::raise(notify::Event::new(notify::Kind::ItemsFixed).instance(inst.id));
                 report.resolved += 1;
             }
             _ => {
@@ -410,6 +412,7 @@ pub async fn track(
             if hunt_state == hdb::state::COOLDOWN {
                 hdb::set_resolved(&deps.db, item, now).await?;
             }
+            notify::raise(notify::Event::new(notify::Kind::ItemsFixed).instance(inst.id));
             report.resolved += 1;
         } else {
             touched_hunts.extend(outcomes::settle_unverified_no_fix(&deps.db, item, now).await?);

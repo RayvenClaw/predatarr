@@ -8,7 +8,7 @@ never shown again. [Usenet providers](streaming.md#set-it-up) are there too.
 predatarr sends word to [ntfy](https://ntfy.sh), a webhook or by email. Each channel picks its own events, and none
 is on by default. Among them: a proposal waits on Downloads, announced titles wait for approval, an item used up its
 attempts, a snapshot failed, the disk is nearly full, an instance or indexer refused its key, a sign-in was locked, a
-certificate or a paid account runs out.
+certificate or a paid account runs out, and, as good news, items now meet their target.
 
 - A message holds fixed text, counts and the instance's own name. It never names a release, title, provider, user
   or address, because it leaves your network.

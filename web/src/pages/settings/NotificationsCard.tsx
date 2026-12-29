@@ -40,6 +40,7 @@ const RECIPIENTS_MAX = 10;
 /** Every event, in the order the dialog lists them, with what it means. */
 export const EVENTS: { kind: Kind; label: string }[] = [
   { kind: "items_exhausted", label: "Items used every search attempt" },
+  { kind: "items_fixed", label: "Items now meet their target after a hunt or a Bazarr search" },
   { kind: "queue_action", label: "Queue automation proposed or took an import or removal" },
   { kind: "usenet_paused", label: "A Usenet provider was paused after repeated failures" },
   { kind: "usenet_back", label: "A paused Usenet provider answers again" },
