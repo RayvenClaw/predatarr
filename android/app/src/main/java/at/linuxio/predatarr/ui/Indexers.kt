@@ -153,11 +153,11 @@ private data class Draft(val set: IndexerIn, val key: String = "", val proxy: Lo
 
 private fun IndexerOut.draft() = Draft(
     IndexerIn(
-        allowHttp = allowHttp, apiPath = apiPath, baseUrl = baseUrl, cacheMaxAgeMinutes = cacheMaxAgeMinutes, enabled = enabled, grabsPerDay = grabsPerDay, grabsUnit = grabsUnit, identifyAsSonarr = identifyAsSonarr, ignoresIds = ignoresIds, maxConcurrent = maxConcurrent,
+        allowHttp = allowHttp, apiPath = apiPath, baseUrl = baseUrl, cacheMaxAgeMinutes = cacheMaxAgeMinutes, enabled = enabled, grabsPerDay = grabsPerDay, grabsUnit = grabsUnit, ignoresIds = ignoresIds, maxConcurrent = maxConcurrent,
         minIntervalMs = minIntervalMs, multiLanguages = multiLanguages, name = name, priority = priority, protocol = protocol, queriesPerDay = queriesPerDay, queriesUnit = queriesUnit, rssPrefetchMinutes = rssPrefetchMinutes, timeoutS = timeoutS, useReportedLimits = useReportedLimits,
     ), proxy = proxyId ?: 0, end = accountEndsOn.orEmpty(),
 )
-private val fresh = Draft(IndexerIn(allowHttp = false, apiPath = "/api", baseUrl = "", enabled = true, grabsUnit = "day", identifyAsSonarr = false, ignoresIds = false, linkAll = false, maxConcurrent = 2, minIntervalMs = 0, multiLanguages = emptyList(), name = "", priority = 25, protocol = "usenet", queriesUnit = "day", timeoutS = 20, useReportedLimits = false))
+private val fresh = Draft(IndexerIn(allowHttp = false, apiPath = "/api", baseUrl = "", enabled = true, grabsUnit = "day", ignoresIds = false, linkAll = false, maxConcurrent = 2, minIntervalMs = 0, multiLanguages = emptyList(), name = "", priority = 25, protocol = "usenet", queriesUnit = "day", timeoutS = 20, useReportedLimits = false))
 
 @Composable
 fun IndexerPage(id: Long?, from: String?) = Column(Modifier.fillMaxSize()) {
@@ -243,7 +243,7 @@ private fun ColumnScope.IndexerForm(ix: IndexerOut?, start: Draft) {
             val stop = badUrl ?: badPath ?: badKey ?: missing
             if (stop != null) { tried = true; shell.say(stop) }
             else shell.run {
-                val body = whole.encodeToJsonElement(IndexerTest.serializer(), IndexerTest(s.allowHttp, draft.key.trim().takeIf { it.isNotEmpty() }, s.apiPath, s.baseUrl.trim(), s.identifyAsSonarr, ix?.id, timeoutS = s.timeoutS)).jsonObject
+                val body = whole.encodeToJsonElement(IndexerTest.serializer(), IndexerTest(s.allowHttp, draft.key.trim().takeIf { it.isNotEmpty() }, s.apiPath, s.baseUrl.trim(), ix?.id, timeoutS = s.timeoutS)).jsonObject
                 result = shell.api.send("POST", "indexers/test", if (otherProxy) JsonObject(body + ("proxy_id" to draft.proxy.orNull())) else body)
                 shell.app.live.bump(Topic.SETUP)
             }
@@ -270,7 +270,6 @@ private fun ColumnScope.IndexerForm(ix: IndexerOut?, start: Draft) {
             NumberField(s.priority, "Priority, 1 to 50", hint = "The shared entry of an instance takes the lowest of its indexers.", least = 1, most = 50) { set(s.copy(priority = it)) }
             Pick("Through a proxy", listOf(0L to "None") + proxies.map { it.id to it.name }, draft.proxy, hint = "Then everything goes through it, or fails: never directly instead.") { draft = draft.copy(proxy = it) }
             Toggle("Search by title, not by ids", s.ignoresIds == true, hint = "For one that says it can search by ids, but answers with other titles.") { set(s.copy(ignoresIds = it)) }
-            Toggle("Call itself Sonarr", s.identifyAsSonarr == true, hint = "For one that lets only Sonarr in. Check its rules first.") { set(s.copy(identifyAsSonarr = it)) }
             LanguagesField("What MULTi means there", s.multiLanguages.orEmpty(), original = true, hint = badMulti ?: "For one whose MULTi releases always have the same languages. Leave it empty for an international one.", none = "Not said", most = 8) { set(s.copy(multiLanguages = it)) }
             Field(draft.end, { draft = draft.copy(end = it.take(10)) }, "The account ends on", placeholder = "2027-01-31", hint = "You are reminded 14 days before.", error = shown(badEnd), typed = Typed.NUMBER, last = true)
         }

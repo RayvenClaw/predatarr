@@ -74,7 +74,6 @@ const EXPORTED: &[(&str, Columns, Columns)] = &[
             ("grabs_unit", "BackupIndexer.grabs_unit"),
             ("use_reported_limits", "BackupIndexer.use_reported_limits"),
             ("account_ends_on", "BackupIndexer.account_ends_on"),
-            ("identify_as_sonarr", "BackupIndexer.identify_as_sonarr"),
             ("multi_languages_json", "BackupIndexer.multi_languages"),
         ],
         &[

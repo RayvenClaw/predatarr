@@ -214,9 +214,6 @@ pub struct BackupIndexer {
     /// The last day the paid account works (`YYYY-MM-DD`). Absent keeps the date set here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_ends_on: Option<String>,
-    /// Whether predatarr names itself Sonarr to it. Absent (older backups) keeps what is set here.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identify_as_sonarr: Option<bool>,
     /// What MULTi in a release name means there. Absent (older backups) keeps what is set here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Vec<String>>)]
@@ -460,7 +457,6 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
             grabs_unit: Some(ix.grabs_unit),
             use_reported_limits: Some(ix.use_reported_limits),
             account_ends_on: ix.account_ends_on.and_then(crate::accounts::format),
-            identify_as_sonarr: Some(ix.identify_as_sonarr),
             multi_languages: Some(crate::indexers::multi::parse(&ix.multi_languages_json)),
             links,
         });

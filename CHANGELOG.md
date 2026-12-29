@@ -32,6 +32,12 @@ All notable changes are listed here, newest first. The format follows
   title does, buttons are level with the titles and rows they belong to, an activity's time stays beside its instance on
   a phone, and in the app all pages have the same margins and dividers start where the words do.
 
+### Removed
+
+- *Identify as Sonarr* on an indexer (in the Android app *Call itself Sonarr*). predatarr names itself to every indexer
+  now, so one that lets only Sonarr in will refuse it. A backup that holds the setting can still be restored
+  ([spec §9.1](docs/specs/indexer-proxy.md)).
+
 ## [6.7.0] - 2026-12-28
 
 ### Added
