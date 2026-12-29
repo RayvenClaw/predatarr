@@ -6,6 +6,8 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [7.0.0] - 2026-12-29
+
 ### Added
 
 - A notification that could not be sent, because the network, the receiver or a VPN was away, is sent again up to four
