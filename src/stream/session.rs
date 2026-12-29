@@ -2252,13 +2252,11 @@ mod tests {
     }
 
     /// The ready stream once the full health check, which runs beside it, has finished.
-    /// `parts` is how many articles its one file has.
-    async fn wait_checked(s: &Session, parts: u32) -> StreamReady {
-        let sample = crate::vfs::health::sample_parts(parts).len();
+    /// Its own job says so: the first look may have asked about as many articles as the full check does.
+    async fn wait_checked(s: &Session) -> StreamReady {
         for _ in 0..1200 {
-            if let Some(r) = s.info().ready
-                && r.health.sampled >= sample
-            {
+            let done = lock(&s.late).as_ref().is_some_and(tokio::task::AbortHandle::is_finished);
+            if done && let Some(r) = s.info().ready {
                 return r;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
@@ -2336,9 +2334,8 @@ mod tests {
     async fn the_next_segment_is_on_its_way_before_the_player_asks() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
-        let parts = nzb.files[0].segments.len() as u32;
         let s = sessions.create("alice", "rel-1", async move { Ok(nzb) }).unwrap();
-        wait_checked(&s, parts).await;
+        wait_checked(&s).await;
         let r = s.ready().unwrap();
         let (off, len) = r.stream.span(1).unwrap();
         s.segment(0, Some(0)).await.unwrap().unwrap();
@@ -2960,10 +2957,9 @@ mod tests {
     async fn health_and_subtitles_are_part_of_a_ready_session() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
-        let parts = nzb.files[0].segments.len() as u32;
         let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
         wait_ready(&s).await;
-        let r = wait_checked(&s, parts).await;
+        let r = wait_checked(&s).await;
         assert_eq!(r.health.verdict, "ok");
         assert!(r.health.sampled >= 8 && r.health.missing == 0, "{:?}", r.health);
         assert!(r.health.bitrate_mbps > 0.0);
@@ -3089,7 +3085,7 @@ mod tests {
         let s = sessions.create("u", "k", async move { Ok(nzb) }).unwrap();
         let first = wait_ready(&s).await;
         assert_eq!(first.phase, "ready", "{:?}", first.failure);
-        let r = wait_checked(&s, parts).await;
+        let r = wait_checked(&s).await;
         assert_eq!(r.health.verdict, "degraded");
         assert_eq!(r.health.missing, hidden.len());
     }
