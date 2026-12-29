@@ -614,12 +614,17 @@ private fun ReleaseCheck(detail: ItemDetail) {
             Muted(text)
             for (rejection in last.rejections.take(4)) Muted("${rejection.reason} (${rejection.count}×)")
             last.best?.let { Fact(if (it.rejected) "Best one, but rejected" else "Best one", it.title); Muted(parts(it.indexer, it.quality, it.languages.joinToString(", "), size(it.size))) }
+            if ((check.takeableUntil ?: 0) > now) Button("Take this release", Modifier.fillMaxWidth(), Icons.Download, enabled = !running) {
+                shell.run {
+                    try { shell.api.order("items/${detail.item.id}/release-check/take"); shell.say("The release was taken. The timeline follows the download.") } finally { shell.app.live.bump(Topic.ITEMS) }
+                }
+            }
             Muted("Checked ${ago(last.checkedAt, now)}${if (last.current) "" else ", out of date"}")
         }
         Button(if (running) "Searching…" else if (check.last != null) "Check again" else "Check", Modifier.fillMaxWidth(), Icons.Search, enabled = !running) {
             shell.run { shell.api.order("items/${detail.item.id}/release-check"); shell.app.live.bump(Topic.ITEMS) }
         }
-        Muted("Counts as one search toward your limits. Nothing is downloaded.")
+        Muted("Counts as one search toward your limits. The check itself downloads nothing.")
     }
 }
 

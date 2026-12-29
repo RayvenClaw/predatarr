@@ -275,7 +275,12 @@ struct Checks {
     failed: HashMap<i64, &'static str>,
     /// Items of a batch waiting for their turn, with their instance.
     queued: HashMap<i64, i64>,
+    /// The release each item's last check found and the *arr would grab, with the time the *arr forgets it.
+    offers: HashMap<i64, (probe::Offer, i64)>,
 }
+
+/// How long taking a release waits for a sync or scan of the instance.
+const TAKE_WAIT: Duration = Duration::from_secs(8);
 
 /// Held while a release check runs against an instance.
 pub struct CheckSlot {
@@ -390,6 +395,46 @@ impl Supervisor {
         self.checks.lock().unwrap_or_else(|e| e.into_inner()).failed.get(&item_id).copied()
     }
 
+    /// Until when the release the item's last check found can be taken.
+    pub fn offered_until(&self, item_id: i64, now: i64) -> Option<i64> {
+        let c = self.checks.lock().unwrap_or_else(|e| e.into_inner());
+        c.offers.get(&item_id).map(|(_, until)| *until).filter(|until| *until > now)
+    }
+
+    /// Have the *arr grab the release the item's last check found (SPEC §6.4). In a task of its own:
+    /// the caller going away must not come between the grab and its record.
+    pub async fn take_release(self: &Arc<Self>, inst: db::InstanceRow, item_id: i64) -> Result<i64, probe::TakeError> {
+        use probe::TakeError;
+        let me = self.clone();
+        let task = tokio::spawn(async move {
+            let lock = me.lock_for(inst.id);
+            let Ok(_guard) = tokio::time::timeout(TAKE_WAIT, lock.lock()).await else {
+                return Err(TakeError::InstanceBusy);
+            };
+            let now = crate::now();
+            // Read under the lock: a second press finds the item busy, or the offer gone.
+            let offer = {
+                let c = me.checks.lock().unwrap_or_else(|e| e.into_inner());
+                c.offers.get(&item_id).filter(|(_, until)| *until > now).map(|(o, _)| o.clone())
+            };
+            let taken = match offer {
+                Some(offer) => probe::take(&me.deps, &inst, item_id, &offer, now).await,
+                None => Err(TakeError::Gone),
+            };
+            // Kept only when the *arr surely did not grab it and may yet.
+            if !matches!(taken, Err(TakeError::Refused | TakeError::Busy)) {
+                me.checks.lock().unwrap_or_else(|e| e.into_inner()).offers.remove(&item_id);
+            }
+            if let Ok(hunt_id) = taken {
+                me.emit(Event::HuntUpdated { instance_id: inst.id, hunt_id });
+                me.send(inst.id, Control::Nudge);
+            }
+            me.emit(Event::ItemsUpdated { instance_id: inst.id });
+            taken
+        });
+        task.await.unwrap_or(Err(TakeError::InstanceBusy))
+    }
+
     /// Run the check in the background (an interactive search can take minutes;
     /// the HTTP request would be cut off), then tell the GUI.
     pub fn spawn_check(self: &Arc<Self>, inst: db::InstanceRow, item: crate::db::items::ItemRow, slot: CheckSlot) {
@@ -427,6 +472,14 @@ impl Supervisor {
                     continue;
                 }
                 let result = probe::check_item(&me.deps, &inst, item, now).await;
+                if let Ok(offer) = &result {
+                    let mut c = me.checks.lock().unwrap_or_else(|e| e.into_inner());
+                    c.offers.retain(|id, (_, until)| *id != item.id && *until > now);
+                    if let Some(offer) = offer {
+                        // From before the *arr was asked, so never later than it forgets.
+                        c.offers.insert(item.id, (offer.clone(), now + probe::OFFER_SECS));
+                    }
+                }
                 if let Err(e) = &result {
                     tracing::warn!(instance = inst.id, error = %e, "release check failed");
                     let code = match e {

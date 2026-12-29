@@ -419,6 +419,7 @@ async fn conclude(
         if status == "ok" {
             hdb::set_resolved(&deps.db, item, now).await?;
             resolved.push(item);
+            crate::notify::raise(crate::notify::Event::new(crate::notify::Kind::ItemsFixed).instance(inst.id));
             fixed += 1;
         } else {
             let (counts, why) = match downloaded.get(&item) {

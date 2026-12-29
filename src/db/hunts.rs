@@ -1205,6 +1205,60 @@ pub async fn mark_dispatched_local(db: &SqlitePool, hunt_id: i64, now: i64) -> R
     Ok(())
 }
 
+/// The hunt a person starts by taking the release a check found (SPEC §6.4).
+pub const TAKE_COMMAND: &str = "ReleaseGrab";
+
+/// Is the item being searched, or a download for it on its way?
+pub async fn is_tracked(db: &SqlitePool, item_id: i64) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM item_hunt WHERE item_id = ? AND state IN ('dispatched', 'searched', 'grabbed'))",
+    )
+    .bind(item_id)
+    .fetch_one(db)
+    .await
+}
+
+/// The *arr grabbed the release a person took for the item, asked for at `asked_at`. A hunt of its own
+/// kind that costs no search unit; the item waits for the grab in the *arr's history like after a search.
+pub async fn record_taken(
+    db: &SqlitePool,
+    instance_id: i64,
+    item_id: i64,
+    asked_at: i64,
+    now: i64,
+) -> Result<i64, sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    let id = sqlx::query(
+        "INSERT INTO hunt (instance_id, command, trigger, item_ids_json, search_units, state, created_at,
+                           dispatched_at, finished_at, outcome_json)
+         VALUES (?, ?, 'manual', ?, 0, 'completed', ?, ?, ?, ?)",
+    )
+    .bind(instance_id)
+    .bind(TAKE_COMMAND)
+    .bind(serde_json::to_string(&[item_id]).unwrap_or_else(|_| "[]".into()))
+    .bind(asked_at)
+    .bind(asked_at)
+    .bind(now)
+    .bind(serde_json::json!({ "items": 1, "still_violating": 1, "grabbed": 1, "imported": 0 }).to_string())
+    .execute(&mut *tx)
+    .await?
+    .last_insert_rowid();
+    sqlx::query(
+        "INSERT INTO item_hunt (item_id, state, hunt_id, dispatched_at, grabbed_at, updated_at)
+         VALUES (?, 'searched', ?, ?, NULL, ?)
+         ON CONFLICT (item_id) DO UPDATE SET state = 'searched', hunt_id = excluded.hunt_id,
+           dispatched_at = excluded.dispatched_at, grabbed_at = NULL, note = NULL, updated_at = excluded.updated_at",
+    )
+    .bind(item_id)
+    .bind(id)
+    .bind(asked_at)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
 /// Shrink a hunt to the items that were really sent; the rest go back to idle.
 pub async fn trim_hunt(db: &SqlitePool, hunt_id: i64, keep: &[i64], now: i64) -> Result<(), sqlx::Error> {
     let mut tx = super::begin_write(db).await?;

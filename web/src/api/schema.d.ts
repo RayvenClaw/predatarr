@@ -2113,6 +2113,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{id}/release-check/take": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Have the *arr grab the best release the item's last release check found: one that fixes the item
+         *     and that the *arr itself accepts. Works for half an hour after the check (`takeable_until`), and
+         *     costs no search.
+         */
+        post: operations["take_release"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{id}/waiver": {
         parameters: {
             query?: never;
@@ -9173,7 +9194,7 @@ export interface components {
          * @description What can be notified about. Each channel picks its own.
          * @enum {string}
          */
-        Kind: "items_exhausted" | "queue_action" | "usenet_paused" | "usenet_back" | "backup_failed" | "login_locked" | "discovery_proposed" | "queue_no_progress" | "integrity_failed" | "disk_low" | "library_rotted" | "instance_paused" | "instance_back" | "indexer_disabled" | "arr_health_gate" | "library_held" | "certificate_expiring" | "download_client_held" | "account_expiring";
+        Kind: "items_exhausted" | "items_fixed" | "queue_action" | "usenet_paused" | "usenet_back" | "backup_failed" | "login_locked" | "discovery_proposed" | "queue_no_progress" | "integrity_failed" | "disk_low" | "library_rotted" | "instance_paused" | "instance_back" | "indexer_disabled" | "arr_health_gate" | "library_held" | "certificate_expiring" | "download_client_held" | "account_expiring";
         KindStatsOut: {
             /** Format: int64 */
             failed: number;
@@ -11217,6 +11238,11 @@ export interface components {
             queued: boolean;
             /** @description A check of this item is running; it can take a minute. */
             running: boolean;
+            /**
+             * Format: int64
+             * @description Until when the best release of the last check can be taken; `None` when it cannot.
+             */
+            takeable_until?: number | null;
         };
         /** @description One picture of a release. */
         ReleaseImage: {
@@ -11307,6 +11333,12 @@ export interface components {
             refuses: components["schemas"]["Tri"];
             /** @description The words of which the title must hold one. */
             required: string[];
+        };
+        ReleaseTaken: {
+            /** Format: int64 */
+            hunt_id: number;
+            /** Format: int64 */
+            item_id: number;
         };
         /**
          * @description The view of `POST /search/{id}/releases` (docs/specs/indexer-proxy.md §8.7). Lists are comma
@@ -19172,6 +19204,51 @@ export interface operations {
                 };
             };
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    take_release: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseTaken"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

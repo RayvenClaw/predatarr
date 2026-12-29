@@ -29,6 +29,8 @@ use crate::secrets::SecretKey;
 pub enum Kind {
     /// Items used every search attempt without a fix.
     ItemsExhausted,
+    /// Items a hunt or Bazarr brought up to their target.
+    ItemsFixed,
     /// Queue automation proposed or took an import or removal.
     QueueAction,
     /// A Usenet provider was paused after repeated failures.
@@ -71,8 +73,9 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 19] = [
+    pub const ALL: [Kind; 20] = [
         Kind::ItemsExhausted,
+        Kind::ItemsFixed,
         Kind::QueueAction,
         Kind::UsenetPaused,
         Kind::UsenetBack,
@@ -96,6 +99,7 @@ impl Kind {
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::ItemsExhausted => "items_exhausted",
+            Kind::ItemsFixed => "items_fixed",
             Kind::QueueAction => "queue_action",
             Kind::UsenetPaused => "usenet_paused",
             Kind::UsenetBack => "usenet_back",
@@ -139,6 +143,7 @@ impl Kind {
     fn page(self) -> &'static str {
         match self {
             Kind::ItemsExhausted => "/findings",
+            Kind::ItemsFixed => "/history",
             Kind::QueueAction | Kind::QueueNoProgress | Kind::DownloadClientHeld => "/downloads",
             Kind::UsenetPaused | Kind::UsenetBack => "/streams",
             Kind::BackupFailed => "/settings/data",
@@ -202,6 +207,10 @@ pub fn message(e: &Event, count: u32, instance: Option<&str>, origin: Option<&st
         Kind::ItemsExhausted => (
             "Items out of search attempts".to_owned(),
             format!("{}{on} used every search attempt without a fix.", plural(count, "item", "items")),
+        ),
+        Kind::ItemsFixed => (
+            "Items fixed".to_owned(),
+            format!("{}{on} now {} the target.", plural(count, "item", "items"), if count == 1 { "meets" } else { "meet" }),
         ),
         Kind::QueueAction => (
             "Downloads handled".to_owned(),
@@ -581,6 +590,9 @@ mod tests {
         assert_eq!((m.event, m.count, m.urgent, m.at), ("items_exhausted", 4, false, 99));
         let one = message(&Event::new(Kind::DiscoveryProposed), 1, None, None, 1);
         assert_eq!((one.body.as_str(), one.link), ("Discovery found 1 title waiting for approval.", None));
+        let fixed = |n| message(&Event::new(Kind::ItemsFixed), n, Some("Sonarr"), None, 1).body;
+        assert_eq!(fixed(1), "1 item on Sonarr now meets the target.");
+        assert_eq!(fixed(3), "3 items on Sonarr now meet the target.");
         let full = message(&Event::new(Kind::BackupFailed).detail("disk_full"), 1, None, None, 1);
         assert!(full.body.contains("disk is full") && full.urgent);
         let tf = message(&Event::new(Kind::LoginLocked).detail("two_factor"), 2, None, None, 1);

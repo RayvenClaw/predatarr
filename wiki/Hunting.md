@@ -37,7 +37,7 @@ When half of a season has the same problem, one search covers the season.
 
 ## Is a fix out there?
 
-**Check for releases** in an item's details asks Radarr or Sonarr what they find and judges it, without downloading.
+**Check for releases** in an item's details asks Radarr or Sonarr what they find and judges it, without downloading. If they accept one that fixes the item, **Take this release** downloads it, for half an hour after the check.
 
 | Answer | Meaning |
 |---|---|

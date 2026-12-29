@@ -343,7 +343,7 @@ private fun ClientForm(c: DownloadClientOut?) {
 // ---- messages ----
 
 private val events = listOf(
-    "items_exhausted" to "Items used every search attempt", "queue_action" to "An import or a removal was proposed or done", "usenet_paused" to "A Usenet provider was paused after repeated failures", "usenet_back" to "A paused Usenet provider answers again",
+    "items_exhausted" to "Items used every search attempt", "items_fixed" to "Items now meet their target after a hunt or a Bazarr search", "queue_action" to "An import or a removal was proposed or done", "usenet_paused" to "A Usenet provider was paused after repeated failures", "usenet_back" to "A paused Usenet provider answers again",
     "backup_failed" to "A scheduled database snapshot failed", "login_locked" to "Sign-in or two-factor codes were locked", "discovery_proposed" to "Discovery found titles to approve", "queue_no_progress" to "A download made no progress for a while",
     "integrity_failed" to "The check of the database found damage", "disk_low" to "Free space on the data volume is low", "library_rotted" to "A saved NZB is partly or wholly gone from Usenet", "instance_paused" to "An instance refused the API key or stopped answering",
     "instance_back" to "An instance answers again", "indexer_disabled" to "An indexer refused the credentials", "arr_health_gate" to "The health of an instance holds automatic searches back", "library_held" to "A sync was not applied, as far fewer items or many files are gone",

@@ -1,0 +1,28 @@
+
+radarr 5.0.3.8127: listed, rejected: True ['English is wanted, but found German']
+  no download client:           500
+  the indexer has lost the NZB: 409
+  a release it never listed:    404
+  guid and indexerId alone:     200
+  the history right after:      [('grabbed', 1, True, False)]
+
+radarr 7.1.2.11103: listed, rejected: False []
+  no download client:           500
+  the indexer has lost the NZB: 409
+  a release it never listed:    404
+  guid and indexerId alone:     200
+  the history right after:      [('grabbed', 1, True, False)]
+
+sonarr 4.0.0.741: listed, rejected: False []
+  no download client:           500
+  the indexer has lost the NZB: 409
+  a release it never listed:    404
+  guid and indexerId alone:     200
+  the history right after:      [('grabbed', 2, True, False)]
+
+sonarr 4.0.20.3014: listed, rejected: False []
+  no download client:           500
+  the indexer has lost the NZB: 409
+  a release it never listed:    404
+  guid and indexerId alone:     200
+  the history right after:      [('grabbed', 2, True, False)]

@@ -11,6 +11,11 @@ All notable changes are listed here, newest first. The format follows
 - A notification that could not be sent, because the network, the receiver or a VPN was away, is sent again up to four
   times within about two and a half hours. Until now it was lost, often the one that told of the outage
   ([spec](docs/specs/notifications.md)).
+- **Take this release**: when *Check for releases* finds one that fixes the item and that Radarr or Sonarr accepts, one
+  press downloads it, without another search. In the browser and in the Android app
+  ([docs](docs/hunting.md#is-a-fix-out-there)).
+- A notification for good news: items that a hunt or Bazarr brought up to their target. Choose it per channel under
+  Settings, Connections ([spec](docs/specs/notifications.md)).
 
 ### Fixed
 
