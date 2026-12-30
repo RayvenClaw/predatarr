@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const MIGRATION: &str = include_str!("../migrations/0147_more_apps.sql");
+const MIGRATION: &str = include_str!("../migrations/0148_more_apps.sql");
 
 /// The migration edits the definition of a table that others refer to: they keep their rows, the
 /// CHECK takes the new kinds and nothing else, and the file stays sound for a new connection.
