@@ -10,7 +10,7 @@ After an update, **What's new** opens once with what changed.
 2. Put the new version into `.env`:
 
    ```sh
-   PREDATARR_IMAGE=ghcr.io/rayvenclaw/predatarr:v7.0.0
+   PREDATARR_IMAGE=ghcr.io/rayvenclaw/predatarr:v7.1.0
    ```
 
 3. Pull and start it:
@@ -24,7 +24,7 @@ After an update, **What's new** opens once with what changed.
 
 | Tag | Follows |
 |---|---|
-| `:v7.0.0` | exactly this version |
+| `:v7.1.0` | exactly this version |
 | `:latest` | the newest release |
 
 ## What happens to the database

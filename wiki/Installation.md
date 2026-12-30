@@ -19,7 +19,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ports:
-      - "${PREDATARR_HOST_IP:-127.0.0.1}:9797:9797"
+      - "${PREDATARR_HOST_IP:-127.1.0.1}:9797:9797"
     env_file:
       - path: .env
         required: false
@@ -40,7 +40,7 @@ volumes:
 `.env`:
 
 ```sh
-PREDATARR_IMAGE=ghcr.io/rayvenclaw/predatarr:v7.0.0
+PREDATARR_IMAGE=ghcr.io/rayvenclaw/predatarr:v7.1.0
 PREDATARR_HOST_IP=192.168.1.20
 PREDATARR_SECRET_KEY=<64-hex-characters>
 PREDATARR_ADMIN_PASSWORD=<choose-a-password>

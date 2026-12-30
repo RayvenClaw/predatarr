@@ -6,6 +6,8 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [7.1.0] - 2026-12-30
+
 ### Added
 
 - **Lidarr, Readarr, Chaptarr and Whisparr (2 and 3)** beside Radarr and Sonarr. predatarr reads their library, shows
