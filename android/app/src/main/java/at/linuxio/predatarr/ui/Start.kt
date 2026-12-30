@@ -41,10 +41,12 @@ import at.linuxio.predatarr.data.gen.ContinueItem
 import at.linuxio.predatarr.data.gen.DiscoveryStatus
 import at.linuxio.predatarr.data.gen.Facets
 import at.linuxio.predatarr.data.gen.SavedView
+import at.linuxio.predatarr.data.gen.Updates
 import at.linuxio.predatarr.data.Instance
 import at.linuxio.predatarr.data.Named
 import at.linuxio.predatarr.data.Pending
 import at.linuxio.predatarr.data.Problem
+import at.linuxio.predatarr.data.Refused
 import at.linuxio.predatarr.data.Shelf
 import at.linuxio.predatarr.data.Stats
 import at.linuxio.predatarr.data.Status
@@ -56,7 +58,7 @@ import java.io.IOException
 private val side = Modifier.padding(horizontal = Sizes.edge)
 
 /** What the start page shows, loaded in one go so that it does not grow piece by piece. */
-class Overview(val instances: List<Instance>, val stats: Map<Long, Stats>, val problems: List<Problem>, val pending: Pending, val upcoming: Int, val latest: List<Title>, val version: String, val views: List<Pair<SavedView, Long>>, val watching: List<ContinueItem>, val steps: List<GuideStep>)
+class Overview(val instances: List<Instance>, val stats: Map<Long, Stats>, val problems: List<Problem>, val pending: Pending, val upcoming: Int, val latest: List<Title>, val version: String, val views: List<Pair<SavedView, Long>>, val watching: List<ContinueItem>, val steps: List<GuideStep>, val update: String?)
 
 @Composable
 fun StartPage() = Column(Modifier.fillMaxSize()) {
@@ -72,6 +74,8 @@ fun StartPage() = Column(Modifier.fillMaxSize()) {
             if (settings.shows(HomePart.LATEST)) get<Shelf>("library", "sort" to "-added", "limit" to 12).items else emptyList(), get<Status>("system/status").version,
             if (!settings.shows(HomePart.VIEWS)) emptyList() else get<List<SavedView>>("views").filter { it.dashboard }.map { it to get<Facets>("items/facets", *FindingsView.of(it.query).asked().toTypedArray()).total },
             if (settings.shows(HomePart.WATCHING)) get("watch/continue") else emptyList(), if (guide) steps() else emptyList(),
+            // a server from before 7.1 does not know the question
+            try { get<Updates>("system/updates").available } catch (e: Refused) { if (e.status == 404) null else throw e },
         )
     }
     // what somebody sees here need not be told any more; what is hidden here still is
@@ -95,6 +99,12 @@ fun StartPage() = Column(Modifier.fillMaxSize()) {
             ).filter { settings.shows(it.third) }.map { (icon, words, page) -> Tool(icon, words.first, words.second) { shell.go(page) } }
             if (shortcuts.isNotEmpty() && settings.shows(HomePart.SHORTCUTS)) Quick(shortcuts, side)
             if (all.problems.isNotEmpty()) ProblemCard(all.problems)
+            // the version met first is no news
+            LaunchedEffect(all.version) { if (settings.newsSeen.isEmpty()) shell.app.store.settings { it.copy(newsSeen = all.version) } }
+            val updated = settings.newsSeen.isNotEmpty() && older(settings.newsSeen, all.version)
+            if (all.update != null || updated) Card(side, 0.dp) {
+                NavRow(if (all.update != null) "Version ${all.update} is available" else "The server was updated to ${all.version}", "See what is new", Icons.Up) { shell.go(Page.SettingsGroup("updates")) }
+            }
             if (all.upcoming > 0) Card(side, 0.dp) {
                 NavRow("Upcoming titles", "${count(all.upcoming, "title")} to review", Icons.Calendar) { shell.go(Page.Upcoming) }
             }

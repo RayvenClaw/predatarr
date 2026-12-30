@@ -44,7 +44,7 @@ internal fun configuration(text: String): JsonObject? {
 
 private val secretKinds = mapOf("instance" to "API key of the instance", "indexer" to "API key of the indexer", "usenet_provider" to "Password of the Usenet provider")
 private val secretFields = mapOf("instance" to "instance_keys", "indexer" to "indexer_keys", "usenet_provider" to "usenet_passwords")
-private val settingNames = mapOf("retention" to "how long records are kept", "snapshot_schedule" to "scheduled snapshots", "stream_settings" to "settings of streams")
+private val settingNames = mapOf("retention" to "how long records are kept", "snapshot_schedule" to "scheduled snapshots", "stream_settings" to "settings of streams", "update_check" to "the check for new versions")
 
 @Composable
 private fun Restore() {

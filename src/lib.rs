@@ -50,6 +50,7 @@ pub mod titles;
 pub mod tls;
 pub mod totp;
 pub mod tty;
+pub mod updates;
 pub mod usenet;
 pub mod users;
 pub mod version;

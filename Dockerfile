@@ -32,6 +32,8 @@ COPY .cargo .cargo
 COPY Cargo.toml Cargo.lock ./
 COPY migrations migrations
 COPY src src
+# Built into the binary for "What's new" (src/updates.rs).
+COPY CHANGELOG.md ./
 COPY docker/licenses.sh docker/licenses.sh
 COPY docker/licenses docker/licenses
 # What this build is, shown in the status page and by `--version` (src/version.rs reads them at compile time).
@@ -47,7 +49,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,target=/src/target,sharing=locked \
     if [ "$(du -sm target | cut -f1)" -gt 6144 ]; then find target -mindepth 1 -delete; fi \
- && find src migrations -type f -exec touch {} + \
+ && find src migrations CHANGELOG.md -type f -exec touch {} + \
  && PREDATARR_VERSION="$VERSION" PREDATARR_COMMIT="$COMMIT" cargo build --release --locked \
  && install -D target/release/predatarr /out/predatarr \
  && sh docker/licenses.sh > /out/third-party.txt \

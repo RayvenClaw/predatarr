@@ -278,6 +278,17 @@ const EXPORTED: &[(&str, Columns, Columns)] = &[
     ),
     ("retention_settings", &[("settings_json", "ConfigBackup.retention")], &[("id", "key")]),
     (
+        "update_check",
+        &[("enabled", "ConfigBackup.update_check")],
+        &[
+            ("id", "key"),
+            ("last_run_at", "state"),
+            ("last_ok_at", "state"),
+            ("last_error", "state"),
+            ("releases_json", "state"),
+        ],
+    ),
+    (
         "backup_schedule",
         &[("settings_json", "ConfigBackup.snapshot_schedule")],
         &[

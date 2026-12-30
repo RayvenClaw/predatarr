@@ -302,6 +302,7 @@ pub struct Extra {
     pub retention: Option<Retention>,
     pub schedule: Option<Schedule>,
     pub stream: Option<BackupStreamSettings>,
+    pub update_check: Option<bool>,
 }
 
 impl Extra {
@@ -482,6 +483,12 @@ pub async fn apply_extra(
                 udb::set_stream_limits(&st.db, &limits).await?;
                 super::stream::apply_limits(st).await?;
             }
+        }
+    }
+    if let Some(on) = extra.update_check {
+        out.settings_restored.push("update_check");
+        if !dry_run {
+            crate::updates::set_enabled(&st.db, on).await?;
         }
     }
     if !dry_run && changed_providers {

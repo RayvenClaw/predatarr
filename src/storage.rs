@@ -252,6 +252,7 @@ const GROUPS: &[Group] = &[
             "arr_webhook",
             "rss_feed",
             "backup_schedule",
+            "update_check",
             "retention_settings",
             "cache_settings",
             "integrity_check",

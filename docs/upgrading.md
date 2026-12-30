@@ -15,6 +15,15 @@ PREDATARR_IMAGE=ghcr.io/OWNER/predatarr:v4.9.0
 `:latest`, so an upgrade is something you decide. The running version is shown in Settings, System,
 Status, and `predatarr --version` prints it.
 
+## Hear of new versions
+
+Switch on **Check for new versions** in Settings, System, Updates. predatarr then asks GitHub once a day which versions are
+out, and an arrow appears beside its name when there is a newer one. It is off by default. GitHub sees your server's
+internet address and the version that asks, nothing else, and predatarr never updates itself. *Check now* asks once.
+
+After an update, **What's new** opens once for each administrator with what changed since the version before. It needs no
+internet, and Settings, System, Updates shows it again.
+
 ## Upgrade
 
 ```sh

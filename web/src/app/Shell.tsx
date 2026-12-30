@@ -20,6 +20,7 @@ import { formatCount } from "../lib/format";
 import { PHONE, useMediaQuery } from "../lib/hooks";
 import { shows, useSavedViews } from "../lib/views";
 import { ConnectionHealth } from "./ConnectionHealth";
+import { UpdateButton, UpdatedNotice } from "./News";
 import { useLogout, type Me } from "./auth";
 import { NAV_SECTIONS, type NavItem, type NavSection } from "./nav";
 import { useNavCounts, type NavCounts } from "./navCounts";
@@ -449,7 +450,10 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
           <p className={s.brand}>
             <Logo />
           </p>
-          <ConnectionHealth compact />
+          <span className={s.brandEnd}>
+            <UpdateButton />
+            <ConnectionHealth compact />
+          </span>
         </div>
         <JumpButton onOpen={openJump} />
         <Nav />
@@ -462,9 +466,12 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
         <p className={s.brand}>
           <Logo />
         </p>
-        <Button variant="ghost" icon aria-label="Go to" onClick={openJump}>
-          <Search className={s.navIcon} size={18} aria-hidden="true" />
-        </Button>
+        <span className={s.brandEnd}>
+          <UpdateButton />
+          <Button variant="ghost" icon aria-label="Go to" onClick={openJump}>
+            <Search className={s.navIcon} size={18} aria-hidden="true" />
+          </Button>
+        </span>
       </header>
       {menuOpen && (
         <Dialog onClose={() => setMenuOpen(false)} className={s.drawer} aria-labelledby={menuTitle}>
@@ -481,6 +488,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
           <UserBox me={me} />
         </Dialog>
       )}
+      <UpdatedNotice />
       <QuickJump open={jumpOpen} onOpenChange={setJumpOpen} />
 
       <main id="main" tabIndex={-1} className={cx(s.main, fill && s.fill)}>

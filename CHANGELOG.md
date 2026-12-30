@@ -12,6 +12,11 @@ All notable changes are listed here, newest first. The format follows
   earlier search ends: the item is searched 6 hours later and, while it is missing, every 2 hours for a day. Until now an
   empty search shortly before could keep it waiting for weeks. On by default, under Settings, Hunting, Retries
   ([docs](docs/hunting.md#when-something-comes-out)).
+- **Check for new versions**: predatarr can ask GitHub once a day whether a newer version is out, and then shows an arrow
+  beside its name. Off by default; switch it on under Settings, System, Updates. It never updates itself
+  ([docs](docs/upgrading.md#hear-of-new-versions)).
+- **What's new**: a window with what changed, which opens once after an update and needs no internet. In the Android app it
+  is under *Settings → Updates* ([spec](docs/specs/updates.md)).
 
 ### Fixed
 

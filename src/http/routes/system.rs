@@ -182,7 +182,7 @@ pub async fn ready(State(st): State<AppState>) -> (StatusCode, Json<Ready>) {
 
 #[derive(Serialize, ToSchema)]
 pub struct JobOut {
-    /// Stable id: `backup`, `retention`, `integrity`, `discovery`, `sync:<instance id>`,
+    /// Stable id: `backup`, `retention`, `integrity`, `discovery`, `updates` (while that check is on), `sync:<instance id>`,
     /// `hunt:<instance id>` or `indexer-sync:<instance id>`.
     pub id: String,
     pub title: &'static str,
@@ -294,6 +294,17 @@ async fn jobs(st: &AppState) -> Result<Vec<JobOut>, ApiError> {
     discovery.next_run_at = st.discover.next_run_at(&settings).await?;
     out.push(discovery);
 
+    let updates = crate::updates::State::load(&st.db).await?;
+    if updates.enabled {
+        let mut check = job("updates", "Check for new versions", None, true);
+        check.last_run_at = updates.last_run_at;
+        check.last_ok = updates.last_run_at.map(|_| updates.last_error.is_none());
+        check.next_run_at = updates.next_run(crate::now());
+        check.last_error = updates.last_error;
+        check.running = st.updates.checking();
+        out.push(check);
+    }
+
     let last = crate::sysmon::last_integrity(&st.db).await?;
     let mut integrity = job("integrity", "Database check", None, true);
     integrity.last_run_at = last.as_ref().map(|i| i.ran_at);
@@ -398,6 +409,17 @@ pub async fn run_job(
                 return Err(ApiError::new(StatusCode::CONFLICT, "disabled", "Discovery is off."));
             }
             st.discover.trigger(crate::discover::service::Control::Run);
+        }
+        "updates" => {
+            if !crate::updates::State::load(&st.db).await?.enabled {
+                return Err(ApiError::new(StatusCode::CONFLICT, "disabled", "The check for new versions is off."));
+            }
+            let updates = st.updates.clone();
+            tokio::spawn(async move {
+                if let Err(e) = updates.check().await {
+                    tracing::warn!(error = %e, "the check for new versions could not use the database");
+                }
+            });
         }
         _ if instance("sync:").is_some() => {
             let n = instance("sync:").unwrap_or_default();

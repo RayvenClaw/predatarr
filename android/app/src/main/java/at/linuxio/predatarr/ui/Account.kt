@@ -59,6 +59,7 @@ private val groups by lazy {
             Part("retention", "How long records are kept", "Logs, statistics and history", Icons.History) { RetentionSettings() },
         )),
         "system" to Group("System", listOf(
+            Part("updates", "Updates", "Look for new versions, and see what is new", Icons.Up) { UpdateSettings() },
             Part("status", "Status", "Version, jobs, the check of the database, and what is logged", Icons.Gauge) { StatusSettings() },
             Part("install", "Certificate", "For other devices that shall trust this server", Icons.Lock) { CertificateSettings() },
             Part("audit", "Audit log", "Sign-ins and changes, by whom", Icons.List) { },

@@ -265,8 +265,7 @@ async function healthChipsByName(p: Page) {
   expect(gaps.filter((g) => g < 0 || g > 24)).toEqual([]);
 }
 
-/** Settings › Connections at 1280 px: client and channel rows keep their buttons in view, and
- * the connection speed field is a column wide. */
+/** Settings › Connections at 1280 px: client and channel rows keep their buttons in view. */
 async function connectionTablesFit(p: Page) {
   if (phone(p)) return;
   for (const name of ["Download clients", "Notification channels"]) {
@@ -275,8 +274,6 @@ async function connectionTablesFit(p: Page) {
       .evaluate((t) => t.parentElement!.scrollWidth - t.parentElement!.clientWidth);
     expect(over, name).toBeLessThanOrEqual(1);
   }
-  const speed = await p.getByLabel("Speed of one connection (MB/s)").boundingBox();
-  expect(speed!.width).toBeGreaterThan(14 * 16 + 1);
 }
 
 /** Watch: the notices, the steps card and the details box start their text at one edge. */

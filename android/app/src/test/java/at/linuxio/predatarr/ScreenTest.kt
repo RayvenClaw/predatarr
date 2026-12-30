@@ -338,6 +338,18 @@ class ScreenTest {
         assertEquals("""{"action":"approve","ids":[501]}""", ordered("POST /discovery/actions"))
     }
 
+    @Test fun `a newer version is told on the start page, and the check is switched off`() {
+        example.other["GET /system/updates"] = Example.json(Example.UPDATES.format("\"6.5.0\""))
+        example.other["GET /system/updates/notes"] = Example.json("""{"available":[{"version":"6.5.0","date":"2026-12-28","url":"https://example.org","notes":"## New\n\n- **A thing** for the *arr"}],"installed":[]}""")
+        example.other["PUT /system/updates"] = Example.json(Example.UPDATES.format("null"))
+        open()
+        tap("Version 6.5.0 is available")
+        see("New in 6.5.0")
+        see("A thing for the *arr")
+        tap("Check for new versions")
+        assertEquals("""{"enabled":false}""", ordered("PUT /system/updates"))
+    }
+
     @Test fun `an instance is paused, and the other pages open`() {
         open()
         go(Page.OneInstance(1))

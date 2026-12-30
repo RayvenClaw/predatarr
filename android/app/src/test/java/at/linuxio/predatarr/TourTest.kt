@@ -48,7 +48,7 @@ class TourTest {
         val pages = listOf(Page.Start) + menu.flatMap { it.second }.map { it.page } + listOf(
             Page.OneItem(1), Page.OneTitle(1), Page.OneInstance(1), Page.Problems, Page.Nzbs(2), Page.OneTarget(1), Page.OneTarget(), Page.OneRule(1), Page.OneRule(), Page.OneIndexer(1), Page.OneIndexer(),
             Page.ArrRequest(1), Page.EditInstance(1), Page.EditInstance(), Page.InstanceSettings(1), Page.InstanceTargets(1), Page.InstanceChecks(1), Page.InstanceLinks(1),
-        ) + listOf("password", "sessions", "usenet", "proxies", "download-clients", "notifications", "media-servers", "users", "api-keys", "ai-keys", "backup", "snapshots", "storage", "retention", "status", "install", "audit").map { Page.SettingsGroup(it) } +
+        ) + listOf("password", "sessions", "usenet", "proxies", "download-clients", "notifications", "media-servers", "users", "api-keys", "ai-keys", "backup", "snapshots", "storage", "retention", "updates", "status", "install", "audit").map { Page.SettingsGroup(it) } +
             listOf("usenet", "proxies", "download-clients", "notifications", "media-servers").flatMap { listOf(Page.Service(it, 1), Page.Service(it)) } + listOf(Page.Alerts, Page.Server, Page.About, Page.HomeParts, Page.PagesShown)
     }
 

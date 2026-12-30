@@ -18,6 +18,9 @@ pub const VERSION: &str = match nonempty(option_env!("PREDATARR_VERSION")) {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+/// Built from a release's tag; any other build has only the version in `Cargo.toml`.
+pub const RELEASED: bool = nonempty(option_env!("PREDATARR_VERSION")).is_some();
+
 /// The commit the image was built from, when the build said.
 pub const COMMIT: Option<&str> = nonempty(option_env!("PREDATARR_COMMIT"));
 

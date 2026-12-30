@@ -278,6 +278,9 @@ pub struct ConfigBackup {
     /// The indexer cache's maximum age.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<BackupCache>,
+    /// Whether the daily check for new versions is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_check: Option<bool>,
     /// Restore only, never exported: the API keys and passwords to create what is missing here.
     #[serde(default, skip_serializing)]
     pub secrets: Option<RestoreSecrets>,
@@ -332,7 +335,7 @@ pub struct RestoreReport {
     /// Channels not set up here: their address is a secret the file does not hold. Add them in
     /// Settings.
     pub notify_channels_skipped: Vec<String>,
-    /// Which of `retention`, `snapshot_schedule` and `stream_settings` were replaced.
+    /// Which of `retention`, `snapshot_schedule`, `stream_settings` and `update_check` were replaced.
     pub settings_restored: Vec<String>,
     /// Client keys whose settings were restored.
     pub clients_restored: Vec<String>,
@@ -516,6 +519,7 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
         download_clients: transfer_settings::export_download_clients(&st).await?,
         title_yield: Some(transfer_settings::export_yield(&st).await?),
         cache: Some(transfer_settings::export_cache(&st).await?),
+        update_check: Some(crate::updates::State::load(&st.db).await?.enabled),
         secrets: None,
     }))
 }
@@ -827,6 +831,7 @@ pub async fn restore_config(
         retention: backup.retention.take(),
         schedule: backup.snapshot_schedule.take(),
         stream: backup.stream_settings.take(),
+        update_check: backup.update_check.take(),
     };
     extra.validate()?;
     if let Some(s) = &extra.stream {
