@@ -5,17 +5,17 @@ package at.linuxio.predatarr.ui
 
 internal enum class Kind { SPAN, WHOLE, SHARE, SWITCH, LANGUAGES, ONE, CLOCK, DAYS, ZONE, OFFSET }
 
-/** One setting. [more] is fine tuning, which is not shown at first; [only] the one kind of instance it does something on. */
+/** One setting. [more] is fine tuning, which is not shown at first; [only] the kinds of instance it does something on, for [fits]. */
 internal class Setting(
     val key: String, val kind: Kind, val label: String, val hint: String = "", val least: Double = 0.0, val most: Double = 0.0,
     /** 0 is let through beside the limits, as it turns the setting off. */
     val zero: Boolean = false, val options: List<Pair<String, String>> = emptyList(), val only: String? = null, val more: Boolean = false,
 )
 
-internal class SettingGroup(val section: String, val title: String, val text: String, val all: List<Setting>)
+internal class SettingGroup(val section: String, val title: String, val text: String, val all: List<Setting>, val only: String? = null)
 
 /** A part of what Predatarr does for an instance. One with a [key] can be switched off as a whole. */
-internal class Section(val id: String, val title: String, val text: String, val key: String? = null, val label: String = "", val on: String = "true", val off: String = "false", val without: String = "")
+internal class Section(val id: String, val title: String, val text: String, val key: String? = null, val label: String = "", val on: String = "true", val off: String = "false", val without: String = "", val only: String? = null)
 
 private const val HOUR = 3600.0
 private const val DAY = 86400.0
@@ -24,10 +24,10 @@ internal val sections = listOf(
     Section("sync", "Library sync", "How Predatarr reads the library. Always on: everything else builds on it."),
     Section("hunting", "Hunting", "Searches the *arr for missing items and upgrades, when, and how often to retry.", "hunting_enabled", "Hunt for missing items and upgrades", "true", "false", "Hunting is off: no searches, rescans or subtitle downloads are sent for this instance, not even manual ones. Syncing and the download queue carry on."),
     Section("queue", "Download manager", "Imports better finished downloads and clears out stuck or useless ones.", "queue_mode", "Manage the download queue", "propose", "off", "The download manager is off: Predatarr does not touch this instance's queue."),
-    Section("titles", "Language titles", "Finds and renames releases named by a title in another language.", "titles_enabled", "Use language titles", "true", "false", "Language titles are off: searches and release names are left alone."),
-    Section("filter", "Release filter", "Drops releases this instance would reject anyway before the proxy answers.", "filter_mode", "Filter releases", "log", "off", "The release filter is off: the proxy passes every release on."),
-    Section("formats", "Language formats", "Adds a custom format for each language your targets want to the *arr, and scores it in the profiles that need it.", "formats_mode", "Manage language formats", "propose", "off", "Language formats are off: Predatarr changes nothing more in the *arr's profiles. What it already wrote stays there; its checks page removes it, and shows what Predatarr would do."),
-    Section("delay", "Delay for the wanted language", "Makes the *arr wait before grabbing an English release for items that want another language; a release that scores that language goes at once.", "delay_mode", "Manage the delay profile", "propose", "off", "The delay profile is off: Predatarr changes nothing more in the *arr's delay profiles. What it already wrote stays there; its checks page takes it back."),
+    Section("titles", "Language titles", "Finds and renames releases named by a title in another language.", "titles_enabled", "Use language titles", "true", "false", "Language titles are off: searches and release names are left alone.", only = "main"),
+    Section("filter", "Release filter", "Drops releases this instance would reject anyway before the proxy answers.", "filter_mode", "Filter releases", "log", "off", "The release filter is off: the proxy passes every release on.", only = "main"),
+    Section("formats", "Language formats", "Adds a custom format for each language your targets want to the *arr, and scores it in the profiles that need it.", "formats_mode", "Manage language formats", "propose", "off", "Language formats are off: Predatarr changes nothing more in the *arr's profiles. What it already wrote stays there; its checks page removes it, and shows what Predatarr would do.", only = "main"),
+    Section("delay", "Delay for the wanted language", "Makes the *arr wait before grabbing an English release for items that want another language; a release that scores that language goes at once.", "delay_mode", "Manage the delay profile", "propose", "off", "The delay profile is off: Predatarr changes nothing more in the *arr's delay profiles. What it already wrote stays there; its checks page takes it back.", only = "main"),
 )
 
 private val deciders = listOf("inherit" to "Like Mode", "propose" to "Propose (you approve)", "auto" to "Automatic")
@@ -53,18 +53,18 @@ internal val settingGroups = listOf(
         Setting("import_gate", Kind.SWITCH, "Pause while the *arr cannot import", "A missing root folder or mount, a wrong remote path mapping or import handling off hold automatic searches back. Off by default: one missing folder of several would stop all hunting.", more = true),
         Setting("client_gate", Kind.SWITCH, "Pause while the download client is paused or full", "Needs a download client linked under Connections.", more = true),
         Setting("order", Kind.ONE, "Search order", "Which items a cycle picks first.", options = listOf("least_recently_searched" to "Least recently searched", "random" to "Random", "newest" to "Newest first", "oldest" to "Oldest first"), more = true),
-        Setting("series_stragglers_first", Kind.SWITCH, "Fix the rest of mostly done series first", "When most of a series already meets its target, its remaining episodes are searched before upgrades of other series.", only = "sonarr", more = true),
+        Setting("series_stragglers_first", Kind.SWITCH, "Fix the rest of mostly done series first", "When most of a series already meets its target, its remaining episodes are searched before upgrades of other series.", only = "seasons", more = true),
         Setting("hunt_by_chance", Kind.SWITCH, "Hunt by chance of success", "Upgrades go in the order past searches worked: first of the season, then the series, then titles with the same target and original language. Starts once 200 searches and 5 fixes are on record.", more = true),
         Setting("long_shot_share", Kind.WHOLE, "Share for long shots (%)", "0 – 100 percent of a day's searches, at least 24 a day, for upgrades less than half as likely as the average. 0 never searches them, 100 sets no limit.", least = 0.0, most = 100.0, more = true),
         Setting("use_release_checks", Kind.SWITCH, "Let release checks steer hunts", "Skip items where a check found nothing the *arr could use, and search items with a downloadable fix first. Checks are made from an item's details.", more = true),
         Setting("release_check_valid_for", Kind.SPAN, "A release check stays valid for", "1 hour – 30 days", least = HOUR, most = 30 * DAY, more = true),
         Setting("hunt_missing", Kind.SWITCH, "Hunt missing files"),
         Setting("hunt_quality", Kind.SWITCH, "Hunt quality upgrades"),
-        Setting("hunt_audio", Kind.SWITCH, "Hunt audio language"),
-        Setting("subtitle_fix", Kind.ONE, "Subtitle-only findings", "Searching re-downloads the whole file, so it is opt-in. Bazarr fetches just the subtitle: connect it under Connections first.", options = listOf("report" to "Report only", "search" to "Search for a new release", "bazarr" to "Download the subtitle with Bazarr")),
-        Setting("bazarr_batch", Kind.WHOLE, "Bazarr requests per cycle", "0 – 50 (0 disables)", least = 0.0, most = 50.0, more = true),
-        Setting("bazarr_daily_cap", Kind.WHOLE, "Bazarr requests per day", "1 – 1,000. Subtitle providers limit downloads per day.", least = 1.0, most = 1000.0, more = true),
-        Setting("bazarr_wait", Kind.SPAN, "Wait for Bazarr up to", "1 minute – 1 hour per request before giving up", least = 60.0, most = HOUR, more = true),
+        Setting("hunt_audio", Kind.SWITCH, "Hunt audio language", only = "video"),
+        Setting("subtitle_fix", Kind.ONE, "Subtitle-only findings", "Searching re-downloads the whole file, so it is opt-in. Bazarr fetches just the subtitle: connect it under Connections first.", options = listOf("report" to "Report only", "search" to "Search for a new release", "bazarr" to "Download the subtitle with Bazarr"), only = "video"),
+        Setting("bazarr_batch", Kind.WHOLE, "Bazarr requests per cycle", "0 – 50 (0 disables)", least = 0.0, most = 50.0, more = true, only = "main"),
+        Setting("bazarr_daily_cap", Kind.WHOLE, "Bazarr requests per day", "1 – 1,000. Subtitle providers limit downloads per day.", least = 1.0, most = 1000.0, more = true, only = "main"),
+        Setting("bazarr_wait", Kind.SPAN, "Wait for Bazarr up to", "1 minute – 1 hour per request before giving up", least = 60.0, most = HOUR, more = true, only = "main"),
     )),
     SettingGroup("hunting", "Schedule", "Keep hunting out of busy hours, or restrict it to a night window. Outside the window Predatarr still syncs and tracks searches that are running, but sends no new automatic searches or rescans; a hunt you start yourself still goes out (the search caps apply).", listOf(
         Setting("window_mode", Kind.ONE, "Hunting window", options = listOf("always" to "Hunt at any time", "only_within" to "Hunt only inside the window", "never_within" to "Quiet hours: never hunt inside the window")),
@@ -78,7 +78,7 @@ internal val settingGroups = listOf(
         Setting("item_cooldown", Kind.SPAN, "Wait after a search", "1 hour – 365 days", least = HOUR, most = 365 * DAY, more = true),
         Setting("cooldown_growth", Kind.SWITCH, "Wait longer after each search that finds nothing", "Each search in a row without a grab doubles the next wait, up to the longest wait below. A grab, an import, a changed file or target, your own hunt or a new release of the title starts over.", more = true),
         Setting("cooldown_max", Kind.SPAN, "Longest wait", "1 – 365 days", least = DAY, most = 365 * DAY, more = true),
-        Setting("release_timing", Kind.SWITCH, "Search again when something comes out", "An episode's air date and a movie's digital or physical release end the wait of an earlier search. Something still missing is then searched every few hours for a while.", more = true),
+        Setting("release_timing", Kind.SWITCH, "Search again when something comes out", "An episode's air date, a movie's digital or physical release and the release date of an album or a book end the wait of an earlier search. Something still missing is then searched every few hours for a while.", more = true),
         Setting("release_wait", Kind.SPAN, "First search after a release", "0 – 7 days after the date, so that releases have time to turn up", least = 0.0, most = 7 * DAY, more = true),
         Setting("release_retry", Kind.SPAN, "Then search again every", "1 – 24 hours, only while the file is missing. Uses the search limits.", least = HOUR, most = DAY, more = true),
         Setting("release_retry_for", Kind.SPAN, "Keep that up for", "0 (one search only) – 14 days, then the usual wait applies", least = 0.0, most = 14 * DAY, more = true),
@@ -86,47 +86,47 @@ internal val settingGroups = listOf(
         Setting("exhausted_retry_after", Kind.SPAN, "Retry given-up items after", "0 (never) – 365 days", least = 0.0, most = 365 * DAY, zero = true, more = true),
         Setting("rearm_on_config_change", Kind.SWITCH, "Try given-up items again when the *arr's setup changes", "A quality profile, custom format, indexer or download client that changed (seen at the next full sync) gives exhausted items and upgrade loops a fresh start. Otherwise the instance page offers it with one tap.", more = true),
         Setting("import_timeout", Kind.SPAN, "Stop waiting for an import after", "1 hour – 30 days", least = HOUR, most = 30 * DAY, more = true),
-        Setting("season_pack_threshold", Kind.SHARE, "Search a whole season from", "0.1 – 1.0 of its episodes, e.g. 0.5 = half", least = 0.1, most = 1.0, only = "sonarr", more = true),
+        Setting("season_pack_threshold", Kind.SHARE, "Search a whole season from", "0.1 – 1.0 of its episodes, e.g. 0.5 = half", least = 0.1, most = 1.0, only = "seasons", more = true),
     )),
     SettingGroup("hunting", "Upgrade loops", "An item the *arr imports again and again without fixing it (the release claims English but brings only a commentary track, a bad parse) is no longer searched for a while. The item says what the imports lacked and where they came from.", listOf(
         Setting("loop_imports", Kind.WHOLE, "Imports without a fix before stopping", "0 (never stop) – 20", least = 0.0, most = 20.0),
         Setting("loop_retry_after", Kind.SPAN, "Search such items again after", "0 (never) – 365 days", least = 0.0, most = 365 * DAY, zero = true),
-        Setting("loop_block_group", Kind.SWITCH, "Leave out the group behind a loop", "After a loop, the proxy drops that group's releases of the same title (movie or series) for the days below. The item says which group, and you can allow it again."),
-        Setting("loop_block_days", Kind.WHOLE, "Leave the group out for", "1 – 365 days", least = 1.0, most = 365.0),
+        Setting("loop_block_group", Kind.SWITCH, "Leave out the group behind a loop", "After a loop, the proxy drops that group's releases of the same title (movie or series) for the days below. The item says which group, and you can allow it again.", only = "main"),
+        Setting("loop_block_days", Kind.WHOLE, "Leave the group out for", "1 – 365 days", least = 1.0, most = 365.0, only = "main"),
     )),
     SettingGroup("hunting", "Audio languages", "Audio in a language nobody released cannot be found, so searching for it spends indexer budget for nothing. Searches and feeds through the proxy show which languages are out there, per season, and one release ends it. This needs the release filter (recording is enough) and language titles with “Also search by these titles”. A title's page in the Library shows what is known and lets you overrule it.", listOf(
         Setting("dub_mode", Kind.ONE, "Audio no release exists for", "“Only warn” shows it on the item and hunts on.", options = listOf("off" to "Hunt everything", "log" to "Only warn on the item", "on" to "Leave it out of the hunt")),
         Setting("dub_checks_per_day", Kind.WHOLE, "Titles looked up per day", "0 (off) – 1,000. For titles no hunt searches, unmonitored ones first. Each one costs queries on every indexer.", least = 0.0, most = 1000.0),
         Setting("dub_search_days", Kind.WHOLE, "Days of searches before a language counts as not there", "1 – 30", least = 1.0, most = 30.0, more = true),
         Setting("dub_retry_after", Kind.SPAN, "Look for such a language again after", "0 (never) – 365 days", least = 0.0, most = 365 * DAY, zero = true, more = true),
-    )),
+    ), only = "main"),
     SettingGroup("queue", "Queue actions", "Import finished downloads the *arr would not, when Predatarr can verify they are better, and clear out stale downloads. Removing a download takes it out of the *arr and, if enabled, out of the download client. Library files are never deleted by Predatarr, but an import replaces the current file the way any upgrade does.", listOf(
         Setting("queue_mode", Kind.ONE, "Mode", "Propose lists what it would do for you to approve; Automatic acts within the daily limit. Each kind can differ, below.", options = listOf("off" to "Off", "propose" to "Propose (you approve each action)", "auto" to "Automatic")),
-        Setting("queue_import", Kind.SWITCH, "Import better downloads", "Only files that fix the target and lose nothing, verified by Predatarr."),
+        Setting("queue_import", Kind.SWITCH, "Import better downloads", "Only files that fix the target and lose nothing, verified by Predatarr.", only = "video"),
         Setting("queue_remove_failed", Kind.SWITCH, "Remove failed downloads"),
         Setting("queue_remove_stalled", Kind.SWITCH, "Remove stalled downloads"),
-        Setting("queue_remove_unimportable", Kind.SWITCH, "Remove downloads that can't be imported", "Finished downloads the *arr won't import and that are provably not better."),
-        Setting("queue_remove_not_upgrade", Kind.SWITCH, "Remove downloads that are no upgrade", "Finished downloads the *arr calls no upgrade (e.g. a lower custom format score) and Predatarr finds no better."),
-        Setting("queue_not_upgrade_trust_arr", Kind.SWITCH, "Trust the *arr on “Not an upgrade”", "Act on its “Not an upgrade for existing file(s)” at once, without waiting or a check of Predatarr's own, and always blocklist the release. Needs “Remove downloads that are no upgrade”.", more = true),
-        Setting("queue_precheck_downloads", Kind.SWITCH, "Check downloads before they finish", "Downloads still in progress that Predatarr finds would be no upgrade are removed and blocklisted, so the data isn't fetched for nothing.", more = true),
+        Setting("queue_remove_unimportable", Kind.SWITCH, "Remove downloads that can't be imported", "Finished downloads the *arr won't import and that are provably not better.", only = "video"),
+        Setting("queue_remove_not_upgrade", Kind.SWITCH, "Remove downloads that are no upgrade", "Finished downloads the *arr calls no upgrade (e.g. a lower custom format score) and Predatarr finds no better.", only = "video"),
+        Setting("queue_not_upgrade_trust_arr", Kind.SWITCH, "Trust the *arr on “Not an upgrade”", "Act on its “Not an upgrade for existing file(s)” at once, without waiting or a check of Predatarr's own, and always blocklist the release. Needs “Remove downloads that are no upgrade”.", more = true, only = "video"),
+        Setting("queue_precheck_downloads", Kind.SWITCH, "Check downloads before they finish", "Downloads still in progress that Predatarr finds would be no upgrade are removed and blocklisted, so the data isn't fetched for nothing.", more = true, only = "video"),
         Setting("queue_stalled_after", Kind.SPAN, "Stalled after", "1 hour – 30 days without progress", least = HOUR, most = 30 * DAY, more = true),
         Setting("queue_no_progress_after", Kind.SPAN, "Warn when a download makes no progress for", "0 (no warning) or 1 hour – 30 days. Only a warning on Downloads, the navigation and the overview; nothing is removed.", least = HOUR, most = 30 * DAY, zero = true),
         Setting("queue_remove_no_progress", Kind.SWITCH, "Remove downloads that made no progress", "Downloads still on their way that stood still for the time below, queued ones included. Stalled downloads follow the switches above."),
         Setting("queue_no_progress_remove_after", Kind.SPAN, "Remove after no progress for", "1 hour – 90 days", least = HOUR, most = 90 * DAY, more = true),
-        Setting("queue_blocked_after", Kind.SPAN, "Act on a finished download after", "1 hour – 30 days a finished download waits for the *arr's own import", least = HOUR, most = 30 * DAY, more = true),
+        Setting("queue_blocked_after", Kind.SPAN, "Act on a finished download after", "1 hour – 30 days a finished download waits for the *arr's own import", least = HOUR, most = 30 * DAY, more = true, only = "video"),
         Setting("queue_blocklist", Kind.SWITCH, "Blocklist removed releases", "So the same release isn't downloaded again.", more = true),
         Setting("queue_remove_from_client", Kind.SWITCH, "Also remove from the download client", "Deletes the download and its data from the client.", more = true),
         Setting("queue_daily_actions", Kind.WHOLE, "Automatic actions per day", "1 – 1,000, all kinds together; beyond it actions wait for your approval. What you approve doesn't count.", least = 1.0, most = 1000.0),
         Setting("queue_actions_per_scan", Kind.WHOLE, "Actions per scan", "1 – 1,000; approved actions run this many at a time, the rest on the next scan", least = 1.0, most = 1000.0, more = true),
     )),
     SettingGroup("queue", "Who decides each kind", "Let Predatarr act by itself on some kinds and ask you about the rest, for example remove failed downloads by itself but ask before any import. “Like Mode” follows the Mode above. The switches above still turn a kind off, and Mode Off stops them all.", listOf(
-        Setting("queue_mode_import", Kind.ONE, "Imports", options = deciders),
+        Setting("queue_mode_import", Kind.ONE, "Imports", options = deciders, only = "video"),
         Setting("queue_mode_failed", Kind.ONE, "Failed downloads", options = deciders),
         Setting("queue_mode_stalled", Kind.ONE, "Stalled downloads", options = deciders),
         Setting("queue_mode_no_progress", Kind.ONE, "Downloads without progress", options = deciders),
-        Setting("queue_mode_unimportable", Kind.ONE, "Downloads that can't be imported", options = deciders),
-        Setting("queue_mode_not_upgrade", Kind.ONE, "Downloads that are no upgrade", options = deciders),
-        Setting("queue_mode_pending_not_upgrade", Kind.ONE, "Downloads checked before they finish", options = deciders),
+        Setting("queue_mode_unimportable", Kind.ONE, "Downloads that can't be imported", options = deciders, only = "video"),
+        Setting("queue_mode_not_upgrade", Kind.ONE, "Downloads that are no upgrade", options = deciders, only = "video"),
+        Setting("queue_mode_pending_not_upgrade", Kind.ONE, "Downloads checked before they finish", options = deciders, only = "video"),
     )),
     SettingGroup("queue", "Sending releases", "Lets you send a saved NZB or a search result to this instance. Normally the *arr chooses what it grabs; a pushed release skips that choice, though the *arr still applies its own profile and says why when it refuses.", listOf(
         Setting("allow_release_push", Kind.SWITCH, "Allow sending releases to this instance", "Off by default. It adds a Send button to the NZB library and the search results. The *arr fetches the NZB from Predatarr, so it must be able to reach it."),

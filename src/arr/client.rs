@@ -461,6 +461,12 @@ impl ArrClient {
         Self { http: http.0.clone(), base, api_key: Arc::new(api_key), kind }
     }
 
+    /// The same instance, asked in the other version of the API.
+    pub fn other_api(&self) -> Self {
+        let kind = if self.kind.api() == ArrKind::Lidarr.api() { ArrKind::Sonarr } else { ArrKind::Lidarr };
+        Self { kind, ..self.clone() }
+    }
+
     fn url(&self, path: &str, query: &[(&str, String)]) -> Url {
         let mut url = self.base.clone();
         // Callers write Radarr's and Sonarr's paths; Lidarr and the Readarr family have the same ones
@@ -611,6 +617,24 @@ impl ArrClient {
     ) -> Result<(u16, Vec<u8>), ArrError> {
         let (status, bytes) =
             self.exchange(method, &self.url(path, &[]), Some(body), Size::Normal, BODY_CAP, true).await?;
+        Ok((status.as_u16(), bytes))
+    }
+
+    /// [`Self::write`] for an entry that Chaptarr may only warn about, as it does for every webhook
+    /// to a private address, which is where predatarr is. Its answer looks like a refusal, so it is
+    /// sent once more with `forceSave`, which real errors do not pass.
+    pub async fn write_despite_warnings(
+        &self,
+        method: Method,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<(u16, Vec<u8>), ArrError> {
+        let first = self.write(method.clone(), path, body).await?;
+        if first.0 != 400 || self.kind != ArrKind::Chaptarr {
+            return Ok(first);
+        }
+        let url = self.url(path, &[("forceSave", "true".to_owned())]);
+        let (status, bytes) = self.exchange(method, &url, Some(body), Size::Normal, BODY_CAP, true).await?;
         Ok((status.as_u16(), bytes))
     }
 

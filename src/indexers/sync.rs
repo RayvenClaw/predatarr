@@ -720,6 +720,8 @@ mod tests {
         assert_eq!(default_categories(ArrKind::Radarr, Some(&caps)), (vec![2000, 2040], vec![]));
         assert_eq!(default_categories(ArrKind::Sonarr, Some(&caps)), (vec![5000, 5040], vec![5070]));
         assert_eq!(default_categories(ArrKind::Sonarr, None), (vec![], vec![]));
+        assert_eq!(default_categories(ArrKind::Lidarr, Some(&caps)), (vec![3000], vec![]));
+        assert_eq!(default_categories(ArrKind::Readarr, Some(&caps)), (vec![], vec![]), "left out, see `serves`");
     }
 
     #[test]

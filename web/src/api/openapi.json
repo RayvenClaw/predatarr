@@ -7044,7 +7044,7 @@
         "tags": [
           "items"
         ],
-        "summary": "Hunt a whole season, or every season, of a series with season searches: one search unit per\nseason, however many of its episodes need a fix. Sonarr and Whisparr 2 only.",
+        "summary": "Hunt a whole season, or every season, of a series with season searches: one search unit per\nseason, however many of its episodes need a fix. For an artist or author, every album or book\nthat needs a fix is searched, one search unit each; a movie has no group.",
         "operationId": "group_hunt",
         "requestBody": {
           "content": {
@@ -23739,7 +23739,7 @@
           "searches": {
             "type": "integer",
             "format": "int64",
-            "description": "Season searches the hunt sends, which is also the search units it costs.",
+            "description": "Season searches (for an artist or author: album or book searches) the hunt sends, which is also the search units it costs.",
             "minimum": 0
           }
         }

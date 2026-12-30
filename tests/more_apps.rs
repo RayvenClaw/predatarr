@@ -215,6 +215,21 @@ async fn lidarr_albums_are_judged_and_searched() {
     assert_eq!(f[&5].0, "excluded");
     assert_eq!(f[&6].0, "excluded");
 
+    // The whole artist by hand: one search for each album that needs one. Nothing by seasons here.
+    let cookie = run.app.login().await;
+    let hunt = |season: Value| {
+        let body = json!({ "instance_id": run.id, "series_arr_id": 3, "season": season, "dry_run": true });
+        run.app.send(common::post("/api/v1/items/group-hunt", body).cookie(&cookie))
+    };
+    let all = hunt(Value::Null).await;
+    assert_eq!((&all.body["items"], &all.body["searches"]), (&json!(3), &json!(3)), "{}", all.raw);
+    // What works by languages or release names is for Radarr and Sonarr.
+    for path in ["formats", "delay"] {
+        let url = format!("/api/v1/instances/{}/{path}/apply", run.id);
+        let r = run.app.send(common::post(&url, json!({ "plan_hash": "x" })).cookie(&cookie)).await;
+        assert_eq!(r.body["error"]["code"], "not_applicable", "{path}: {}", r.raw);
+    }
+
     let posts = run.cycle().await;
     let searched: Vec<i64> = {
         let mut all: Vec<i64> = posts.iter().flat_map(|p| sorted(&p["albumIds"])).collect();
@@ -310,6 +325,8 @@ async fn an_app_added_as_another_is_refused() {
         ("whisparr", "v3", "Whisparr", "3.0.0.1", "Whisparr 3.0.0.1"),
         ("whisparr_v3", "v3", "Whisparr", "2.0.0.548", "Whisparr 2.0.0.548"),
         ("chaptarr", "v1", "Lidarr", "2.0.0", "Lidarr, not Chaptarr"),
+        ("sonarr", "v1", "Lidarr", "2.0.0", "Lidarr, not Sonarr"),
+        ("readarr", "v3", "Radarr", "5.0.0", "Radarr, not Readarr"),
     ] {
         let server = app(api, name, version).await;
         let test = common::app_with_user(&[]).await;

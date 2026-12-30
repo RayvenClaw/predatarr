@@ -630,7 +630,7 @@ export const SETTING_GROUPS: {
         key: "release_timing",
         kind: "bool",
         label: "Search again when something comes out",
-        hint: "An episode's air date and a movie's digital or physical release end the wait of an earlier search. Something still missing is then searched every few hours for a while.",
+        hint: "An episode's air date, a movie's digital or physical release and the release date of an album or a book end the wait of an earlier search. Something still missing is then searched every few hours for a while.",
       },
       {
         key: "release_wait",

@@ -1972,7 +1972,8 @@ export interface paths {
         put?: never;
         /**
          * Hunt a whole season, or every season, of a series with season searches: one search unit per
-         *     season, however many of its episodes need a fix. Sonarr and Whisparr 2 only.
+         *     season, however many of its episodes need a fix. For an artist or author, every album or book
+         *     that needs a fix is searched, one search unit each; a movie has no group.
          */
         post: operations["group_hunt"];
         delete?: never;
@@ -7445,7 +7446,7 @@ export interface components {
             queued: number;
             /**
              * Format: int64
-             * @description Season searches the hunt sends, which is also the search units it costs.
+             * @description Season searches (for an artist or author: album or book searches) the hunt sends, which is also the search units it costs.
              */
             searches: number;
         };

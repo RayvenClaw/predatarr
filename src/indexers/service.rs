@@ -915,7 +915,7 @@ impl Indexers {
         let empty = matches!(stored, Stored::Page(p) if p.releases.is_empty());
         let now = crate::now();
         let (fresh, stale) = self.ttl(&job.ix, job.kind, empty);
-        let terms = job.query.terms();
+        let terms = job.query.cache_terms();
         db::cache_put(
             &self.db,
             &CachePut {

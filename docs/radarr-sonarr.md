@@ -3,6 +3,8 @@
 predatarr works with Radarr 5 or newer and Sonarr 4 or newer, as many of each as you like. It reads their
 library and asks them to search. It never deletes a movie, a series or a file.
 
+Lidarr, Readarr, Chaptarr and Whisparr are connected the same way: [Music, books and Whisparr](more-apps.md).
+
 ## Connect one
 
 **Instances → Add instance**: the address and the API key (in Radarr or Sonarr under *Settings → General*).

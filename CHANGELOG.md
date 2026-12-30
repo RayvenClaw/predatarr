@@ -8,6 +8,13 @@ All notable changes are listed here, newest first. The format follows
 
 ### Added
 
+- **Lidarr, Readarr, Chaptarr and Whisparr (2 and 3)** beside Radarr and Sonarr. predatarr reads their library, shows
+  what is missing or below the quality profile, and has them search for it with the same limits, schedule and retries. The
+  indexers, their cache and limits, the webhook, the download queue (failed and stalled downloads), the library, the
+  notifications and the Android app work with them too. What goes by languages and release names stays with Radarr and
+  Sonarr ([docs](docs/more-apps.md), [spec](docs/specs/more-apps.md)).
+- A target may ask for no language: files in any language meet it, and only the quality is judged.
+- Adding an app under the wrong type is refused with a message that says so.
 - Searches follow release dates. When an episode airs or a movie gets its digital or physical release, the wait of an
   earlier search ends: the item is searched 6 hours later and, while it is missing, every 2 hours for a day. Until now an
   empty search shortly before could keep it waiting for weeks. On by default, under Settings, Hunting, Retries

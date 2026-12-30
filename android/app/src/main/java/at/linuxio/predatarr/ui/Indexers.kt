@@ -110,7 +110,7 @@ fun IndexersPage() = Column(Modifier.fillMaxSize()) {
     DeedSheet("Indexers".takeIf { more }, { more = false }, listOfNotNull(
         if (all.isNotEmpty() && !testing) Deed(Icons.Refresh, "Test them all", "Asks each one what it can do") { test(all) } else null,
         Deed(Icons.List, "Request log", "Every request and its answer") { shell.go(Page.Requests()) }, Deed(Icons.Key, "Client keys", "For other tools, such as cross-seed") { shell.go(Page.Clients) },
-        Deed(Icons.Refresh, "Index sync", "Put them into Radarr and Sonarr") { shell.go(Page.IndexSync) }, Deed(Icons.Upload, "Take over from Prowlarr", "See which ones can move") { shell.go(Page.IndexerImport) },
+        Deed(Icons.Refresh, "Index sync", "Put them into your instances") { shell.go(Page.IndexSync) }, Deed(Icons.Upload, "Take over from Prowlarr", "See which ones can move") { shell.go(Page.IndexerImport) },
     ))
 }
 
@@ -224,7 +224,7 @@ private fun ColumnScope.IndexerForm(ix: IndexerOut?, start: Draft) {
                 NavRow("Its requests", "Every one, with the answer", Icons.List) { shell.go(Page.Requests(ix.id)) }
             }
             Card(spacing = 0.dp, title = "Instances that use it") {
-                if (instances.isEmpty()) Muted("Add a Radarr or Sonarr first.")
+                if (instances.isEmpty()) Muted("Add an instance first.")
                 for (one in instances) {
                     val link = ix.links.firstOrNull { it.instanceId == one.id }
                     NavRow(one.name, if (link == null) "Not linked" else if (!link.enabled) "Linked, switched off" else parts("Linked", if (link.categories.isEmpty()) "every category" else count(link.categories.size, "category", "categories"), link.lastSyncError?.let { "the last sync failed" }), Icons.Server, if (link?.enabled == true) look.accent else look.muted) { linking = InstanceName(one.id, one.name, one.kind) }
@@ -308,7 +308,7 @@ private fun LinkSheet(ix: IndexerOut, one: InstanceName, onClose: () -> Unit) {
         if (ix.protocol == "torrent") NumberField(set.minSeeders, "Seeders, at least", most = 1000) { set = set.copy(minSeeders = it) }
         NumberField(set.priority, "Priority in this instance", least = 1, most = 50, empty = "That of the indexer") { set = set.copy(priority = it) }
         if (known.isEmpty()) Muted("Test the indexer to learn its categories. Until then every one is allowed.")
-        else PickMany("Categories", known, set.categories.orEmpty(), hint = if (one.kind == "radarr") "Radarr uses the 2000s." else "Sonarr uses the 5000s.", none = "Every one", most = 64) { set = set.copy(categories = it) }
+        else PickMany("Categories", known, set.categories.orEmpty(), hint = "${app(one.kind)} uses ${appOf(one.kind).categories}.", none = "Every one", most = 64) { set = set.copy(categories = it) }
         ListField(set.tags.orEmpty(), "Tags of its entry", "With commas between. The shared entry has them only if every linked indexer has tags.", last = true) { set = set.copy(tags = it) }
         Button("Save", Modifier.fillMaxWidth(), Icons.Check, primary = true, enabled = !shell.busy) {
             if (set.tags.orEmpty().let { t -> t.size > 10 || t.any { !Regex("[a-z0-9-]{1,32}").matches(it) } }) shell.say("At most 10 tags, of a to z, 0 to 9 and hyphens.")
@@ -367,7 +367,7 @@ fun ClientsPage() {
     var editing by remember { mutableStateOf<ClientOut?>(null) }
     var made by remember { mutableStateOf<ClientCreated?>(null) }
     SubPage("Client keys", { IconButton(Icons.Plus, "Add a client") { editing = ClientOut(enabled = true, requestsPerMinute = 60) } }) {
-        Note("For tools other than Radarr and Sonarr, such as cross-seed or autobrr. Each key opens only the indexers chosen for it, with its own limits.")
+        Note("For tools other than your instances, such as cross-seed or autobrr. Each key opens only the indexers chosen for it, with its own limits.")
         Await(list) { all ->
             if (all.isEmpty()) Empty(Icons.Key, "No clients yet", "Add one to give a tool its own key and address.", "Add a client") { editing = ClientOut(enabled = true, requestsPerMinute = 60) }
             else Card(spacing = 0.dp) {
@@ -406,7 +406,7 @@ private fun ClientSheet(c: ClientOut, indexers: List<IndexerOut>?, onKey: (Clien
         ListField(set.categories.orEmpty().map { "$it" }, "Categories", "Their numbers, such as 2000, 5000. Empty is every one.") { set = set.copy(categories = it.map { n -> n.toLongOrNull() ?: 0 }) }
         NumberField(set.minSeeders, "Seeders, at least", most = 1000) { set = set.copy(minSeeders = it) }
         NumberField(set.requestsPerMinute, "Requests a minute", least = 1, most = 600) { set = set.copy(requestsPerMinute = it) }
-        NumberField(set.queriesPerDay, "Searches a day", hint = "They never use the last fifth of the limit of an indexer, which stays for Radarr and Sonarr.", least = 1, most = 1_000_000, empty = "No limit") { set = set.copy(queriesPerDay = it) }
+        NumberField(set.queriesPerDay, "Searches a day", hint = "They never use the last fifth of the limit of an indexer, which stays for your instances.", least = 1, most = 1_000_000, empty = "No limit") { set = set.copy(queriesPerDay = it) }
         NumberField(set.grabsPerDay, "Downloads a day", least = 1, most = 1_000_000, empty = "No limit", last = true) { set = set.copy(grabsPerDay = it) }
         Button(if (c.id == 0L) "Make a key" else "Save", Modifier.fillMaxWidth(), Icons.Check, primary = true, enabled = !shell.busy) {
             if (set.name.trim().length !in 1..64) shell.say("Give it a name of at most 64 characters.")

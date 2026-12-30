@@ -284,7 +284,7 @@ impl Webhooks {
                         .find(|s| s.get("implementation").and_then(Value::as_str) == Some("Webhook"))
                         .ok_or(WebhookError::Arr("arr_schema_missing"))?;
                     let body = plan::resource(base, want, &secret);
-                    let id = match client.write(Method::POST, "/api/v3/notification", &body).await? {
+                    let id = match client.write_despite_warnings(Method::POST, "/api/v3/notification", &body).await? {
                         (200..=299, bytes) => {
                             serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| v.get("id")?.as_i64())
                         }
@@ -309,7 +309,10 @@ impl Webhooks {
                         .find(|e| e.get("id").and_then(Value::as_i64) == Some(*id))
                         .ok_or(WebhookError::Internal)?;
                     let body = plan::resource(current, want, &secret);
-                    match client.write(Method::PUT, &format!("/api/v3/notification/{id}"), &body).await? {
+                    match client
+                        .write_despite_warnings(Method::PUT, &format!("/api/v3/notification/{id}"), &body)
+                        .await?
+                    {
                         (200..=299, _) => {}
                         (_, bytes) => return Err(WebhookError::Rejected(rejection(&bytes))),
                     }

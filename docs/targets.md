@@ -25,6 +25,7 @@ else the original language with German subtitles*. Put the one you like best on 
 | Source, Forced, SDH | Which subtitles count: in the file, beside it, or either. Forced ones do not count unless you say so, those for deaf viewers do. |
 | Keep hunting until | *Any alternative passes*, or a better one: a file that passes only a later alternative is then kept, but the hunt goes on. |
 | Minimum resolution, Minimum custom-format score | Below that, the file falls short. |
+| No language at all | Remove every alternative: files in any language pass, and only the quality counts. For music and books. |
 | Use the \*arr's cutoff | It falls short while Radarr or Sonarr say its quality cutoff is not met. |
 | Reject CAM, telesync and screener releases | On in a new target. |
 | Undetermined audio, Unclear subtitles | What a track without a language label counts as. |

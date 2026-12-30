@@ -16,7 +16,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 
 | | v1 | Later | Never |
 |---|---|---|---|
-| Apps | Radarr ≥ 5, Sonarr ≥ 4 (API v3) | — | Lidarr, Readarr, Whisparr |
+| Apps | Radarr ≥ 5, Sonarr ≥ 4 (API v3) | Lidarr, Readarr, Chaptarr, Whisparr 2 and 3: missing items and quality ([feature spec](specs/more-apps.md)) | — |
 | Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
 | Fix | *arr search commands, *arr rescan, release check (§6.4), Bazarr subtitle download ([feature spec](specs/bazarr.md)), sending one release the user picked to a download client or an *arr's release push, opt-in and off by default (§6.3, [feature spec](specs/nzb-library.md#sending-a-release-on)) | webhook-triggered re-evaluation ([feature spec](specs/arr-webhook.md)) | predatarr choosing and grabbing releases on its own (§6.3) |
 | Auth | local users (admins, and viewers who only watch, §8.1.2), optional TOTP with recovery codes, passkeys (WebAuthn), reverse-proxy header, API keys | finer roles | "no auth" or "local network bypass" mode |
@@ -46,19 +46,20 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 
 | Term | Meaning |
 |---|---|
-| Instance | One configured Radarr or Sonarr server. |
-| Item | One movie (Radarr) or one episode (Sonarr). A multi-episode file yields one item per episode, all sharing one file. |
+| Instance | One configured Radarr, Sonarr, Lidarr, Readarr, Chaptarr or Whisparr server. |
+| Item | One movie (Radarr) or one episode (Sonarr). A multi-episode file yields one item per episode, all sharing one file. For the other apps an album, a book or a scene ([more-apps](specs/more-apps.md) §3). |
 | Target | A predatarr rule set: acceptable audio/subtitle combinations plus quality rules. Not the *arr's *quality profile*. |
 | Finding | The result of evaluating an item against its target: status, violation kinds, evaluation trace. |
 | Violation kind | `missing`, `quality`, `audio`, `subtitle`. An item can carry several. |
 | Hunt | One search command sent to an *arr for one or more items, tracked until it resolves. |
-| Search unit | Budget unit: 1 movie in `MoviesSearch`, 1 episode in `EpisodeSearch`, 1 `SeasonSearch`. |
+| Search unit | Budget unit: 1 movie in `MoviesSearch`, 1 episode in `EpisodeSearch`, 1 `SeasonSearch`, 1 album or book in `AlbumSearch` and `BookSearch`. |
 | Fixability | Whether the item's *arr quality profile would accept a release that fixes the finding (§6.2). |
 
 ## 3. *arr data sources
 
 All requests send the key in the `X-Api-Key` header, never in `?apikey=`, so URLs are always safe
-to log. Redirects are not followed.
+to log. Redirects are not followed. The table is for Radarr and Sonarr; what the other apps are asked is in
+[more-apps](specs/more-apps.md).
 
 | Purpose | Radarr | Sonarr |
 |---|---|---|
@@ -941,7 +942,7 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | Auth failure | 401/403 → instance paused with `paused_reason=auth_failed`, plus a UI alert and the notification `instance_paused`. The key is tried again with a cheap `system/status` read 1 h after the first refusal in a row, 6 h after the second, 24 h after every later one (`auth_retries`, `auth_retry_at`, migration 0109), as indexers are (indexer-proxy §8.2). A good answer lifts the pause (`instance_back`) and a sync follows; no answer at all tries again in 1 h without taking a step. A new key or Resume clears it at once. A pause by hand (`user`) is never retried and never overwritten by a refusal |
 | Unreachable | 3 hunt cycles in a row without an answer (unreachable or timeout) → the notification `instance_paused` (`unreachable`); the first good cycle after it → `instance_back`. Nothing is paused: the cycle keeps trying |
 | Backoff | 5 consecutive failures → cycles slow to every 5 min until success |
-| Versions | `system/status` must report Radarr ≥ 5 or Sonarr ≥ 4. Otherwise `test` fails with `unsupported_version`. |
+| Versions | `system/status` must report the app of the chosen kind, Radarr ≥ 5 or Sonarr ≥ 4 (others: [more-apps](specs/more-apps.md) §1). Otherwise `test` fails with `unsupported_version`. |
 
 ### 7.7 Performance budgets (release gate, measured in the bench container)
 

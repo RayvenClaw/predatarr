@@ -126,7 +126,7 @@ fun FindingsPage() = Column(Modifier.fillMaxSize()) {
     val starts = remember(rows, ends) { rows.filterIndexed { at, item -> item.id in heads || at > 0 && rows[at - 1].id in ends }.map { it.id }.toSet() }
     LongList(
         list, { it.id }, {
-            if (asked.q.isEmpty() && asked.filters == 0 && asked.status == FindingsView().status) Empty(Icons.Check, "Nothing to fix", "Every movie and episode has what its target asks for.", "Show everything") { shell.findings = view.copy(status = emptySet()) }
+            if (asked.q.isEmpty() && asked.filters == 0 && asked.status == FindingsView().status) Empty(Icons.Check, "Nothing to fix", "Everything has what its target asks for.", "Show everything") { shell.findings = view.copy(status = emptySet()) }
             else Empty(Icons.Search, "Nothing found", "Nothing fits the search and the chips above.", "Clear the filters") { shell.findings = FindingsView(status = emptySet(), sort = view.sort, group = view.group) }
         }, Modifier.weight(1f),
         head = {
@@ -167,7 +167,7 @@ fun FindingsPage() = Column(Modifier.fillMaxSize()) {
                 chosen = emptySet()
             },
             Deed(Icons.Refresh, "Start over", "Forget earlier searches, a given up one and an upgrade loop") { act("reset") },
-            Deed(Icons.Doc, "Read the files anew", "Sonarr or Radarr looks at them again") { act("rescan") },
+            Deed(Icons.Doc, "Read the files anew", "The instance looks at them again") { act("rescan") },
             Deed(Icons.List, "Choose all ${rows.size} shown") { chosen = rows.map { it.id }.toSet() },
         ))
     }
@@ -203,7 +203,7 @@ private fun FilterSheet(open: Boolean, view: FindingsView, facets: Facets?, onCl
             Some("What is wrong", KIND.map { it.key to it.value + n(facets?.kind, it.key) }, set.kind) { put(set.copy(kind = it)) }
             Some("How far the hunt is", HUNT_STATE.toList(), set.hunt) { put(set.copy(hunt = it)) }
             if (instances.size > 1) Choice("Where", listOf(null to "All") + instances.map { it.id to it.name + n(facets?.instance, "${it.id}") }, set.instance) { put(set.copy(instance = it, series = null)) }
-            Choice("Media", listOf(null to "Movies and episodes", "movie" to "Movies", "episode" to "Episodes"), set.media) { put(set.copy(media = it)) }
+            Choice("Media", listOf(null to "Every type", "movie" to "Movies", "episode" to wordsOf(rememberInstances().map { it.kind }.filter { !isMovies(it) }) { it.items }.upper().ifEmpty { "Episodes" }), set.media) { put(set.copy(media = it)) }
             Pick("Target", listOf(null to "Any target") + targets.map { it.id to it.name }, set.target) { put(set.copy(target = it)) }
             Pick("Quality of the file", listOf<Pair<String?, String>>(null to "Any quality") + qualities.map { it.name to "${it.name} (${number(it.items)})" }, set.quality) { put(set.copy(quality = it)) }
             val blocked = listOf("" to "Any", "true" to "Blocked${facets?.blocked?.let { " (${number(it)})" } ?: ""}", "false" to "Not blocked") +
@@ -272,7 +272,7 @@ fun IgnoreSheet(what: String?, onClose: () -> Unit, series: Boolean = false, onI
     var reason by remember { mutableStateOf("") }
     var last by remember { mutableStateOf<LocalDate?>(null) }
     Column(Modifier.padding(horizontal = Sizes.pad), Arrangement.spacedBy(12.dp)) {
-        Muted(if (series) "Its episodes, and those that come later, stay visible under “Ignored” and are not hunted." else "What is ignored stays visible under “Ignored” and is not hunted.")
+        Muted(if (series) "What it holds, and what comes later, stays visible under “Ignored” and are not hunted." else "What is ignored stays visible under “Ignored” and is not hunted.")
         Field(reason, { reason = it.replace('\n', ' ').take(200) }, "Reason", placeholder = "May stay empty", last = true)
         Choice("How long", listOf(false to "For good", true to "Until a day"), last != null) { last = if (it) LocalDate.now().plusMonths(1) else null }
         last?.let { DateField("Last day", it, LocalDate.now().plusDays(1)) { day -> last = day } }
@@ -305,7 +305,7 @@ fun Item.fault() = if (status == "violation") kinds.joinToString(", ") { KIND.of
 fun ItemRow(item: Item, first: Boolean, last: Boolean, chosen: Boolean? = null, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
     val shell = shell
     CardRow(first, last, chosen = chosen, onHold = onHold, onClick = onClick) {
-        Poster(if (item.hasPoster) shell.api.url("items/${item.id}/poster") else null, 44.dp, posterSize, if (item.media == "episode") Icons.Tv else Icons.Film)
+        Poster(if (item.hasPoster) shell.api.url("items/${item.id}/poster") else null, 44.dp, posterSize, app(item).icon)
         Lines(item.name(), item.episodeTitle, parts(item.instanceName, item.quality, if (item.blockedReason != null) "Blocked" else HUNT_STATE.of(item.huntState).takeIf { item.huntState !in listOf("", "idle") }))
         if (chosen == true) Pic(Icons.Check, look.accentText) else MoodTag(item.fault(), mood(item.status))
     }
@@ -335,7 +335,7 @@ fun ItemPage(id: Long) = Column(Modifier.fillMaxSize()) {
     val checking = detail?.releaseCheck?.run { running || queued } == true
     LaunchedEffect(checking) { while (checking) { delay(2000); loaded.again() } }
     SubPage(
-        if (detail?.item?.media == "movie") "Movie" else "Episode",
+        detail?.let { app(it.item) }?.item?.upper().orEmpty(),
         foot = if (detail == null) null else ({ ItemTools(detail) }),
     ) { Await(loaded) { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { ItemCards(it) } } }
 }
@@ -363,7 +363,7 @@ private fun ItemCards(detail: ItemDetail) {
     val item = detail.item
     Card {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Poster(if (item.hasPoster) shell.api.url("items/${item.id}/poster") else null, 88.dp, Modifier.size(88.dp, 130.dp), if (item.media == "episode") Icons.Tv else Icons.Film)
+            Poster(if (item.hasPoster) shell.api.url("items/${item.id}/poster") else null, 88.dp, Modifier.size(88.dp, 130.dp), app(item).icon)
             Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
                 Text(item.name(), color = look.text, style = Type.title)
                 if (item.episodeTitle != null) Label(item.episodeTitle)
@@ -448,7 +448,7 @@ private fun Languages(detail: ItemDetail) {
     val said = detail.audioLanguage.season ?: detail.audioLanguage.title
     var setting by remember { mutableStateOf(false) }
     Card(title = "Languages") {
-        OriginalLanguage("items/${item.id}", detail.originalLanguage.code, detail.originalOverride, item.media == "episode", detail.originalLanguage.raw)
+        if (!isWorks(kindOf(item))) OriginalLanguage("items/${item.id}", detail.originalLanguage.code, detail.originalOverride, item.media == "episode", detail.originalLanguage.raw)
         if (detail.audioLanguage.untagged) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Lines(if (said != null) "Audio counts as ${language(said)}" else "Its audio names no language", if (said == null) "Say which it is, and the target can be judged." else if (detail.audioLanguage.season != null) "For this season" else "For the whole ${if (item.media == "movie") "movie" else "series"}")
             Button(if (said != null) "Change" else "Say it") { setting = true }
@@ -520,6 +520,13 @@ private fun LeaveAlone(detail: ItemDetail) {
     }
 }
 
+/** The kind of the instance of an item; null until the instances are loaded. */
+@Composable
+private fun kindOf(item: Item) = rememberInstances().firstOrNull { it.id == item.instanceId }?.kind
+
+@Composable
+private fun app(item: Item) = appOf(kindOf(item), item.media)
+
 @Composable
 private fun WholeSeries(detail: ItemDetail) {
     val shell = shell
@@ -528,13 +535,16 @@ private fun WholeSeries(detail: ItemDetail) {
     val ignored = detail.seriesIgnore
     var ignoring by remember { mutableStateOf(false) }
     val path = "instances/${item.instanceId}/series/$series/ignore"
-    Card(spacing = 0.dp, title = "The whole series") {
-        if (ignored != null) Muted("Ignored${ignored.until?.let { " until ${day(it)}" } ?: ""}${ignored.reason?.let { ": $it" } ?: ""}. Later episodes are ignored too.", Modifier.padding(vertical = 8.dp))
+    val kind = kindOf(item)
+    val app = app(item)
+    Card(spacing = 0.dp, title = "The whole ${app.title}") {
+        if (ignored != null) Muted("Ignored${ignored.until?.let { " until ${day(it)}" } ?: ""}${ignored.reason?.let { ": $it" } ?: ""}. Later ${app.items} are ignored too.", Modifier.padding(vertical = 8.dp))
         NavRow("All its findings", null, Icons.List) { shell.findings = FindingsView(emptySet(), instance = item.instanceId, series = series); shell.go(Page.Findings) }
-        NavRow("Hunt season ${item.season ?: 0}", "One search for the whole season", Icons.Hunt, arrow = false) { shell.huntSeries(item.instanceId, series, item.season) }
-        NavRow("Hunt every season", "One search for each", Icons.Hunt, arrow = false) { shell.huntSeries(item.instanceId, series, null) }
-        if (ignored == null) NavRow("Ignore the series", "With the episodes that come later", Icons.Hidden, arrow = false) { ignoring = true }
-        else NavRow("Stop ignoring the series", null, Icons.Hidden, arrow = false) { shell.run { shell.api.delete(path); shell.app.live.bump(Topic.ITEMS); shell.say("${item.title} is hunted again.") } }
+        if (isWorks(kind)) NavRow("Hunt every ${app.item}", "One search for each", Icons.Hunt, arrow = false) { shell.huntSeries(item.instanceId, series, null) }
+        else NavRow("Hunt season ${item.season ?: 0}", "One search for the whole season", Icons.Hunt, arrow = false) { shell.huntSeries(item.instanceId, series, item.season) }
+        if (!isWorks(kind)) NavRow("Hunt every season", "One search for each", Icons.Hunt, arrow = false) { shell.huntSeries(item.instanceId, series, null) }
+        if (ignored == null) NavRow("Ignore the ${app.title}", "With the ${app.items} that come later", Icons.Hidden, arrow = false) { ignoring = true }
+        else NavRow("Stop ignoring the ${app.title}", null, Icons.Hidden, arrow = false) { shell.run { shell.api.delete(path); shell.app.live.bump(Topic.ITEMS); shell.say("${item.title} is hunted again.") } }
     }
     IgnoreSheet(item.title.takeIf { ignoring }, { ignoring = false }, series = true) { reason, until -> shell.ignoreSeries(item.instanceId, series, item.title, reason, until) }
 }
@@ -595,7 +605,7 @@ private fun Why(detail: ItemDetail) {
 }
 
 private val skipped = mapOf(
-    "tag" to "a tag excludes it", "unmonitored" to "it is unmonitored in Sonarr or Radarr", "unreleased" to "it is not released yet", "no_target" to "its instance has no target for it",
+    "tag" to "a tag excludes it", "unmonitored" to "it is unmonitored in its instance", "unreleased" to "it is not released yet", "no_target" to "its instance has no target for it",
 )
 
 private val checkErrors = SYNC_ERROR + mapOf(

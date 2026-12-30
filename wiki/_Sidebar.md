@@ -16,6 +16,7 @@
 
 **Hunt**
 - [Radarr and Sonarr](https://github.com/RayvenClaw/predatarr/wiki/Radarr-and-Sonarr)
+- [Music, books and Whisparr](https://github.com/RayvenClaw/predatarr/wiki/Music-books-and-Whisparr)
 - [Targets](https://github.com/RayvenClaw/predatarr/wiki/Targets)
 - [Findings](https://github.com/RayvenClaw/predatarr/wiki/Findings)
 - [Hunting](https://github.com/RayvenClaw/predatarr/wiki/Hunting)

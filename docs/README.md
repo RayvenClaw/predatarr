@@ -22,6 +22,7 @@ For people who run predatarr. A tour with pictures is in the [README](../README.
 | [The download queue](downloads.md) | Importing better downloads, removing failed and stalled ones |
 | [Subtitles through Bazarr](subtitles.md) | Fetching only the subtitle |
 | [Radarr and Sonarr](radarr-sonarr.md) | Connecting them, webhook, language formats, delay, health, taking it all back |
+| [Music, books and Whisparr](more-apps.md) | Lidarr, Readarr, Chaptarr and Whisparr: what works, and how to set it up |
 
 ## Find and watch
 

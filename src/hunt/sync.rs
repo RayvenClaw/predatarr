@@ -141,7 +141,16 @@ pub fn client_for(deps: &Deps, inst: &InstanceRow) -> Result<ArrClient, SyncErro
 
 /// `system/status`, checked against the expected app and minimum version.
 pub async fn check_status(client: &ArrClient) -> Result<SystemStatus, ArrError> {
-    let status: SystemStatus = client.get("/api/v3/system/status", &[]).await?;
+    let status: SystemStatus = match client.get("/api/v3/system/status", &[]).await {
+        // Nothing there: perhaps an app with the other version of the API was added as the wrong kind.
+        Err(ArrError::Status(404)) => {
+            let other = client.other_api().get::<SystemStatus>("/api/v3/system/status", &[]).await;
+            let name = other.ok().and_then(|s| s.app_name).ok_or(ArrError::Status(404))?;
+            let shown: String = name.chars().take(32).collect();
+            return Err(ArrError::UnsupportedVersion(format!("{shown}, not {}", client.kind.app_name())));
+        }
+        r => r?,
+    };
     match status_problem(client.kind, &status) {
         None => Ok(status),
         Some(found) => Err(ArrError::UnsupportedVersion(found)),

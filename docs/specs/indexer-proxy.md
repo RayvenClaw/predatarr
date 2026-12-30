@@ -745,7 +745,8 @@ cached answer per request, so entries stay per indexer and a hunt purge reaches 
 Before the hunt (SPEC §5.3) sends `MoviesSearch`/`EpisodeSearch`/`SeasonSearch`, and before a
 release check (SPEC §6.4) asks the *arr, predatarr deletes the `search` and negative entries whose
 `terms` contain the item's external ids (`imdb`, `tmdb`, `tvdb`) on the indexers linked to that
-instance. RSS entries are untouched. This is necessary, not an optimisation: an interactive search, the automatic
+instance. RSS entries are untouched. Lidarr, Readarr, Chaptarr and Whisparr search by name, in words of their own making, so for
+them every cached search by a name goes (`by:name`, [more-apps](more-apps.md) §5). This is necessary, not an optimisation: an interactive search, the automatic
 `MoviesSearch`/`EpisodeSearch`/`SeasonSearch` commands and (apart from the missing ids) the RSS poll all
 arrive as the same kind of request, with nothing that marks a hunt (§12.5). The purge is one indexed `DELETE`, controlled per instance by
 `purge_before_hunt` (default **on**), and never counts as upstream traffic. The hunt then pays the

@@ -476,7 +476,7 @@ async fn bad_requests_are_answered_in_newznab_terms_and_never_forwarded() {
     let s = setup().await;
     for (q, code) in [
         ("", "200"),
-        ("t=music", "202"),
+        ("t=register", "202"),
         ("t=get&id=1", "202"),
         ("t=search&limit=x", "201"),
         ("t=search&tvdbid=1%3Bdrop", "201"),
@@ -654,6 +654,21 @@ async fn a_hunt_purges_the_cached_searches_for_its_item_only() {
     assert_eq!(cache_header(&s.api(other).await), "hit");
     assert_eq!(cache_header(&s.api(RSS).await), "hit");
     assert_eq!(cache_header(&s.api("t=caps").await), "hit");
+}
+
+/// Lidarr and the others search by a name nobody else can work out: all such searches go.
+#[tokio::test]
+async fn a_hunt_of_an_app_without_ids_purges_the_searches_by_name() {
+    let s = setup().await;
+    s.api(RADARR_SEARCH).await;
+    s.api(RSS).await;
+    s.api("t=search&q=foghorn").await;
+    let (_arr, mut client) = arr_with_movie(json!({})).await;
+    client.kind = predatarr::arr::ArrKind::Lidarr;
+    assert_eq!(predatarr::indexers::purge::purge_for_search(&s.app.state.db, &client, s.instance, &[], &[1]).await, 1);
+    assert_eq!(cache_header(&s.api("t=search&q=foghorn").await), "miss");
+    assert_eq!(cache_header(&s.api(RADARR_SEARCH).await), "hit");
+    assert_eq!(cache_header(&s.api(RSS).await), "hit");
 }
 
 #[tokio::test]

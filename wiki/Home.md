@@ -37,7 +37,7 @@ Radarr and Sonarr know whether a file is there and how good its quality is. They
 
 - It does not pick releases for the hunt. Radarr and Sonarr do, by their own profiles.
 - It never deletes a movie, a series or a library file.
-- It does not work with Lidarr, Readarr or Whisparr.
+- For Lidarr, Readarr, Chaptarr and Whisparr it looks for missing items and low quality. What works by languages and release names is for Radarr and Sonarr.
 - It does not scrape trackers, and does not support FlareSolverr.
 - It cannot be opened without signing in.
 

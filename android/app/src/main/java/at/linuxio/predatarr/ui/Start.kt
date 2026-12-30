@@ -100,7 +100,7 @@ fun StartPage() = Column(Modifier.fillMaxSize()) {
             }
             Watching(all.watching)
             if (all.views.isNotEmpty()) Card(side, 0.dp, "Your views") { for ((view, n) in all.views) NavRow(view.name, null, Icons.Bookmark, trailing = { Text(number(n), color = look.muted) }) { shell.findings = FindingsView.of(view.query); shell.go(Page.Findings) } }
-            if (settings.shows(HomePart.INSTANCES)) Card(side, 4.dp, "Sonarr and Radarr") { for (instance in all.instances) InstanceRow(instance, all.stats[instance.id]) }
+            if (settings.shows(HomePart.INSTANCES)) Card(side, 4.dp, "Instances") { for (instance in all.instances) InstanceRow(instance, all.stats[instance.id]) }
             Latest(all.latest)
             Row(side, verticalAlignment = Alignment.CenterVertically) {
                 Muted("Version ${all.version} on ${shell.api.server.host}", Modifier.weight(1f).padding(horizontal = 6.dp))
@@ -187,7 +187,7 @@ private fun InstanceRow(instance: Instance, stats: Stats?) {
     val good = stats?.statuses?.get("ok") ?: 0
     Column(Modifier.fillMaxWidth().tap { shell.go(Page.OneInstance(instance.id)) }.padding(vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-            Sign(if (instance.kind == "radarr") Icons.Film else Icons.Tv)
+            Sign(appOf(instance.kind).icon)
             Lines(instance.name, if (instance.run.syncing) PHASE.of(instance.run.phase).ifEmpty { "Syncing" } else if (counted > 0) "${number(good)} of ${number(counted)} meet their target" else if ((stats?.total ?: 0) > 0) "Nothing to check, every title is skipped" else "Nothing synced yet")
             MoodTag(word, mood)
         }
@@ -239,7 +239,7 @@ internal fun stepsOf(instances: List<Instance>, targets: Int, assigned: Map<Long
     val open = instances.firstOrNull { one -> assigned[one.id]?.run { defaultTargetId == null && overrides.none { it.targetId != null } && typeDefaults.orEmpty().none { it.targetId != null } } != false }
     val unread = instances.firstOrNull { it.lastSync.at == null }
     return listOf(
-        GuideStep("Connect Radarr or Sonarr", instances.isNotEmpty(), "Predatarr reads the library with the address and the API key, which is in the *arr under Settings, General. It never deletes movies, series or files.", "Add an instance", Page.EditInstance()),
+        GuideStep("Connect Radarr, Sonarr or another", instances.isNotEmpty(), "Predatarr reads the library with the address and the API key, which is in the *arr under Settings, General. It never deletes titles or files.", "Add an instance", Page.EditInstance()),
         GuideStep("Say what a good file has", targets > 0, "A target lists the audio and subtitle languages and the quality you want, for example Japanese audio with English subtitles.", "New target", Page.OneTarget()),
         GuideStep("Give each instance a target", instances.isNotEmpty() && open == null, (open?.let { "${it.name} has no target yet, so nothing in it is checked. " } ?: "") + "Pick one for the whole instance; tags can choose another one for some items.", "Choose targets", open?.let { Page.InstanceTargets(it.id) } ?: Page.Instances),
         GuideStep("Let the first sync finish", instances.isNotEmpty() && unread == null, "Predatarr reads the library, checks every file against its target and then hunts for fixes by itself, within the limits you set.", "Watch it", unread?.let { Page.OneInstance(it.id) } ?: Page.Instances),
@@ -270,7 +270,7 @@ private fun Guide(steps: List<GuideStep>) {
 @Composable
 private fun NoInstances() {
     val shell = shell
-    Empty(Icons.Server, "No Sonarr or Radarr yet", "Predatarr has nothing to look after. Connect Sonarr or Radarr, and everything about them shows up here.", "Connect one") { shell.go(Page.EditInstance()) }
+    Empty(Icons.Server, "No instance yet", "Predatarr has nothing to look after. Connect Sonarr, Radarr, Lidarr, Readarr, Chaptarr or Whisparr, and everything about it shows up here.", "Connect one") { shell.go(Page.EditInstance()) }
 }
 
 fun mediaIcon(media: String): ImageVector = if (media == "movie") Icons.Film else Icons.Tv

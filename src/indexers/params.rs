@@ -11,6 +11,8 @@ pub const MAX_LIMIT: u32 = 100;
 pub const MAX_OFFSET: u32 = 10_000;
 const MAX_CATS: usize = 32;
 const MAX_Q: usize = 256;
+/// The cache term of a request that names what it wants and has no id ([`Query::cache_terms`]).
+pub const BY_NAME: &str = "by:name";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -279,6 +281,12 @@ impl Query {
             }
         }
         t.join(" ")
+    }
+
+    /// [`Self::terms`] as the cache keeps them: a request without an id is marked as one by name.
+    pub fn cache_terms(&self) -> String {
+        let terms = self.terms();
+        if terms.is_empty() && (self.q.is_some() || !self.work().is_empty()) { BY_NAME.to_owned() } else { terms }
     }
 
     /// The canonical request: the same for requests that mean the same thing (spec §7.1).

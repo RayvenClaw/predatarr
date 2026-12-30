@@ -19,8 +19,8 @@ import kotlinx.serialization.json.JsonPrimitive
 // ---- the way of a request ----
 
 private val stages = listOf(
-    listOf("Request from Radarr or Sonarr", "Each instance talks to Predatarr as if it were an indexer, at its own address and with its own key.", "Only known kinds of requests get through; everything else is refused, never passed on.", "Categories are cut down to those the instance was given.") to ("Index sync" to Page.IndexSync),
-    listOf("What is stored", "An equal request is answered from the cache, so the indexer is not asked twice.", "Equal requests that arrive together share one call.", "If an indexer fails, an older copy of the answer is given, or an empty page: Radarr and Sonarr never get an error.", "Before a hunt the stored searches for its item are dropped, so that it sees fresh results.") to ("Cache and health" to Page.Cache),
+    listOf("Request from an instance", "Each instance talks to Predatarr as if it were an indexer, at its own address and with its own key.", "Only known kinds of requests get through; everything else is refused, never passed on.", "Categories are cut down to those the instance was given.") to ("Index sync" to Page.IndexSync),
+    listOf("What is stored", "An equal request is answered from the cache, so the indexer is not asked twice.", "Equal requests that arrive together share one call.", "If an indexer fails, an older copy of the answer is given, or an empty page: the instances never get an error.", "Before a hunt the stored searches for its item are dropped, so that it sees fresh results.") to ("Cache and health" to Page.Cache),
     listOf("Call to the indexer", "What is not stored goes to the indexer, within its limits and with a pause between requests.", "An indexer that fails is left alone for a while. Hunts wait while no linked indexer can search.") to ("Indexer statistics" to Page.IndexerStats),
     listOf("Language titles", "The titles of your library in the languages you choose widen what is searched and recognised.", "A search by id can add searches by the other titles of the item.", "A release with a local title is matched to its item, and renamed if you chose so.") to ("Language titles" to Page.Names),
     listOf("Release filter", "Releases the instance would refuse anyway are removed before they reach it.", "Each one is judged by the quality profile and custom formats, and by the file of the item if you chose so.", "Only what is certain is removed. It is off until switched on, and begins by only recording.") to ("Release filter" to Page.ReleaseFilter),
@@ -56,8 +56,8 @@ fun IndexSyncPage() = SubPage("Index sync") {
     val shell = shell
     val instances = rememberInstances()
     val indexers = rememberLoaded<List<IndexerOut>>("indexers", Topic.SETUP) { get("indexers") }.value.orEmpty()
-    Note("Puts the linked indexers into Radarr and Sonarr as entries that lead to Predatarr. It changes only the entries it made.")
-    if (instances.isEmpty()) Empty(Icons.Server, "No instances yet", "Add a Radarr or Sonarr first.", "To the instances") { shell.go(Page.Instances) }
+    Note("Puts the linked indexers into your instances as entries that lead to Predatarr. It changes only the entries it made.")
+    if (instances.isEmpty()) Empty(Icons.Server, "No instances yet", "Add an instance first.", "To the instances") { shell.go(Page.Instances) }
     for (one in instances) SyncCard(one, indexers)
 }
 
@@ -134,14 +134,14 @@ private fun SyncCard(one: Instance, indexers: List<IndexerOut>) {
 private val requestKinds = mapOf("search" to "Search", "rss" to "RSS poll", "grab" to "Download", "caps" to "Capabilities")
 internal val answered = mapOf("hit" to "From the cache", "miss" to "From the indexer", "coalesced" to "Shared a call", "stale" to "Older copy, indexer failed", "error" to "Failed")
 private fun mood3(origin: String) = when (origin) { "hit" -> Mood.GOOD; "stale" -> Mood.WARN; "error" -> Mood.BAD; else -> Mood.QUIET }
-private val askers = listOf("" to "Anyone", "arr" to "Radarr and Sonarr", "prefetch" to "Fetching feeds", "manual" to "Manual search", "client" to "Client keys")
+private val askers = listOf("" to "Anyone", "arr" to "Instances", "prefetch" to "Fetching feeds", "manual" to "Manual search", "client" to "Client keys")
 private val requestErrors = mapOf(
     "indexer_backing_off" to "The indexer was left alone after earlier failures.", "indexer_disabled" to "The indexer is switched off or refused the key.", "grab_limit_reached" to "The limit of downloads for the day was spent.", "link_expired" to "The download link had expired.",
     "release_incomplete" to "The release is incomplete at your Usenet providers, so it was said to be gone.", "grab_other_film" to "The release is another film, so it was said to be gone.", "grab_not_an_upgrade" to "The release cannot improve its item, so it was said to be gone.",
     "grab_audio_missing" to "Its audio lacks the wanted language, so it was said to be gone.", "not_supported" to "The indexer does not offer this kind of search.", "internal_error" to "Predatarr could not ask the indexer.",
 ) + INDEXER_ERROR
-private val modes = mapOf("search" to "Search by text", "tvsearch" to "Search for a series", "movie" to "Search for a movie", "caps" to "Capabilities")
-private val params = mapOf("q" to "text", "cat" to "categories", "season" to "season", "ep" to "episode", "imdbid" to "IMDb", "tmdbid" to "TMDB", "tvdbid" to "TVDB", "tvmazeid" to "TVmaze", "rid" to "TVRage", "year" to "year", "genre" to "genre", "offset" to "from", "limit" to "up to", "maxage" to "days at most")
+private val modes = mapOf("search" to "Search by text", "tvsearch" to "Search for a series", "music" to "Search for music", "book" to "Search for a book", "movie" to "Search for a movie", "caps" to "Capabilities")
+private val params = mapOf("q" to "text", "cat" to "categories", "season" to "season", "ep" to "episode", "imdbid" to "IMDb", "tmdbid" to "TMDB", "tvdbid" to "TVDB", "tvmazeid" to "TVmaze", "rid" to "TVRage", "artist" to "artist", "album" to "album", "author" to "author", "title" to "title", "year" to "year", "genre" to "genre", "offset" to "from", "limit" to "up to", "maxage" to "days at most")
 
 /** "Search for a movie · IMDb 0133093": what the log holds as `t=movie&imdbid=0133093`, in words. The text comes as it was, with its ampersands. */
 internal fun queryText(query: String?): String {
@@ -411,7 +411,7 @@ private fun Overlap(days: Int) {
     Card(spacing = 8.dp, title = "What each one alone brought") {
         Await(loaded) { o ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (o.since == null) return@Await Muted("No downloads are noted yet. Each release Radarr or Sonarr downloads from now on is, with the other indexers that offered it.")
+                if (o.since == null) return@Await Muted("No downloads are noted yet. Each release an instance downloads from now on is, with the other indexers that offered it.")
                 val idle = o.indexers.filter { it.enabled && it.grabs == 0L }.map { it.name }
                 val twice = o.indexers.filter { it.grabs > 0 && it.onlyHere == 0L && it.unknown == 0L }.map { it.name }
                 if (idle.isNotEmpty()) Text("Nothing was downloaded from ${idle.joinToString(", ")}.")
@@ -441,7 +441,7 @@ fun AnswerStatsPage() {
         }
         Await(loaded) { a ->
             val t = a.totals
-            if (t.answers == 0L) return@Await Empty(Icons.Chart, "No answers in this time", "They are counted once Radarr or Sonarr search through Predatarr.", "Index sync") { shell.go(Page.IndexSync) }
+            if (t.answers == 0L) return@Await Empty(Icons.Chart, "No answers in this time", "They are counted once an instance searches through Predatarr.", "Index sync") { shell.go(Page.IndexSync) }
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Card {
                     Tile("Answers", number(t.answers), "About ${number(t.answers / view.hours)} an hour.")

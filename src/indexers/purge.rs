@@ -9,6 +9,7 @@ use sqlx::SqlitePool;
 
 use crate::arr::ArrClient;
 use crate::db::indexers as db;
+use crate::indexers::params::BY_NAME;
 
 const MAX_LOOKUPS: usize = 25;
 
@@ -67,6 +68,10 @@ async fn try_purge(
         .collect();
     if indexers.is_empty() {
         return Ok(0);
+    }
+    // The other apps search by name, in words of their own making: every cached search by a name goes.
+    if client.kind.main().is_none() {
+        return db::cache_purge_terms(pool, &indexers, &[BY_NAME.to_owned()]).await.map_err(|e| e.to_string());
     }
     let mut terms = Vec::new();
     for id in movie_ids.iter().take(MAX_LOOKUPS) {

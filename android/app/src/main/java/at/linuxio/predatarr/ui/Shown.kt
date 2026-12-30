@@ -19,7 +19,7 @@ enum class HomePart(val title: String, val hint: String) {
     UPCOMING("Upcoming titles", "Shown only when some wait for you"),
     WATCHING("Continue watching", "Videos you have not finished"),
     VIEWS("Your views", "Those you have put on the dashboard"),
-    INSTANCES("Sonarr and Radarr", "How much of each meets its target"),
+    INSTANCES("Instances", "How much of each meets its target"),
     LATEST("Latest in the library", "What was added last"),
 }
 
