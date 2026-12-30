@@ -121,7 +121,18 @@ impl ArrError {
     }
 
     fn retryable(&self) -> bool {
+        self.unanswered()
+    }
+
+    /// No answer of the *arr itself: whether it took the request is not known.
+    pub fn unanswered(&self) -> bool {
         matches!(self, Self::Unreachable(_) | Self::Timeout | Self::Status(502..=504))
+    }
+
+    /// The *arr cannot do it now but may later: it is away, restarting or busy (with its database
+    /// locked it answers 500).
+    pub fn temporary(&self) -> bool {
+        self.unanswered() || matches!(self, Self::Status(408 | 425 | 429 | 500..=599))
     }
 }
 

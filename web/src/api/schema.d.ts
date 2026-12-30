@@ -4863,7 +4863,7 @@ export interface components {
              *     download its quality, languages, and the verdict.
              */
             detail: Record<string, never>;
-            /** @description Why it failed or expired (a short code). */
+            /** @description Why it failed or expired, or why it is tried again (a short code). */
             error?: string | null;
             /** Format: int64 */
             finished_at?: number | null;
@@ -4878,6 +4878,11 @@ export interface components {
             queue_ids: number[];
             /** @description `better_download`, `failed`, `stalled`, `unimportable` or `not_upgrade`. */
             reason: string;
+            /**
+             * Format: int64
+             * @description An approved action the *arr could not take (`error` says why): when it is tried again.
+             */
+            retry_at?: number | null;
             /** @description proposed, approved, executing, done, failed, dismissed or expired. */
             state: string;
             title: string;
@@ -6120,6 +6125,11 @@ export interface components {
              */
             radarr_movie_id?: number | null;
             reason?: string | null;
+            /**
+             * Format: int64
+             * @description The *arr could not take an approved title (`reason` says why): when it is tried again.
+             */
+            retry_at?: number | null;
             /** Format: int64 */
             rule_id?: number | null;
             /** Format: int64 */

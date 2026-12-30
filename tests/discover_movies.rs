@@ -218,6 +218,12 @@ async fn unknown_post_outcome_is_reconciled_and_already_added_counts() {
     e.approve(2001).await;
     assert_eq!(e.decision(2001).await.0, "adding", "no answer: never re-sent blind");
     e.app.state.discover.act().await.unwrap();
+    assert_eq!(e.decision(2001).await.0, "adding", "Radarr gets half a minute first");
+    sqlx::query("UPDATE discovery_decision SET retry_at = 1 WHERE state = 'adding'")
+        .execute(&e.app.state.db)
+        .await
+        .unwrap();
+    e.app.state.discover.act().await.unwrap();
     assert_eq!(e.decision(2001).await.0, "added", "settled by lookup");
     assert_eq!(e.posts().len(), 1, "exactly one POST");
 

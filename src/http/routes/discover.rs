@@ -116,6 +116,8 @@ pub struct DecisionOut {
     pub radarr_movie_id: Option<i64>,
     pub warnings: Vec<String>,
     pub updated_at: Option<i64>,
+    /// The *arr could not take an approved title (`reason` says why): when it is tried again.
+    pub retry_at: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -362,6 +364,7 @@ fn candidate_out(c: &Candidate, row: Option<&ListRow>) -> CandidateOut {
             radarr_movie_id: r.sonarr_series_id.filter(|_| movie),
             warnings: r.warnings_json.as_deref().and_then(|w| serde_json::from_str(w).ok()).unwrap_or_default(),
             updated_at: r.updated_at,
+            retry_at: r.retry_at.filter(|_| r.reason.is_some()),
         })
     });
     CandidateOut {

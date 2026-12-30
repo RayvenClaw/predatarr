@@ -114,7 +114,7 @@ data class Release(val title: String = "", val quality: String = "", val size: L
 @Serializable
 data class Action(
     val id: Long, val action: String = "", val reason: String = "", val state: String = "", val title: String = "", val instanceId: Long = 0,
-    val instanceName: String = "", val error: String? = null, val createdAt: Long = 0, val updatedAt: Long = 0, val detail: JsonObject = JsonObject(emptyMap()),
+    val instanceName: String = "", val error: String? = null, val retryAt: Long? = null, val createdAt: Long = 0, val updatedAt: Long = 0, val detail: JsonObject = JsonObject(emptyMap()),
     val itemIds: List<Long> = emptyList(), val trigger: String = "",
 )
 

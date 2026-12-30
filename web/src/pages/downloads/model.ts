@@ -102,6 +102,7 @@ export const QUEUE_RESULT_LABEL: Record<string, string> = {
   no_download_id: "The *arr gave no download id",
   instance_unreachable: "Could not reach the instance",
   instance_error: "The instance answered with an error",
+  import_too_slow: "The *arr did not finish the import within six hours",
   instance_invalid_response: "The import did not change the library",
   instance_auth_failed: "The instance rejected the API key",
   internal: "Internal error",

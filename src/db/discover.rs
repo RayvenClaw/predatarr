@@ -390,10 +390,14 @@ pub struct DecisionRow {
     pub decided_by: Option<String>,
     pub acted_at: Option<i64>,
     pub updated_at: i64,
+    /// Tries the *arr could not take at the moment.
+    pub attempts: i64,
+    /// When an approved or adding row is due again; `None`: at the next occasion.
+    pub retry_at: Option<i64>,
 }
 
 const DECISION_COLS: &str = "anilist_id, rule_id, instance_id, state, reason, plan_json, sonarr_series_id, \
-                             warnings_json, trace_json, decided_by, acted_at, updated_at";
+                             warnings_json, trace_json, decided_by, acted_at, updated_at, attempts, retry_at";
 
 pub async fn decisions(db: &SqlitePool) -> Result<HashMap<i64, DecisionRow>, sqlx::Error> {
     let rows: Vec<DecisionRow> =
@@ -445,7 +449,7 @@ async fn upsert_decision(db: &SqlitePool, d: &DecisionRow, only_open: bool) -> R
            state = excluded.state, reason = excluded.reason, plan_json = excluded.plan_json,
            sonarr_series_id = excluded.sonarr_series_id, warnings_json = excluded.warnings_json,
            trace_json = excluded.trace_json, decided_by = excluded.decided_by, acted_at = excluded.acted_at,
-           updated_at = excluded.updated_at{guard}"
+           updated_at = excluded.updated_at, attempts = 0, retry_at = NULL{guard}"
     );
     let res = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(d.anilist_id)
@@ -484,6 +488,8 @@ pub async fn put_decision_from(db: &SqlitePool, d: &DecisionRow, from: &[&str]) 
     q.push(", decided_by = ").push_bind(&d.decided_by);
     q.push(", acted_at = ").push_bind(d.acted_at);
     q.push(", updated_at = ").push_bind(d.updated_at);
+    q.push(", attempts = ").push_bind(d.attempts);
+    q.push(", retry_at = ").push_bind(d.retry_at);
     q.push(" WHERE anilist_id = ").push_bind(d.anilist_id).push(" AND state IN (");
     let mut sep = q.separated(", ");
     for s in from {
@@ -506,7 +512,11 @@ pub async fn transition(
         return Ok(vec![]);
     }
     let mut q = QueryBuilder::<Sqlite>::new("UPDATE discovery_decision SET state = ");
-    q.push_bind(to).push(", reason = NULL, decided_by = ").push_bind(actor).push(", updated_at = ").push_bind(now);
+    q.push_bind(to)
+        .push(", reason = NULL, attempts = 0, retry_at = NULL, decided_by = ")
+        .push_bind(actor)
+        .push(", updated_at = ")
+        .push_bind(now);
     q.push(" WHERE anilist_id IN (");
     let mut sep = q.separated(", ");
     for id in ids {
@@ -519,6 +529,32 @@ pub async fn transition(
     }
     q.push(") RETURNING anilist_id");
     q.build_query_scalar().fetch_all(db).await
+}
+
+/// When the next row the *arr could not take is due again.
+pub async fn next_retry(db: &SqlitePool) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar("SELECT MIN(retry_at) FROM discovery_decision WHERE state IN ('approved', 'adding')")
+        .fetch_one(db)
+        .await
+}
+
+/// An add a crash cut short is due at once.
+pub async fn retry_interrupted(db: &SqlitePool, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE discovery_decision SET retry_at = ? WHERE state = 'adding' AND retry_at IS NULL")
+        .bind(now)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Sonarr writes attempted since `since` for other titles than `id` (the daily cap: a title tried
+/// again is one write).
+pub async fn other_writes_since(db: &SqlitePool, since: i64, id: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM discovery_decision WHERE acted_at > ? AND anilist_id <> ?")
+        .bind(since)
+        .bind(id)
+        .fetch_one(db)
+        .await
 }
 
 /// Sonarr writes attempted since `since` (the daily cap).
@@ -551,6 +587,7 @@ pub struct ListRow {
     pub sonarr_series_id: Option<i64>,
     pub warnings_json: Option<String>,
     pub updated_at: Option<i64>,
+    pub retry_at: Option<i64>,
 }
 
 #[derive(Debug, Default)]
@@ -575,7 +612,7 @@ pub async fn list(db: &SqlitePool, f: &ListFilter) -> Result<Vec<ListRow>, sqlx:
     let mut q = QueryBuilder::<Sqlite>::new(
         "SELECT c.anilist_id, c.payload_json, c.start_key, m.tvdb_id, m.tvdb_season, m.tmdb_id, m.via, m.confidence,
                 d.rule_id, d.instance_id, d.state, d.reason, d.plan_json, d.sonarr_series_id, d.warnings_json,
-                d.updated_at
+                d.updated_at, d.retry_at
          FROM anime_candidate c
          LEFT JOIN anime_mapping m ON m.anilist_id = c.anilist_id
          LEFT JOIN discovery_decision d ON d.anilist_id = c.anilist_id

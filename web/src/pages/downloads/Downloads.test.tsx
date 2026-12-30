@@ -35,6 +35,7 @@ function action(id: number, over: Partial<QueueAction> = {}): QueueAction {
     state: "proposed",
     trigger: "auto",
     error: null,
+    retry_at: null,
     queue_ids: [11],
     item_ids: [8],
     detail: detail({
@@ -695,6 +696,11 @@ describe("downloads page", () => {
             : [
                 action(3, { state: "done", trigger: "manual" }),
                 action(2, { state: "expired", error: "no_longer_better" }),
+                action(4, {
+                  state: "approved",
+                  error: "instance_unreachable",
+                  retry_at: Math.floor(Date.now() / 1000) + 600,
+                }),
               ],
       }),
       "GET /queue/entries": {
@@ -724,6 +730,9 @@ describe("downloads page", () => {
     expect(
       within(past).getByText("Result: The download no longer beats the current file"),
     ).toBeTruthy();
+    expect(
+      within(past).getByText(/^Could not reach the instance\. Next try/).textContent,
+    ).toContain("in 10 min");
 
     const proposedCall = api
       .find("GET", "/queue/actions")

@@ -132,6 +132,7 @@ val QUEUE_RESULT = mapOf(
     "no_download_id" to "The *arr gave no download id",
     "instance_unreachable" to "Could not reach the instance",
     "instance_error" to "The instance answered with an error",
+    "import_too_slow" to "The *arr did not finish the import within six hours",
     "instance_invalid_response" to "The import did not change the library",
     "instance_auth_failed" to "The instance rejected the API key",
     "internal" to "Internal error",

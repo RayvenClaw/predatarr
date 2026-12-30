@@ -29,6 +29,17 @@ struct ArrState {
     listing_status: u16,
     /// After each queue read the first entry finishes and leaves: a queue that moves while read.
     finish_one_per_read: bool,
+    /// The statuses the next POSTed commands get instead of being taken; 504 takes the command all
+    /// the same (a gateway gave up on the answer).
+    refuse_commands: Vec<u16>,
+    /// The same for removals.
+    refuse_removals: Vec<u16>,
+    /// The state every command reports; empty is `completed`.
+    command_state: String,
+    /// Reading a command's state is answered with 503.
+    command_state_down: bool,
+    /// The *arr took an import but has not carried it out: the files stay as they are.
+    import_waits: bool,
 }
 
 #[derive(Clone, Default)]
@@ -81,9 +92,16 @@ impl Respond for QueueDelete {
     fn respond(&self, req: &Request) -> ResponseTemplate {
         let mut s = self.0.0.lock().unwrap();
         let id: i64 = req.url.path().rsplit('/').next().unwrap().parse().unwrap();
+        let refused = if s.refuse_removals.is_empty() { 200 } else { s.refuse_removals.remove(0) };
+        if !matches!(refused, 200 | 504) {
+            return ResponseTemplate::new(refused);
+        }
         s.deleted.push(format!("{}?{}", req.url.path(), req.url.query().unwrap_or("")));
         let before = s.queue.len();
         s.queue.retain(|r| r["id"] != id);
+        if refused == 504 {
+            return ResponseTemplate::new(504);
+        }
         if s.queue.len() == before { ResponseTemplate::new(404) } else { ResponseTemplate::new(200) }
     }
 }
@@ -93,7 +111,11 @@ impl Respond for PostCommand {
     fn respond(&self, req: &Request) -> ResponseTemplate {
         let mut s = self.0.0.lock().unwrap();
         let body: Value = serde_json::from_slice(&req.body).unwrap();
-        if body["name"] == "ManualImport" {
+        let refused = if s.refuse_commands.is_empty() { 201 } else { s.refuse_commands.remove(0) };
+        if !matches!(refused, 201 | 504) {
+            return ResponseTemplate::new(refused);
+        }
+        if body["name"] == "ManualImport" && !s.import_waits {
             for f in body["files"].as_array().unwrap() {
                 s.imported.extend(f["movieId"].as_i64());
             }
@@ -107,16 +129,36 @@ impl Respond for PostCommand {
             s.queue.retain(|r| !dl.contains(&r["downloadId"].as_str().unwrap_or("").to_owned()));
         }
         s.commands.push(body.clone());
+        if refused == 504 {
+            return ResponseTemplate::new(504);
+        }
         ResponseTemplate::new(201)
             .set_body_json(json!({ "id": 500 + s.commands.len(), "name": body["name"], "status": "queued" }))
     }
 }
 
-struct GetCommand;
+struct GetCommand(Arr);
 impl Respond for GetCommand {
     fn respond(&self, req: &Request) -> ResponseTemplate {
         let id: i64 = req.url.path().rsplit('/').next().unwrap().parse().unwrap();
-        ResponseTemplate::new(200).set_body_json(json!({ "id": id, "name": "ManualImport", "status": "completed" }))
+        let s = self.0.0.lock().unwrap();
+        if s.command_state_down {
+            return ResponseTemplate::new(503);
+        }
+        let state = if s.command_state.is_empty() { "completed" } else { &s.command_state };
+        ResponseTemplate::new(200).set_body_json(json!({ "id": id, "name": "ManualImport", "status": state }))
+    }
+}
+
+/// `GET /command`: every command the mock took, with its body.
+struct ListCommands(Arr);
+impl Respond for ListCommands {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        let s = self.0.0.lock().unwrap();
+        let all = s.commands.iter().enumerate();
+        let list: Vec<Value> =
+            all.map(|(n, b)| json!({ "id": 501 + n, "name": b["name"], "status": "started", "body": b })).collect();
+        ResponseTemplate::new(200).set_body_json(list)
     }
 }
 
@@ -167,7 +209,13 @@ async fn mount(server: &MockServer) -> Arr {
         .await;
     Mock::given(method("GET"))
         .and(path_regex(r"^/api/v3/command/\d+$"))
-        .respond_with(GetCommand)
+        .respond_with(GetCommand(arr.clone()))
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v3/command"))
+        .respond_with(ListCommands(arr.clone()))
         .with_priority(1)
         .mount(server)
         .await;
@@ -242,6 +290,34 @@ impl Q {
         let deps = self.app.state.hunt.deps();
         let client = client_for(deps, &inst).unwrap();
         engine::run(deps, &inst, &client, &settings, &self.app.state.hunt.events, self.t0 + secs).await.unwrap()
+    }
+
+    /// The pass between scans: only what is approved and due.
+    async fn resume(&self, settings: Value, secs: i64) -> Report {
+        let settings = InstanceSettings::default().patched(&settings).unwrap();
+        let inst = lib::get_instance(&self.app.state.db, self.id).await.unwrap().unwrap();
+        let deps = self.app.state.hunt.deps();
+        let client = client_for(deps, &inst).unwrap();
+        engine::resume(deps, &inst, &client, &settings, &self.app.state.hunt.events, self.t0 + secs).await.unwrap()
+    }
+
+    /// Two better downloads, both proposed and approved by a person.
+    async fn two_approved() -> Self {
+        let q = Self::new().await;
+        q.offer(vec![german_release(11, 8, "DL1"), german_release(12, 1, "DL2")]);
+        q.scan(on(json!({})), 0).await;
+        q.scan(on(json!({})), 2 * HOUR).await;
+        for a in q.actions().await {
+            assert!(qdb::approve(&q.app.state.db, a.id, predatarr::now()).await.unwrap());
+        }
+        q
+    }
+
+    /// State, error and tries of every action, oldest first.
+    async fn tries(&self) -> Vec<(String, Option<String>, i64)> {
+        let mut all = self.actions().await;
+        all.sort_by_key(|a| a.id);
+        all.into_iter().map(|a| (a.state, a.error, a.attempts)).collect()
     }
 
     async fn actions(&self) -> Vec<qdb::ActionRow> {
@@ -1657,4 +1733,193 @@ async fn only_a_number_the_arr_stumbles_over_is_asked_about() {
     let detail: Value = serde_json::from_str(&other.detail_json).unwrap();
     let n = &detail["files"][0]["numbering"];
     assert_eq!((n["name"].as_str(), n["name_season"].as_i64()), (Some("17"), Some(2)), "{detail}");
+}
+
+fn tried(state: &str, error: Option<&str>, attempts: i64) -> (String, Option<String>, i64) {
+    (state.into(), error.map(str::to_owned), attempts)
+}
+
+#[tokio::test]
+async fn a_busy_arr_gets_the_approved_imports_again_later() {
+    let q = Q::two_approved().await;
+    // Its database is locked: the first import is refused, and the second is not even sent.
+    q.arr.set(|s| s.refuse_commands = vec![500]);
+    let at = 2 * HOUR + 60;
+    let r = q.scan(on(json!({})), at).await;
+    assert_eq!((r.done, r.failed), (0, 0), "{r:?}");
+    assert_eq!(q.tries().await, [tried("approved", Some("instance_error"), 1), tried("approved", None, 0)]);
+    assert!(q.arr.posts().is_empty());
+    let next = qdb::next_run(&q.app.state.db, q.id, 0).await.unwrap().unwrap();
+    assert!((q.t0 + at + 30..q.t0 + at + 45).contains(&next), "due in half a minute: {next}");
+
+    // Not before its time.
+    q.resume(on(json!({})), at + 10).await;
+    assert!(q.arr.posts().is_empty());
+
+    let r = q.resume(on(json!({})), at + 60).await;
+    assert_eq!((r.done, r.proposed), (2, 0), "{r:?}");
+    assert_eq!(q.arr.posts().len(), 2, "each import once");
+    assert_eq!(q.tries().await, [tried("done", None, 1), tried("done", None, 0)]);
+    assert_eq!(qdb::next_run(&q.app.state.db, q.id, 0).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn an_import_whose_answer_was_lost_is_looked_up_not_sent_twice() {
+    let q = Q::two_approved().await;
+    q.arr.set(|s| s.refuse_commands = vec![504]);
+    q.scan(on(json!({})), 2 * HOUR + 60).await;
+    assert_eq!(q.tries().await[0], tried("approved", Some("instance_error"), 1));
+    // The import ran, so the download has left the queue: that is no reason to call it expired.
+    let r = q.resume(on(json!({})), 2 * HOUR + 180).await;
+    assert_eq!(r.done, 2, "{r:?}");
+    let imports = q.arr.posts();
+    assert_eq!(imports.len(), 2, "one POST per download: {imports:?}");
+    assert!(q.tries().await.iter().all(|t| t.0 == "done"));
+}
+
+#[tokio::test]
+async fn an_import_the_arr_is_still_working_on_is_followed_and_holds_the_next_one() {
+    let q = Q::two_approved().await;
+    q.arr.set(|s| {
+        s.import_waits = true;
+        s.command_state = "started".into();
+        s.command_state_down = true;
+    });
+    let at = 2 * HOUR + 60;
+    q.scan(on(json!({})), at).await;
+    assert_eq!(q.tries().await, [tried("executing", None, 0), tried("approved", None, 0)], "taken, no try is lost");
+    q.arr.set(|s| s.command_state_down = false);
+    q.resume(on(json!({})), at + 60).await;
+    assert_eq!(q.tries().await, [tried("executing", None, 0), tried("approved", None, 0)]);
+    assert_eq!(q.arr.posts().len(), 1, "one import at a time");
+
+    // Now it is done with it.
+    q.arr.set(|s| {
+        s.import_waits = false;
+        s.command_state.clear();
+        s.imported.insert(8);
+        s.queue.retain(|r| r["downloadId"] != "DL1");
+    });
+    let r = q.resume(on(json!({})), at + 300).await;
+    assert_eq!(r.done, 2, "{r:?}");
+    assert_eq!(q.arr.posts().len(), 2);
+}
+
+#[tokio::test]
+async fn an_import_the_arr_never_finishes_ends_as_failed() {
+    let q = Q::two_approved().await;
+    q.arr.set(|s| {
+        s.import_waits = true;
+        s.command_state = "started".into();
+        s.command_state_down = true;
+    });
+    q.scan(on(json!({})), 2 * HOUR + 60).await;
+    q.arr.set(|s| {
+        s.command_state_down = false;
+        s.refuse_commands = vec![500];
+    });
+    q.resume(on(json!({})), 9 * HOUR).await;
+    assert_eq!(q.tries().await[0], tried("failed", Some("import_too_slow"), 0));
+}
+
+#[tokio::test]
+async fn an_import_the_arr_dropped_in_a_restart_is_sent_again() {
+    let q = Q::two_approved().await;
+    q.arr.set(|s| {
+        s.import_waits = true;
+        s.command_state = "orphaned".into();
+    });
+    let at = 2 * HOUR + 60;
+    q.scan(on(json!({ "queue_actions_per_scan": 1 })), at).await;
+    assert_eq!(q.tries().await[0], tried("approved", Some("instance_invalid_response"), 1));
+    q.arr.set(|s| {
+        s.import_waits = false;
+        s.command_state.clear();
+    });
+    let r = q.resume(on(json!({})), at + 60).await;
+    assert_eq!(r.done, 2, "{r:?}");
+}
+
+#[tokio::test]
+async fn a_removal_is_tried_again_and_given_up_after_ten_tries() {
+    let q = Q::new().await;
+    q.arr.set(|s| s.queue = vec![failed_entry(21, "F1", 1), failed_entry(22, "F2", 9)]);
+    let s = on(json!({ "queue_mode_failed": "auto" }));
+    // The first is removed though the answer is lost; the second has to wait.
+    q.arr.set(|a| a.refuse_removals = vec![504]);
+    q.scan(s.clone(), 0).await;
+    assert_eq!(q.tries().await, [tried("approved", Some("instance_error"), 1), tried("approved", None, 0)]);
+    q.arr.set(|a| a.refuse_removals = vec![503; 20]);
+    let mut at = 0;
+    for _ in 0..9 {
+        at += HOUR;
+        q.scan(s.clone(), at).await;
+    }
+    assert_eq!(q.tries().await, [tried("done", None, 1), tried("approved", Some("instance_error"), 9)]);
+    let r = q.scan(s.clone(), at + 2 * HOUR).await;
+    assert_eq!(r.failed, 1, "{r:?}");
+    assert_eq!(q.tries().await[1].0, "failed");
+    assert_eq!(q.arr.deleted().len(), 1);
+}
+
+#[tokio::test]
+async fn an_automatic_removal_never_overtakes_an_import_that_is_tried_again() {
+    let q = Q::new().await;
+    let spanish = release(11, 8, "DL1", json!([{ "id": 3, "name": "Spanish" }]), 0);
+    q.offer(vec![spanish]);
+    q.scan(on(json!({ "queue_remove_not_upgrade": false })), 0).await;
+    by_hand(&q, 11, "manual_import").await;
+    q.arr.set(|s| s.refuse_commands = vec![503]);
+    let trusting = on(json!({ "queue_mode": "auto", "queue_not_upgrade_trust_arr": true }));
+    q.scan(trusting.clone(), 60).await;
+    q.scan(trusting.clone(), 70).await;
+    assert!(q.arr.deleted().is_empty(), "the person chose to import it");
+    assert_eq!(q.actions().await.len(), 1);
+    assert_eq!(q.scan(trusting, 180).await.done, 1);
+    assert_eq!(q.arr.posts().len(), 1);
+}
+
+#[tokio::test]
+async fn an_arr_that_lists_no_downloads_after_a_restart_does_not_end_a_retry() {
+    let q = Q::two_approved().await;
+    q.arr.set(|s| s.refuse_commands = vec![503]);
+    let at = 2 * HOUR + 60;
+    q.scan(on(json!({})), at).await;
+    // The failure is as old as that scan, whose clock is two hours ahead of the real one.
+    sqlx::query("UPDATE queue_action SET updated_at = ?").bind(q.t0 + at).execute(&q.app.state.db).await.unwrap();
+    let mut queue = vec![];
+    q.arr.set(|s| queue = std::mem::take(&mut s.queue));
+    q.resume(on(json!({})), at + 60).await;
+    assert_eq!(q.tries().await[0], tried("approved", Some("instance_error"), 2));
+    assert_eq!(q.tries().await[1], tried("approved", None, 0));
+    q.arr.set(|s| s.queue = queue);
+    q.resume(on(json!({})), at + 180).await;
+    assert!(q.tries().await.iter().all(|t| t.0 == "done"), "{:?}", q.tries().await);
+}
+
+#[tokio::test]
+async fn the_worker_wakes_by_itself_when_a_retry_is_due() {
+    let q = Q::two_approved().await;
+    let db = &q.app.state.db;
+    let settings = InstanceSettings::default().patched(&on(json!({}))).unwrap();
+    sqlx::query("UPDATE instance SET settings_json = ?")
+        .bind(serde_json::to_string(&settings).unwrap())
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE queue_action SET attempts = 1, retry_at = ?")
+        .bind(predatarr::now() + 4)
+        .execute(db)
+        .await
+        .unwrap();
+    q.app.state.hunt.start(q.id);
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert!(q.arr.posts().iter().all(|p| p["name"] != "ManualImport"), "not before its time");
+    for _ in 0..60 {
+        if q.tries().await.iter().all(|t| t.0 == "done") {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    panic!("{:?}", q.tries().await);
 }

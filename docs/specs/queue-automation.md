@@ -224,7 +224,7 @@ demand (approval, "scan now").
    (still in the queue, same class, setting still on, for `not_upgrade` the *arr still says so). An *import* is judged against the stored
    library, the touched items are refetched, it is judged again, `ManualImport` (mode `auto`,
    quality/languages/flags exactly as the *arr listed them) is sent, the command is polled
-   (≤ 120 s), items are refetched, and every item's file id must have changed. The action's
+   (≤ 60 s, then followed by later passes, §5.11), items are refetched, and every item's file id must have changed. The action's
    detail then records what the import did for the targets (`import_result`: items now `fixed`,
    `not_fixed`, or `unverified` when the file cannot be judged yet, e.g. no mediaInfo); only a
    fixed item's outcome is credited to the queue. When the download was a hunt's grab, the hunt's
@@ -324,6 +324,32 @@ Nothing is changed on the client; answers are capped at 4 MiB and 2000 slots, th
 Tested against a mock SABnzbd and recorded answers shaped as the clients' API documentation shows
 (`src/sendto/queue.rs` tests, `tests/queue_client.rs`); not yet against a real SABnzbd or NZBGet.
 
+### 5.11 An *arr that is busy
+
+Radarr and Sonarr run one import at a time and are slow to take new work, or refuse it (500 with a locked database,
+503, no answer), while they import, scan or restart. A decision survives that:
+
+- **Tried again.** An approved action that meets no answer, a 5xx, 408, 425 or 429, or whose import command ended
+  as failed, aborted, cancelled or orphaned, goes back to `approved` with `error` (why), `attempts` and `retry_at`: after
+  30 s, 1, 2, 5, 10, 20 and 30 min, then hourly. The tenth try in vain makes it `failed` (a bit over three hours). It counts
+  once against the daily limit. Each try judges the download afresh, so it can still expire. A refusal that will not
+  change (4xx, an import that completed without a new file) fails at once.
+- **One sign is enough.** The first busy answer ends the round; the other approved actions wait 30 s without a try spent,
+  as do those past `queue_actions_per_scan`.
+- **Followed, not sent twice.** What is sent is recorded first (`sent_json`: the command's id, and each item's file before).
+  A scan waits 60 s for an import. After that, or when the answer was lost, the row stays `executing` or `approved` and a later
+  pass asks for the command by its id, or finds it in `GET /command` by the download id. The items' files decide whether the import happened,
+  also when the download has left the queue. It is sent again only if the *arr does not know the command and the files are as
+  they were. Meanwhile no other import is sent. One not finished after six hours is `failed` (`import_too_slow`). A removal
+  whose answer was lost is done once the download is gone.
+- **Nothing overtakes it.** A download with an approved action gets no other proposal and no other action.
+- **A restart.** An *arr that has just started lists no downloads. For ten minutes after a try in vain, approved actions
+  whose download is missing wait instead of expiring.
+
+Between the scans, the worker wakes when an action is due (`queue::engine::resume`): that pass reads the queue once, judges no other
+download and proposes nothing. When the queue itself cannot be read, the next pass is five minutes later.
+Titles approved under Upcoming are treated alike ([anime-discovery](anime-discovery.md)).
+
 ## 6. Storage (migration 0007)
 
 - `queue_seen(instance_id, queue_id, group_key, title, status, first_seen_at, last_seen_at,
@@ -331,7 +357,8 @@ Tested against a mock SABnzbd and recorded answers shaped as the clients' API do
   replaced wholesale each scan (`arr_*` since migration 0017, `active_since` since 0138, `judged_at` since 0144).
 - `queue_action(id, instance_id, group_key, queue_ids_json, title, action import|remove,
   reason better_download|arr_upgrade|failed|stalled|unimportable|not_upgrade|pending_not_upgrade|no_progress|manual_import|manual_remove, item_ids_json, detail_json, state, trigger
-  auto|manual, error, created_at, updated_at, finished_at)`. States: `proposed → approved →
+  auto|manual, error, created_at, updated_at, finished_at, attempts, retry_at, sent_json)` (the last three since migration
+  0146, §5.11). States: `proposed → approved →
   executing → done | failed`; `dismissed`, `expired`. A unique index allows one open action per
   download and kind.
 - `queue_left(instance_id, group_key, left_at)` (migration 0078): downloads a person left

@@ -343,7 +343,7 @@ data class CreatedApiKey(
 @Serializable
 data class DecisionOut(
     val instanceId: Long? = null, val plan: JsonElement = JsonNull, val radarrMovieId: Long? = null, val reason: String? = null,
-    val ruleId: Long? = null, val sonarrSeriesId: Long? = null, val state: String = "", val updatedAt: Long? = null,
+    val retryAt: Long? = null, val ruleId: Long? = null, val sonarrSeriesId: Long? = null, val state: String = "", val updatedAt: Long? = null,
     val warnings: List<String> = emptyList(),
 )
 

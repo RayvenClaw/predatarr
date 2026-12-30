@@ -150,7 +150,8 @@ private fun CandidateSheet(id: Long) = Column(Modifier.padding(horizontal = Size
             if (d?.reason != null) Notice(DISCOVERY_REASON.of(d.reason), Icons.Info)
             for (w in d?.warnings.orEmpty()) Notice(if (w == "series_type_mismatch") "The series is not of the type anime in Sonarr. Predatarr won't change that." else w.replace('_', ' '))
             if (plan != null) Fact("In $arr", plan.text())
-            if (d?.state == "approved") Muted("Waiting to be added to $arr, within the changes allowed for a day.")
+            if (d?.retryAt != null) Muted("$arr could not take it yet. Next try ${ago(d.retryAt, now, coming = true)}.")
+            else if (d?.state == "approved") Muted("Waiting to be added to $arr, within the changes allowed for a day.")
             val state = d?.state
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (d != null && state !in listOf("rejected", "adding", "added", "season_monitored")) Button(if (state == "approved") "Take it back" else "Reject", Modifier.weight(1f), Icons.Close) { shell.discover("reject", listOf(id)) }

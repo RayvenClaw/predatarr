@@ -152,7 +152,7 @@ fn arr_time(ts: i64) -> String {
     crate::date::format_rfc3339(ts).unwrap_or_else(|| "1970-01-01T00:00:00Z".into())
 }
 
-fn parse_time(s: Option<&str>) -> Option<i64> {
+pub(crate) fn parse_time(s: Option<&str>) -> Option<i64> {
     crate::date::parse_rfc3339(s?)
 }
 
