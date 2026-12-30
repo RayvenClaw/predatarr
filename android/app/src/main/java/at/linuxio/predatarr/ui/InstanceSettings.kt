@@ -48,7 +48,7 @@ internal fun Setting.fault(value: JsonElement?): String? {
 
 /** All that is wrong with a set of settings for this [kind] of instance, by the name of the setting. */
 internal fun faults(set: Map<String, JsonElement>, kind: String): Map<String, String> = buildMap {
-    for (group in settingGroups) for (one in group.all) if (one.only == null || one.only == kind) one.fault(set[one.key])?.let { put(one.key, it) }
+    for (group in settingGroups) if (fits(group.only, kind)) for (one in group.all) if (fits(one.only, kind)) one.fault(set[one.key])?.let { put(one.key, it) }
     if ("window_end" !in this && set["window_start"] == set["window_end"]) put("window_end", "It has to end at another time than it starts.")
 }
 
@@ -77,6 +77,7 @@ fun InstanceSettingsPage(id: Long) = Column(Modifier.fillMaxSize()) {
     val one = loaded.value
     val kind = one?.get("kind").text
     val app = app(kind)
+    val sections = sections.filter { fits(it.only, kind) }
     val stored = (one?.get("settings") as? JsonObject).orEmpty()
     val bazarr = ((one?.get("bazarr") as? JsonObject)?.get("configured")).text == "true"
     val set = stored + changes
@@ -111,8 +112,8 @@ fun InstanceSettingsPage(id: Long) = Column(Modifier.fillMaxSize()) {
                     }
                     if (!on) Muted(section.without.replace("the *arr", app))
                 }
-                if (on) for (group in settingGroups.filter { it.section == section.id }) {
-                    val shown = group.all.filter { s -> (s.only == null || s.only == kind) && s.key != section.key.takeIf { s.kind == Kind.SWITCH } && (all || !s.more || s.key in faults || s.key in changes) && (s.used(set) || s.key in faults) }
+                if (on) for (group in settingGroups.filter { it.section == section.id && fits(it.only, kind) }) {
+                    val shown = group.all.filter { s -> fits(s.only, kind) && s.key != section.key.takeIf { s.kind == Kind.SWITCH } && (all || !s.more || s.key in faults || s.key in changes) && (s.used(set) || s.key in faults) }
                     if (shown.isNotEmpty()) Card(title = group.title.takeIf { it != section.title }) {
                         Muted(group.text.replace("the *arr", app))
                         for (s in shown) key(s.key) { SettingField(s, set[s.key], app, faults[s.key], section, bazarr) { put(s.key, it) } }

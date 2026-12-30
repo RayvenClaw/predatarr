@@ -1972,7 +1972,8 @@ export interface paths {
         put?: never;
         /**
          * Hunt a whole season, or every season, of a series with season searches: one search unit per
-         *     season, however many of its episodes need a fix. Sonarr only.
+         *     season, however many of its episodes need a fix. For an artist or author, every album or book
+         *     that needs a fix is searched, one search unit each; a movie has no group.
          */
         post: operations["group_hunt"];
         delete?: never;
@@ -5147,7 +5148,7 @@ export interface components {
             scope: string;
         };
         /** @enum {string} */
-        ArrKind: "radarr" | "sonarr";
+        ArrKind: "radarr" | "sonarr" | "lidarr" | "readarr" | "chaptarr" | "whisparr" | "whisparr_v3";
         /** @description What one *arr request got (spec §8.6). */
         ArrRequestOut: {
             /** @description What each indexer asked answered (the request log rows). */
@@ -7514,7 +7515,7 @@ export interface components {
             queued: number;
             /**
              * Format: int64
-             * @description Season searches the hunt sends, which is also the search units it costs.
+             * @description Season searches (for an artist or author: album or book searches) the hunt sends, which is also the search units it costs.
              */
             searches: number;
         };
@@ -10567,6 +10568,8 @@ export interface components {
             before: components["schemas"]["Status"];
             /** Format: int64 */
             episode?: number | null;
+            /** @description The name of the episode, album, book or scene. */
+            episode_title?: string | null;
             /** Format: int64 */
             item_id: number;
             /** @description What needs fixing: with the new definition for a new finding, with the old for a cleared one. */
@@ -10603,6 +10606,8 @@ export interface components {
             audio: string[];
             /** Format: int64 */
             episode?: number | null;
+            /** @description The name of the episode, album, book or scene. */
+            episode_title?: string | null;
             /** Format: int64 */
             instance_id: number;
             /** Format: int64 */
@@ -11132,7 +11137,10 @@ export interface components {
         };
         /** @description One rating of a title. */
         RatingInfo: {
-            /** @description `imdb`, `tmdb`, `metacritic`, `rottenTomatoes`, `trakt`, or `sonarr`. */
+            /**
+             * @description `imdb`, `tmdb`, `metacritic`, `rottenTomatoes`, `trakt`, or the app that names no source:
+             *     `sonarr`, `lidarr`, `readarr`, `chaptarr`.
+             */
             source: string;
             /**
              * Format: double

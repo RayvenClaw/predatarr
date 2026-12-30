@@ -5,7 +5,7 @@
 //! The quality comes from the filter's title parser; the title is whatever stands before the first
 //! marker (year, season and episode, resolution, source, codec, language tag, release flag).
 
-use crate::arr::ArrKind;
+use crate::arr::MainKind;
 use crate::filter::quality::{self, Source};
 use crate::filter::title;
 
@@ -165,8 +165,8 @@ fn strip(t: &str) -> &str {
 
 fn quality_label(title: &str) -> Option<String> {
     // Radarr takes a file's extension for a quality (`.wmv` is SDTV); in a name it says nothing.
-    let title = title::without_extension(title, ArrKind::Radarr);
-    let q = quality::parse(title, ArrKind::Radarr).quality?;
+    let title = title::without_extension(title, MainKind::Radarr);
+    let q = quality::parse(title, MainKind::Radarr).quality?;
     use Source::*;
     let src = match q.source {
         Hdtv => "HDTV",
@@ -176,7 +176,7 @@ fn quality_label(title: &str) -> Option<String> {
         Remux => "Remux",
         // Named by the source alone, whatever resolution the *arr files them under.
         Workprint | Cam | Telesync | Telecine | Screener | Regional | Dvd | DvdR | RawHd | BrDisk => {
-            return Some(q.name(ArrKind::Radarr).to_owned());
+            return Some(q.name(MainKind::Radarr).to_owned());
         }
     };
     Some(format!("{}p {src}", q.resolution))

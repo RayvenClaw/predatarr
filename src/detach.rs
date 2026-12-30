@@ -96,12 +96,15 @@ pub async fn detach(st: &AppState, inst: &InstanceRow, apply: bool, actor: &str)
         webhook.map(|n| if n == 0 { vec![] } else { vec![format!("{} deleted", count(n, "webhook", "webhooks"))] });
     parts.push(part("webhook", webhook));
 
-    let run = if apply { Run::Remove } else { Run::RemovePreview };
-    // A write answers with what it did; the plan it carries is what it took back.
-    let formats = arrcfg::language_formats(deps, inst, run, actor).await.map(|r| formats_items(&r.plan));
-    parts.push(part("formats", formats.map_err(|e| e.code().to_owned())));
-    let delay = arrcfg::delay_profiles(deps, inst, run, actor).await.map(|r| delay_items(&r.plan));
-    parts.push(part("delay", delay.map_err(|e| e.code().to_owned())));
+    // The other apps never get any.
+    if crate::arr::MainKind::parse(&inst.kind).is_some() {
+        let run = if apply { Run::Remove } else { Run::RemovePreview };
+        // A write answers with what it did; the plan it carries is what it took back.
+        let formats = arrcfg::language_formats(deps, inst, run, actor).await.map(|r| formats_items(&r.plan));
+        parts.push(part("formats", formats.map_err(|e| e.code().to_owned())));
+        let delay = arrcfg::delay_profiles(deps, inst, run, actor).await.map(|r| delay_items(&r.plan));
+        parts.push(part("delay", delay.map_err(|e| e.code().to_owned())));
+    }
 
     let propers = match arrcfg::propers_recorded(deps, inst.id).await {
         Ok(true) if apply => arrcfg::propers_undo(deps, inst, actor)

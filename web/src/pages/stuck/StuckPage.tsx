@@ -34,6 +34,8 @@ import { GroupHuntButton } from "../findings/GroupHunt";
 import { IgnoreDialog } from "../findings/IgnoreDialog";
 import { causeOf } from "./causes";
 import s from "./Stuck.module.css";
+import { useAppKind } from "../../api/queries";
+import { appOf } from "../../lib/apps";
 
 type Title = Schemas["StuckTitle"];
 type Cause = Schemas["StuckCause"];
@@ -78,6 +80,7 @@ function Action({
   const [open, setOpen] = useState<"language" | "ignore" | null>(null);
   const action = useItemAction();
   const first = t.item_ids[0] ?? 0;
+  const kind = useAppKind(t.instance_id);
   const ignoreSeries = useMutation({
     mutationFn: (o: { reason?: string; until?: number }) =>
       unwrap(
@@ -150,7 +153,7 @@ function Action({
             <IgnoreDialog
               open
               count={t.items}
-              series={series(t)}
+              series={series(t) ? appOf(kind) : undefined}
               busy={busy}
               error={action.error ?? ignoreSeries.error}
               onOpenChange={(o) => {

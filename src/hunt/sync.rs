@@ -16,7 +16,7 @@ use crate::arr::models::{
     MediaManagement, Movie, QualityProfile, ReleaseProfile, Series, SizeLimit, SystemStatus, Tag, poster_path,
     subtitles_for,
 };
-use crate::arr::{ArrClient, ArrError, ArrKind};
+use crate::arr::{ArrClient, ArrError, ArrKind, works};
 use crate::db::library::{self as db, CacheRow, InstanceRow, ItemRecord};
 use crate::lang::{ExternalSub, Lang};
 use crate::media::{FileRecord, TitleRecord};
@@ -141,19 +141,42 @@ pub fn client_for(deps: &Deps, inst: &InstanceRow) -> Result<ArrClient, SyncErro
 
 /// `system/status`, checked against the expected app and minimum version.
 pub async fn check_status(client: &ArrClient) -> Result<SystemStatus, ArrError> {
-    let status: SystemStatus = client.get("/api/v3/system/status", &[]).await?;
-    let app = client.kind.app_name();
+    let status: SystemStatus = match client.get("/api/v3/system/status", &[]).await {
+        // Nothing there: perhaps an app with the other version of the API was added as the wrong kind.
+        Err(ArrError::Status(404)) => {
+            let other = client.other_api().get::<SystemStatus>("/api/v3/system/status", &[]).await;
+            let name = other.ok().and_then(|s| s.app_name).ok_or(ArrError::Status(404))?;
+            let shown: String = name.chars().take(32).collect();
+            return Err(ArrError::UnsupportedVersion(format!("{shown}, not {}", client.kind.app_name())));
+        }
+        r => r?,
+    };
+    match status_problem(client.kind, &status) {
+        None => Ok(status),
+        Some(found) => Err(ArrError::UnsupportedVersion(found)),
+    }
+}
+
+/// What an app that answered is instead of the one it was added as; `None` when it is that one.
+fn status_problem(kind: ArrKind, status: &SystemStatus) -> Option<String> {
+    let app = kind.app_name();
+    let version: String = status.version.chars().take(32).collect();
     if let Some(name) = &status.app_name
         && !name.eq_ignore_ascii_case(app)
     {
-        let shown: String = name.chars().take(32).collect();
-        return Err(ArrError::UnsupportedVersion(format!("{shown}, not {app}")));
-    }
-    match status.major() {
-        Some(major) if major >= client.kind.min_major() => Ok(status),
-        _ => {
-            Err(ArrError::UnsupportedVersion(format!("{app} {}", status.version.chars().take(32).collect::<String>())))
+        // Readarr itself ended; its forks (Bookshelf, …) keep its API under names of their own.
+        let known = ["Radarr", "Sonarr", "Lidarr", "Chaptarr", "Whisparr", "Prowlarr"];
+        if kind != ArrKind::Readarr || known.iter().any(|k| name.eq_ignore_ascii_case(k)) {
+            let shown: String = name.chars().take(32).collect();
+            return Some(format!("{shown}, not {app}"));
         }
+    }
+    match (kind, status.major()) {
+        (_, Some(major)) if kind.majors().contains(&major) => None,
+        (ArrKind::Whisparr | ArrKind::WhisparrV3, Some(2 | 3)) => {
+            Some(format!("Whisparr {version}, which has a type of its own"))
+        }
+        _ => Some(format!("{app} {version}")),
     }
 }
 
@@ -398,16 +421,13 @@ pub async fn full(deps: &Deps, inst: &InstanceRow, progress: &Progress) -> Resul
     let mut report = SyncReport { version: status.version.clone(), ..SyncReport::default() };
     let mut library: Vec<LibraryTitle> = Vec::new();
     let mut shelf = Shelf::default();
-    let (items, keep_series) = match client.kind {
-        ArrKind::Radarr => (
-            radarr(deps, inst, &client, &resolver, &settings, progress, &mut report, &mut library, &mut shelf, now)
-                .await?,
-            vec![],
-        ),
-        ArrKind::Sonarr => {
-            sonarr(deps, inst, &client, &resolver, &settings, progress, &mut report, &mut library, &mut shelf, now)
-                .await?
-        }
+    let (items, keep_series) = if client.kind.movies() {
+        let items =
+            movies(deps, inst, &client, &resolver, &settings, progress, &mut report, &mut library, &mut shelf, now)
+                .await?;
+        (items, vec![])
+    } else {
+        titles(deps, inst, &client, &resolver, &settings, progress, &mut report, &mut library, &mut shelf, now).await?
     };
     progress.set_phase("saving", items.len());
     report.items = items.len();
@@ -618,9 +638,11 @@ pub(crate) async fn movie_extras(
         .collect())
 }
 
-/// Item records for every episode of a series. Its external subtitles are read with it every time, so
+/// Item records for every episode of a series, scene of a site, album of an artist or book of an
+/// author. Its external subtitles are read with it every time, so
 /// they carry no date: one changed every row of the library with every sync.
 pub(crate) fn series_records(
+    kind: ArrKind,
     s: &Series,
     episodes: Vec<Episode>,
     files: &[MediaFile],
@@ -634,14 +656,20 @@ pub(crate) fn series_records(
     let added = parse_time(s.added.as_deref());
     let series_type = SeriesType::of(s.info.series_type.as_deref());
     let ext = db::ExtIds::new(s.tmdb_id, s.tvdb_id, s.imdb_id.as_deref());
-    let renumbered = s.renumbered();
+    // Only Sonarr's episodes have the scene's own numbers.
+    let renumbered = kind == ArrKind::Sonarr && s.renumbered();
     episodes
         .into_iter()
         .map(|ep| {
-            let search_numbers = ep.search_numbers(&s.alternate_titles);
+            let search_numbers =
+                if kind == ArrKind::Sonarr { ep.search_numbers(&s.alternate_titles) } else { Vec::new() };
             let media = (ep.has_file && ep.episode_file_id > 0).then(|| files.get(&ep.episode_file_id)).flatten();
             let file = media.map(|mf| {
                 let mut ev = mf.evidence();
+                if kind.works() {
+                    // Nothing in a song or book is a language track.
+                    (ev.audio, ev.embedded_subs) = (None, None);
+                }
                 match extras {
                     Extras::Unwanted => {}
                     // A file whose folder is not known was not looked for: that is not "none there".
@@ -650,13 +678,14 @@ pub(crate) fn series_records(
                 }
                 ev
             });
-            let air = parse_time(ep.air_date_utc.as_deref());
+            let air = crate::media::parse_time(ep.air_date_utc.as_deref());
             let rec = ItemRecord {
                 kind: "episode",
                 arr_id: ep.id,
                 series_arr_id: Some(s.id),
-                season: Some(ep.season_number),
-                episode: Some(ep.episode_number),
+                season: (!kind.works()).then_some(ep.season_number),
+                // Whisparr's scenes have a season, their year, but no number in it.
+                episode: (kind == ArrKind::Sonarr).then_some(ep.episode_number),
                 absolute_episode: ep.absolute_episode_number.filter(|n| (1..=100_000).contains(n)),
                 search_numbers,
                 title: s.title.clone(),
@@ -665,7 +694,7 @@ pub(crate) fn series_records(
                 sort_title: sort_title.clone(),
                 monitored: s.monitored && ep.monitored,
                 available: air.is_some_and(|t| t <= now),
-                quality_profile_id: Some(s.quality_profile_id).filter(|&p| p > 0),
+                quality_profile_id: ep.quality_profile_id.or(Some(s.quality_profile_id)).filter(|&p| p > 0),
                 original_lang: original_lang.clone(),
                 original_lang_raw: original_lang_raw.clone(),
                 tags: s.tags.clone(),
@@ -684,7 +713,7 @@ pub(crate) fn series_records(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn radarr(
+async fn movies(
     deps: &Deps,
     inst: &InstanceRow,
     client: &ArrClient,
@@ -700,7 +729,9 @@ async fn radarr(
     let raw: Vec<Value> = client.get_list("/api/v3/movie", &[]).await?;
     let mut movies: Vec<Movie> = parse_each(raw, Movie::valid, &mut report.skipped);
     movie_file_scores(client, &mut movies).await?;
-    library.extend(movies.iter().filter_map(LibraryTitle::from_movie));
+    if client.kind.main().is_some() {
+        library.extend(movies.iter().filter_map(LibraryTitle::from_movie));
+    }
     let prev = previous_files(db::existing_files(&deps.db, inst.id, "movie").await?);
 
     let mut out: Vec<(ItemRecord, Option<FileEvidence>)> = Vec::with_capacity(movies.len());
@@ -793,9 +824,13 @@ pub(crate) async fn fetch_series(
     want_extras: bool,
 ) -> (i64, Result<SeriesData, ArrError>) {
     let id = series.id;
-    let q = [("seriesId", id.to_string())];
     let fut = async {
         let mut skipped = 0;
+        if let Some(names) = works::Names::of(client.kind) {
+            let (episodes, files) = fetch_works(client, &names, &series).await?;
+            return Ok((series, episodes, files, Extras::Unwanted));
+        }
+        let q = [("seriesId", id.to_string())];
         let episodes = parse_each(client.get_list("/api/v3/episode", &q).await?, Episode::valid, &mut skipped);
         let files = parse_each(client.get_list("/api/v3/episodefile", &q).await?, MediaFile::valid, &mut skipped);
         let extras = if want_extras {
@@ -815,6 +850,43 @@ pub(crate) async fn fetch_series(
     (id, fut.await)
 }
 
+/// The albums of an artist or books of an author, each with the one file its files come down to.
+async fn fetch_works(
+    client: &ArrClient,
+    names: &works::Names,
+    title: &Series,
+) -> Result<(Vec<Episode>, Vec<MediaFile>), ArrError> {
+    let q = [(names.title_id, title.id.to_string())];
+    let raw: Vec<Value> = client.get_list(names.parts, &q).await?;
+    let mut parts: Vec<Episode> = raw.into_iter().filter_map(|v| works::part(client.kind, title, v)).collect();
+    if !parts.iter().any(|p| p.has_file) {
+        return Ok((parts, Vec::new()));
+    }
+    let raw: Vec<Value> = client.get_list(names.files, &q).await?;
+    let mut files = works::files(client.kind, title.info.path.as_deref(), raw);
+    let mut out = Vec::new();
+    for p in parts.iter_mut().filter(|p| p.has_file) {
+        // Counted, but not in the list: it came or went in between, and the next read tells.
+        let Some(file) = files.remove(&p.id) else { continue };
+        p.episode_file_id = file.id;
+        out.push(file);
+    }
+    Ok((parts, out))
+}
+
+/// Where the app lists its series, sites, artists or authors.
+pub(crate) fn titles_path(kind: ArrKind) -> &'static str {
+    works::Names::of(kind).map_or("/api/v3/series", |n| n.titles)
+}
+
+/// One entry of [`titles_path`]; `None` when it does not read as one.
+pub(crate) fn parse_title(kind: ArrKind, raw: Value) -> Option<Series> {
+    if kind.works() {
+        return works::title(kind, raw);
+    }
+    serde_json::from_value(raw).ok().filter(Series::valid)
+}
+
 /// The stored evidence of a series' episodes, by episode id; none when that cannot be read either.
 async fn known_files(db: &sqlx::SqlitePool, instance_id: i64, series: i64) -> HashMap<i64, FileEvidence> {
     match db::existing_series_files(db, instance_id, series).await {
@@ -827,7 +899,7 @@ async fn known_files(db: &sqlx::SqlitePool, instance_id: i64, series: i64) -> Ha
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn sonarr(
+async fn titles(
     deps: &Deps,
     inst: &InstanceRow,
     client: &ArrClient,
@@ -839,10 +911,15 @@ async fn sonarr(
     shelf: &mut Shelf,
     now: i64,
 ) -> Result<(Vec<ItemRecord>, Vec<i64>), SyncError> {
+    let kind = client.kind;
     progress.set_phase("series", 0);
-    let raw: Vec<Value> = client.get_list("/api/v3/series", &[]).await?;
-    let series: Vec<Series> = parse_each(raw, Series::valid, &mut report.skipped);
-    library.extend(series.iter().filter_map(LibraryTitle::from_series));
+    let raw: Vec<Value> = client.get_list(titles_path(kind), &[]).await?;
+    let listed = raw.len();
+    let series: Vec<Series> = raw.into_iter().filter_map(|v| parse_title(kind, v)).collect();
+    report.skipped += listed - series.len();
+    if kind.main().is_some() {
+        library.extend(series.iter().filter_map(LibraryTitle::from_series));
+    }
     progress.set_phase("episodes", series.len());
 
     let jobs = series.into_iter().map(|s| {
@@ -858,7 +935,7 @@ async fn sonarr(
             Ok((s, episodes, files, extras)) => {
                 shelf.add_series(&s, &episodes, &files, now);
                 report.extras_failed += usize::from(matches!(extras, Extras::Failed(_)));
-                items.extend(series_records(&s, episodes, &files, &extras, now));
+                items.extend(series_records(kind, &s, episodes, &files, &extras, now));
             }
             Err(e @ ArrError::Auth(_)) => return Err(e.into()),
             Err(e) => {

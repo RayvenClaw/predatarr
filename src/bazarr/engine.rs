@@ -11,7 +11,7 @@ use tokio::sync::broadcast;
 use super::client::{BazarrClient, BazarrError, MAX_IDS, Want};
 use super::plan::{self, BzState, Decision};
 use crate::arr::models::Command;
-use crate::arr::{ArrClient, ArrKind, validate_base_url};
+use crate::arr::{ArrClient, MainKind, validate_base_url};
 use crate::db::bazarr as bdb;
 use crate::db::hunts::{self as hdb, BAZARR_COMMAND, BazarrItem, hunt_state};
 use crate::db::library::InstanceRow;
@@ -55,20 +55,20 @@ struct Fetched {
 }
 
 /// Ask Bazarr about `items`, keyed by predatarr item id. Items it does not list are absent.
-async fn fetch(client: &BazarrClient, kind: ArrKind, items: &[BazarrItem]) -> Result<Fetched, BazarrError> {
+async fn fetch(client: &BazarrClient, kind: MainKind, items: &[BazarrItem]) -> Result<Fetched, BazarrError> {
     let mut states = HashMap::new();
     for chunk in items.chunks(MAX_IDS) {
         let by_arr: HashMap<i64, i64> = chunk.iter().map(|i| (i.arr_id, i.id)).collect();
         let ids: Vec<i64> = chunk.iter().map(|i| i.arr_id).collect();
         match kind {
-            ArrKind::Radarr => {
+            MainKind::Radarr => {
                 for m in client.movies(&ids).await? {
                     if let Some(&id) = by_arr.get(&m.radarr_id) {
                         states.insert(id, BzState { missing: m.missing_subtitles, profile_id: m.profile_id });
                     }
                 }
             }
-            ArrKind::Sonarr => {
+            MainKind::Sonarr => {
                 for e in client.episodes(&ids).await? {
                     if let Some(&id) = by_arr.get(&e.episode_id) {
                         states.insert(id, BzState { missing: e.missing_subtitles, profile_id: e.profile_id });
@@ -86,8 +86,8 @@ async fn fetch(client: &BazarrClient, kind: ArrKind, items: &[BazarrItem]) -> Re
     Ok(Fetched { states, profiles })
 }
 
-fn kind_of(inst: &InstanceRow) -> ArrKind {
-    ArrKind::parse(&inst.kind).unwrap_or(ArrKind::Radarr)
+fn kind_of(inst: &InstanceRow) -> MainKind {
+    MainKind::parse(&inst.kind).unwrap_or(MainKind::Radarr)
 }
 
 /// A finding that only lacks subtitles (it may also lack quality, which the *arr handles).
@@ -394,8 +394,8 @@ async fn conclude(
     let mut movies = HashSet::new();
     let mut series = HashSet::new();
     for it in items {
-        match client.kind {
-            ArrKind::Radarr => {
+        match kind_of(inst) {
+            MainKind::Radarr => {
                 movies.insert(it.arr_id);
                 if downloaded.get(&it.id) == Some(&true) {
                     // Radarr lists only subtitles it imported; a rescan makes it find the new file.
@@ -404,7 +404,7 @@ async fn conclude(
                     }
                 }
             }
-            ArrKind::Sonarr => series.extend(it.series_arr_id),
+            MainKind::Sonarr => series.extend(it.series_arr_id),
         }
     }
     cycle::refetch_fresh(deps, inst, &client, settings, &movies, &series, now).await?;

@@ -17,7 +17,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::lookup::{self, LookupInstance, LookupProblem, LookupTitle};
 use super::valid_id;
-use crate::arr::{ArrError, ArrKind};
+use crate::arr::{ArrError, MainKind};
 use crate::db::library::{self as lib, InstanceRow};
 use crate::db::media;
 use crate::discover::rules::MinimumAvailability;
@@ -137,7 +137,7 @@ fn is_out(status: Option<&str>, year: Option<i64>, this_year: i64) -> bool {
 }
 
 fn part(v: &Value, this_year: i64) -> Option<Part> {
-    let (mut film, _) = lookup::shape(ArrKind::Radarr, v)?;
+    let (mut film, _) = lookup::shape(MainKind::Radarr, v)?;
     // The page shows none, and it is most of the answer.
     film.overview = None;
     let out = is_out(film.status.as_deref(), film.year, this_year);
@@ -246,7 +246,7 @@ pub async fn collections(
     if text.as_ref().is_some_and(|t| t.chars().count() > Q_MAX) {
         return Err(ApiError::invalid("q must be at most 200 characters."));
     }
-    let mut rows = lookup::arr_rows(&st, &[ArrKind::Radarr]).await?;
+    let mut rows = lookup::arr_rows(&st, &[MainKind::Radarr]).await?;
     if let Some(id) = q.instance {
         valid_id(id)?;
         rows.retain(|i| i.id == id);

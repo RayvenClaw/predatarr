@@ -141,6 +141,8 @@ mod media_servers;
 mod migration_0120;
 #[path = "../migration_0142.rs"]
 mod migration_0142;
+#[path = "../more_apps.rs"]
+mod more_apps;
 #[path = "../notify_api.rs"]
 mod notify_api;
 #[path = "../nzb_library_api.rs"]

@@ -49,6 +49,7 @@ fun TargetsPage() {
                 if (all.isEmpty()) Empty(Icons.Aim, "No targets yet", "A target says what a file must have: the languages of its audio and subtitles, and its quality.", "New target") { shell.go(Page.OneTarget()) }
                 for (t in all) Card(spacing = 6.dp, onClick = { chosen = t }) {
                     Text(t.name, style = Type.row)
+                    if (t.definition.accept.isEmpty()) Muted("Any language")
                     for ((at, one) in t.definition.accept.withIndex()) Muted(if (at == 0) one.said() else "or ${one.said().replaceFirstChar(Char::lowercase)}")
                     Muted(parts(t.definition.quality?.minResolution?.let { "at least ${it}p" }, "cutoff of the profile".takeIf { t.definition.quality?.useArrCutoff == true }, t.definition.upgradeUntil?.let { if (it == 1L) "hunts until choice 1" else "hunts until one of choices 1 to $it" }).upper())
                     if (t.usedBy.isEmpty()) Tag("Unused") else Muted("Used by ${t.usedBy.joinToString(", ") { id -> instances.firstOrNull { it.id == id }?.name ?: "instance $id" }}, changed ${ago(t.updatedAt, now)}")
@@ -101,7 +102,7 @@ internal fun faults(def: TargetDef): Pair<String?, List<String?>> = when {
     def.name.isBlank() -> "Enter a name."
     def.name.trim().codePointCount(0, def.name.trim().length) > 64 -> "The name has at most 64 characters."
     (def.quality?.minCfScore ?: 0) !in -1_000_000..1_000_000 -> "The score is from -1,000,000 to 1,000,000."
-    def.accept.size !in 1..8 -> "A target needs 1 to 8 choices."
+    def.accept.size > 8 -> "A target takes at most 8 choices."
     else -> null
 } to def.accept.map { a ->
     val audio = a.audio?.let { it.allOf ?: it.anyOf.orEmpty() }
@@ -155,15 +156,16 @@ private fun ColumnScope.TargetForm(target: TargetOut?, start: TargetDef) {
                 def = def.copy(accept = def.accept.toMutableList().apply { add(at + by, removeAt(at)) })
             }) { def = def.copy(accept = def.accept.filterIndexed { i, _ -> i != at }) }
         }
-        if (def.accept.size < 8) Button("Add another choice", Modifier.fillMaxWidth(), Icons.Plus) { def = def.copy(accept = def.accept + Alternative(AudioRule(anyOf = emptyList()))) }
+        if (def.accept.isEmpty()) Note("Files in any language meet the target. Only the quality is judged, which fits music and books.")
+        if (def.accept.size < 8) Button(if (def.accept.isEmpty()) "Ask for a language" else "Add another choice", Modifier.fillMaxWidth(), Icons.Plus) { def = def.copy(accept = def.accept + Alternative(AudioRule(anyOf = emptyList()))) }
         if (def.accept.size > 1) Pick(
             "Hunt until", listOf<Pair<Long?, String>>(null to "Any choice is met") + (1L until def.accept.size).map { it to if (it == 1L) "Choice 1 is met" else "One of choices 1 to $it is met" }, until,
             hint = "A file that meets only a later choice is kept, and the hunt keeps searching.",
         ) { def = def.copy(upgradeUntil = it) }
         Card(title = "Quality") {
             Pick("At least", listOf<Pair<Long?, String>>(null to "Any resolution") + listOf(480L, 576L, 720L, 1080L, 2160L).map { it to "${it}p" }, q.minResolution) { quality(q.copy(minResolution = it)) }
-            NumberField(q.minCfScore, "Custom format score of at least", hint = "What Sonarr or Radarr gives the file.", least = -1_000_000, most = 1_000_000, empty = "No minimum") { quality(q.copy(minCfScore = it)) }
-            Toggle("The cutoff of the quality profile", q.useArrCutoff == true, hint = "Below target while Sonarr or Radarr says it is not met.") { quality(q.copy(useArrCutoff = it)) }
+            NumberField(q.minCfScore, "Custom format score of at least", hint = "What the instance gives the file.", least = -1_000_000, most = 1_000_000, empty = "No minimum") { quality(q.copy(minCfScore = it)) }
+            Toggle("The cutoff of the quality profile", q.useArrCutoff == true, hint = "Below target while the instance says it is not met.") { quality(q.copy(useArrCutoff = it)) }
             Toggle("The cutoff score of the profile", q.meetsCutoffScore == true, hint = "Below target while the score of the file is under it.") { quality(q.copy(meetsCutoffScore = it)) }
             Toggle("No CAM, telesync or screener", q.rejectLowSources == true, hint = "Nor telecine and workprint.") { quality(q.copy(rejectLowSources = it)) }
         }
@@ -211,9 +213,9 @@ private fun Choices(at: Int, all: Int, one: Alternative, wrong: String?, goal: B
         Pick("Subtitles for the hard of hearing", listOf("include" to "Counted", "exclude" to "Not counted"), rule.sdh ?: "include", hint = "They also describe sounds.") { onChange(one.copy(subtitles = rule.copy(sdh = it))) }
     }
     if (wrong != null) Text(wrong, color = look.danger, style = Type.tab)
-    if (all > 1) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        IconButton(Icons.Up, "Move choice ${at + 1} up", enabled = at > 0) { onMove(-1) }
-        IconButton(Icons.Down, "Move choice ${at + 1} down", enabled = at < all - 1) { onMove(1) }
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (all > 1) IconButton(Icons.Up, "Move choice ${at + 1} up", enabled = at > 0) { onMove(-1) }
+        if (all > 1) IconButton(Icons.Down, "Move choice ${at + 1} down", enabled = at < all - 1) { onMove(1) }
         Spacer(Modifier.weight(1f))
         IconButton(Icons.Trash, "Remove choice ${at + 1}", tint = look.danger, onClick = onRemove)
     }
@@ -258,16 +260,17 @@ private fun Preview(def: TargetDef, valid: Boolean, target: Long?) {
                     if (c.changed > 0) MoodTag("${number(c.changed)} for another reason", Mood.QUIET)
                 }
                 if (c.searchesAdded > 0 || c.searchesSaved > 0) Muted("One round of searches: ${listOfNotNull(if (c.searchesAdded > 0) "up to ${number(c.searchesAdded)} more" else null, if (c.searchesSaved > 0) "up to ${number(c.searchesSaved)} fewer" else null).joinToString(", ")}. Your limits still apply.")
-                for (x in c.samples.take(if (all) 100 else 3)) Fact(naming(x.title, x.season, x.episode), "${STATUS.of(x.before)}, then ${STATUS.of(x.after).lowercase()}") { shell.go(Page.OneItem(x.itemId)) }
+                for (x in c.samples.take(if (all) 100 else 3)) Fact(naming(x.title, x.season, x.episode, x.episodeTitle), "${STATUS.of(x.before)}, then ${STATUS.of(x.after).lowercase()}") { shell.go(Page.OneItem(x.itemId)) }
             }
         }
         Text("${count(p.total, "item")} judged", style = Type.row)
         Chips { for (one in p.statuses) MoodTag("${STATUS.of(one.key)} ${number(one.count)}", mood(one.key)); for (one in p.kinds) Tag("${KIND.of(one.key)} ${number(one.count)}") }
         if (p.subsUnclear > 0) Muted("${count(p.subsUnclear, "item")} decided only by unclear subtitle data.")
-        for (x in p.samples.take(if (all) 200 else 5)) Fact(naming(x.title, x.season, x.episode), parts(STATUS.of(x.status), x.audio.joinToString(", ", transform = ::language), if (x.subtitles.isEmpty()) null else "subtitles ${x.subtitles.joinToString(", ", transform = ::language)}")) { shell.go(Page.OneItem(x.itemId)) }
+        for (x in p.samples.take(if (all) 200 else 5)) Fact(naming(x.title, x.season, x.episode, x.episodeTitle), parts(STATUS.of(x.status), x.audio.joinToString(", ", transform = ::language), if (x.subtitles.isEmpty()) null else "subtitles ${x.subtitles.joinToString(", ", transform = ::language)}")) { shell.go(Page.OneItem(x.itemId)) }
         if (p.samples.size > 5) TextButton(if (all) "Fewer" else "All ${p.samples.size} examples") { all = !all }
         if (p.total == 0L) Muted("There is nothing to judge yet. Sync an instance first.")
     }
 }
 
-internal fun naming(title: String, season: Long?, episode: Long?) = if (season == null) title else "$title ${episode(season.toInt(), episode?.toInt())}"
+/** An album or a book has neither season nor number, and a scene no number: their own name tells them apart. */
+internal fun naming(title: String, season: Long?, episode: Long?, own: String? = null) = if (episode == null && own != null) parts(title, season?.toString(), own) else if (season == null) title else "$title ${episode(season.toInt(), episode?.toInt())}"

@@ -57,6 +57,8 @@ pub struct PreviewSample {
     pub title: String,
     pub season: Option<i64>,
     pub episode: Option<i64>,
+    /// The name of the episode, album, book or scene.
+    pub episode_title: Option<String>,
     pub status: Status,
     pub kinds: Vec<String>,
     pub audio: Vec<String>,
@@ -102,6 +104,8 @@ pub struct PreviewFlip {
     pub title: String,
     pub season: Option<i64>,
     pub episode: Option<i64>,
+    /// The name of the episode, album, book or scene.
+    pub episode_title: Option<String>,
     pub before: Status,
     pub after: Status,
     /// What needs fixing: with the new definition for a new finding, with the old for a cleared one.
@@ -384,6 +388,7 @@ impl Diff {
                 title: row.title.clone(),
                 season: row.season,
                 episode: row.episode,
+                episode_title: row.episode_title.clone(),
                 before: before.status,
                 after: after.status,
                 kinds: kinds::names(f.kinds).into_iter().map(str::to_owned).collect(),
@@ -484,6 +489,7 @@ impl Tally {
                     title: row.title.clone(),
                     season: row.season,
                     episode: row.episode,
+                    episode_title: row.episode_title.clone(),
                     status: f.status,
                     kinds: kinds::names(f.kinds).into_iter().map(str::to_owned).collect(),
                     audio: split_langs(&row.audio_langs),

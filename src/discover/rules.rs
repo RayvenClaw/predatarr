@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::model::{Candidate, Catalog, Format, NAME_MAX};
-use crate::arr::ArrKind;
+use crate::arr::MainKind;
 
 pub const MAX_RULES: usize = 32;
 const LIST_MAX: usize = 32;
@@ -317,7 +317,7 @@ pub struct RuleDef {
 /// The instance a rule writes to, and the parts of its destination both kinds share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dest<'a> {
-    pub kind: ArrKind,
+    pub kind: MainKind,
     pub instance_id: i64,
     pub root_folder: &'a str,
     pub quality_profile_id: i64,
@@ -330,21 +330,21 @@ impl RuleDef {
     pub fn dest(&self) -> Dest<'_> {
         match (&self.sonarr, &self.radarr) {
             (_, Some(r)) => Dest {
-                kind: ArrKind::Radarr,
+                kind: MainKind::Radarr,
                 instance_id: r.instance_id,
                 root_folder: &r.root_folder,
                 quality_profile_id: r.quality_profile_id,
                 tags: &r.tags,
             },
             (Some(s), None) => Dest {
-                kind: ArrKind::Sonarr,
+                kind: MainKind::Sonarr,
                 instance_id: s.instance_id,
                 root_folder: &s.root_folder,
                 quality_profile_id: s.quality_profile_id,
                 tags: &s.tags,
             },
             (None, None) => {
-                Dest { kind: ArrKind::Sonarr, instance_id: 0, root_folder: "", quality_profile_id: 0, tags: &[] }
+                Dest { kind: MainKind::Sonarr, instance_id: 0, root_folder: "", quality_profile_id: 0, tags: &[] }
             }
         }
     }
@@ -695,7 +695,7 @@ pub(crate) mod tests {
         assert_eq!(sonarr.monitor, Monitor::Future);
         assert_eq!(sonarr.tags, ["predatarr-discover"]);
         assert!(sonarr.season_folder && !sonarr.search_on_add && def.enabled);
-        assert_eq!((def.dest().kind, def.instance_id(), def.is_movie()), (ArrKind::Sonarr, 1, false));
+        assert_eq!((def.dest().kind, def.instance_id(), def.is_movie()), (MainKind::Sonarr, 1, false));
         // A stored Sonarr rule serializes as before: no `radarr` key.
         assert!(serde_json::to_value(&def).unwrap().get("radarr").is_none());
 
@@ -746,7 +746,7 @@ pub(crate) mod tests {
         let r = def.radarr.as_ref().unwrap();
         assert_eq!((r.minimum_availability, r.search_on_add), (MinimumAvailability::Released, false));
         assert_eq!(r.tags, ["predatarr-discover"]);
-        assert_eq!((def.dest().kind, def.instance_id(), def.is_movie()), (ArrKind::Radarr, 2, true));
+        assert_eq!((def.dest().kind, def.instance_id(), def.is_movie()), (MainKind::Radarr, 2, true));
         assert!(serde_json::to_value(&def).unwrap().get("sonarr").is_none());
         assert_eq!(
             movie_rule(|v| v["radarr"]["minimum_availability"] = "inCinemas".into())

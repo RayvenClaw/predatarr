@@ -1,7 +1,7 @@
 | Word | Meaning |
 |---|---|
-| **\*arr** | Radarr or Sonarr |
-| **Instance** | One Radarr or Sonarr you connected |
+| **\*arr** | Radarr, Sonarr, Lidarr, Readarr, Chaptarr or Whisparr |
+| **Instance** | One *arr you connected |
 | **Item** | One movie or one episode |
 | **Target** | What a good file has: audio, subtitles and quality. Not the same as a quality profile. |
 | **Alternative** | One acceptable answer in a target. A file is fine as soon as one passes. |

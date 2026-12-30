@@ -27,7 +27,7 @@ use super::settings::DiscoverySettings;
 use super::sonarr::{self, ActError, AddOutcome, Lookup, Options};
 use super::{tvmaze, wikidata, window};
 use crate::BoxError;
-use crate::arr::{ArrClient, ArrKind, retry};
+use crate::arr::{ArrClient, MainKind, retry};
 use crate::date::Date;
 use crate::db::auth::audit;
 use crate::db::discover::{self as db, DecisionRow, MappingRow};
@@ -190,7 +190,7 @@ pub struct Discovery {
 /// own kind is filled.
 struct Target {
     client: ArrClient,
-    kind: ArrKind,
+    kind: MainKind,
     lib: Library,
     movies: MovieLibrary,
     options: Option<Options>,
@@ -199,20 +199,20 @@ struct Target {
 impl Target {
     fn libs(&self) -> Libs<'_> {
         match self.kind {
-            ArrKind::Radarr => Libs::Radarr(&self.movies),
-            ArrKind::Sonarr => Libs::Sonarr(&self.lib),
+            MainKind::Radarr => Libs::Radarr(&self.movies),
+            MainKind::Sonarr => Libs::Sonarr(&self.lib),
         }
     }
 
     /// Reload the snapshot after a write (best effort).
     async fn refresh(&mut self) {
         match self.kind {
-            ArrKind::Radarr => {
+            MainKind::Radarr => {
                 if let Ok(m) = radarr::library(&self.client).await {
                     self.movies = m;
                 }
             }
-            ArrKind::Sonarr => {
+            MainKind::Sonarr => {
                 if let Ok(l) = sonarr::library(&self.client).await {
                     self.lib = l;
                 }
@@ -511,7 +511,7 @@ impl Discovery {
         let instances = list_instances(&self.deps.db).await.ok()?;
         let clients: Vec<ArrClient> = instances
             .iter()
-            .filter(|i| ArrKind::parse(&i.kind) == Some(ArrKind::Radarr) && i.enabled && i.paused_reason.is_none())
+            .filter(|i| MainKind::parse(&i.kind) == Some(MainKind::Radarr) && i.enabled && i.paused_reason.is_none())
             .filter_map(|i| crate::hunt::sync::client_for(&self.deps, i).ok())
             .collect();
         if clients.is_empty() {
@@ -1193,23 +1193,23 @@ impl Discovery {
 
     /// Load an instance of `kind` (the rule's destination kind): None if it is
     /// missing, of another kind, off, paused or unreachable.
-    async fn target(&self, instance_id: i64, kind: ArrKind) -> Option<Target> {
+    async fn target(&self, instance_id: i64, kind: MainKind) -> Option<Target> {
         let inst = match get_instance(&self.deps.db, instance_id).await {
             Ok(Some(i)) => i,
             _ => return None,
         };
-        if ArrKind::parse(&inst.kind) != Some(kind) || !inst.enabled || inst.paused_reason.is_some() {
+        if MainKind::parse(&inst.kind) != Some(kind) || !inst.enabled || inst.paused_reason.is_some() {
             return None;
         }
         let client = crate::hunt::sync::client_for(&self.deps, &inst).ok()?;
         let mut target =
             Target { client, kind, lib: Library::default(), movies: MovieLibrary::default(), options: None };
         let loaded = match kind {
-            ArrKind::Sonarr => sonarr::library(&target.client).await.map(|lib| {
+            MainKind::Sonarr => sonarr::library(&target.client).await.map(|lib| {
                 lock(&self.libraries).insert(instance_id, Arc::new(lib.clone()));
                 target.lib = lib;
             }),
-            ArrKind::Radarr => radarr::library(&target.client).await.map(|movies| {
+            MainKind::Radarr => radarr::library(&target.client).await.map(|movies| {
                 lock(&self.movie_libraries).insert(instance_id, Arc::new(movies.clone()));
                 target.movies = movies;
             }),
@@ -1245,14 +1245,14 @@ impl Discovery {
         let mut shows: Vec<Library> = Vec::new();
         if rules.iter().any(|(_, d)| d.is_movie()) {
             for inst in list_instances(&self.deps.db).await? {
-                if ArrKind::parse(&inst.kind) != Some(ArrKind::Sonarr) {
+                if MainKind::parse(&inst.kind) != Some(MainKind::Sonarr) {
                     continue;
                 }
                 match targets.get(&inst.id) {
                     Some(Some(t)) => shows.push(t.lib.clone()),
                     Some(None) => {}
                     None => {
-                        if let Some(t) = self.target(inst.id, ArrKind::Sonarr).await {
+                        if let Some(t) = self.target(inst.id, MainKind::Sonarr).await {
                             shows.push(t.lib);
                         }
                     }
@@ -1367,7 +1367,7 @@ impl Discovery {
             let Some(plan) = d.plan_json.as_deref().and_then(|p| serde_json::from_str::<Plan>(p).ok()) else {
                 continue;
             };
-            let kind = if matches!(plan, Plan::AddMovie { .. }) { ArrKind::Radarr } else { ArrKind::Sonarr };
+            let kind = if matches!(plan, Plan::AddMovie { .. }) { MainKind::Radarr } else { MainKind::Sonarr };
             let Some(target) = self.target_cached(&mut targets, instance_id, kind).await else {
                 let at = clock() + AWAY_RETRY;
                 self.put_off(&mut d, None, at).await?;
@@ -1539,7 +1539,7 @@ impl Discovery {
         &self,
         targets: &'a mut HashMap<i64, Option<Target>>,
         id: i64,
-        kind: ArrKind,
+        kind: MainKind,
     ) -> Option<&'a mut Target> {
         if let std::collections::hash_map::Entry::Vacant(slot) = targets.entry(id) {
             slot.insert(self.target(id, kind).await);
@@ -1744,8 +1744,8 @@ fn unavailable_code(def: &RuleDef) -> &'static str {
 /// the rule's Radarr, or its franchise's series is in any Sonarr.
 fn in_library(mapping: &Mapping, target: &Target, shows: &[Library]) -> bool {
     match target.kind {
-        ArrKind::Sonarr => mapping.tvdb_id.is_some_and(|t| target.lib.has(t)),
-        ArrKind::Radarr => {
+        MainKind::Sonarr => mapping.tvdb_id.is_some_and(|t| target.lib.has(t)),
+        MainKind::Radarr => {
             mapping.tmdb_id.is_some_and(|t| target.movies.has(t))
                 || mapping.franchise_tvdb().is_some_and(|t| shows.iter().any(|l| l.has(t)))
         }

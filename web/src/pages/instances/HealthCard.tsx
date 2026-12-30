@@ -4,6 +4,7 @@ import type { Instance } from "../../api/queries";
 import { Button, Card, Chip, ErrorText, Loading, RelTime, ui } from "../../components/ui";
 import { arrErrorText } from "../../lib/format";
 import s from "./Instances.module.css";
+import { appName } from "../../lib/apps";
 
 const AFFECTS: Record<string, string> = {
   search: "Searches find nothing",
@@ -26,7 +27,7 @@ const TYPE_TEXT: Record<string, string> = {
 
 /** The *arr's own health checks (docs/specs/arr-health.md): read-only. */
 export function HealthCard({ inst }: { inst: Instance }) {
-  const app = inst.kind === "radarr" ? "Radarr" : "Sonarr";
+  const app = appName(inst.kind);
   const health = useQuery({
     queryKey: ["health", inst.id],
     queryFn: ({ signal }) =>

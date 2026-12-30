@@ -13,7 +13,7 @@ pub const USERNAME: &str = "predatarr";
 /// The *arr's `method` select: 1 is POST.
 const POST: i64 = 1;
 
-/// Event switches on for both apps.
+/// Event switches on for every app that has them.
 const ON: &[&str] = &[
     "onGrab",
     "onDownload",
@@ -26,8 +26,20 @@ const ON: &[&str] = &[
 ];
 const ON_RADARR: &[&str] = &["onMovieAdded", "onMovieDelete", "onMovieFileDelete"];
 const ON_SONARR: &[&str] = &["onSeriesAdd", "onSeriesDelete", "onEpisodeFileDelete", "onImportComplete"];
+const ON_LIDARR: &[&str] =
+    &["onReleaseImport", "onArtistAdd", "onArtistDelete", "onAlbumDelete", "onTrackRetag", "onDownloadFailure"];
+const ON_BOOKS: &[&str] = &[
+    "onReleaseImport",
+    "onAuthorAdded",
+    "onBookAdded",
+    "onAuthorDelete",
+    "onBookDelete",
+    "onBookFileDelete",
+    "onBookRetag",
+    "onDownloadFailure",
+];
 /// The upgrade's `Download` already says it.
-const OFF: &[&str] = &["onMovieFileDeleteForUpgrade", "onEpisodeFileDeleteForUpgrade"];
+const OFF: &[&str] = &["onMovieFileDeleteForUpgrade", "onEpisodeFileDeleteForUpgrade", "onBookFileDeleteForUpgrade"];
 
 /// What predatarr wants in the *arr.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,8 +55,10 @@ impl Desired {
 
     fn flags(&self) -> impl Iterator<Item = (&'static str, bool)> {
         let own = match self.kind {
-            ArrKind::Radarr => ON_RADARR,
-            ArrKind::Sonarr => ON_SONARR,
+            ArrKind::Radarr | ArrKind::WhisparrV3 => ON_RADARR,
+            ArrKind::Sonarr | ArrKind::Whisparr => ON_SONARR,
+            ArrKind::Lidarr => ON_LIDARR,
+            ArrKind::Readarr | ArrKind::Chaptarr => ON_BOOKS,
         };
         ON.iter().chain(own).map(|f| (*f, true)).chain(OFF.iter().map(|f| (*f, false)))
     }

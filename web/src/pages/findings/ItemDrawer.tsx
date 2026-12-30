@@ -46,6 +46,8 @@ import { WaiverPanel } from "./WaiverPanel";
 import { SeriesIgnore } from "./SeriesIgnore";
 import { EMPTY_FILTERS, writeFilters } from "./filters";
 import s from "./Findings.module.css";
+import { APPS, capital, hasSeasons, isWorks } from "../../lib/apps";
+import { useAppKind } from "../../api/queries";
 
 type Tri = Schemas["Tri"];
 
@@ -321,6 +323,8 @@ function Body({ detail }: { detail: ItemDetail }) {
   const languages = useLanguages();
   const langs = languages.data;
   const { item, file, hunt } = detail;
+  const kind = useAppKind(item.instance_id);
+  const app = APPS[kind ?? (item.media === "movie" ? "radarr" : "sonarr")];
   const title = itemTitle(item);
   const action = useItemAction();
   const [ignoring, setIgnoring] = useState(false);
@@ -343,7 +347,7 @@ function Body({ detail }: { detail: ItemDetail }) {
         <div className={s.heroText}>
           <p className={ui.muted}>
             <Link to={`/instances/${item.instance_id}`}>{item.instance_name}</Link> ·{" "}
-            {item.media === "episode" ? "Episode" : "Movie"}
+            {capital(app.item)}
           </p>
           <span className={s.chips}>
             <StatusChips
@@ -381,11 +385,13 @@ function Body({ detail }: { detail: ItemDetail }) {
               <span className={ui.muted}> (reported: {detail.original_language.raw})</span>
             )}
           </p>
-          <OriginalLanguage
-            target={{ item: item.id }}
-            override={detail.original_override}
-            series={item.media === "episode"}
-          />
+          {!isWorks(kind) && (
+            <OriginalLanguage
+              target={{ item: item.id }}
+              override={detail.original_override}
+              series={item.media === "episode"}
+            />
+          )}
           {detail.audio_language?.untagged && <UntaggedAudio detail={detail} />}
           {/* One wrapping row for the item's buttons and the series' own, which sat alone on a second. */}
           <div className={s.drawerActions}>
@@ -456,7 +462,7 @@ function Body({ detail }: { detail: ItemDetail }) {
                     series: item.series_arr_id,
                   }).toString()}`}
                 >
-                  All episodes of this series
+                  All {app.items} of this {app.title}
                 </Link>
               </span>
             </>
@@ -499,8 +505,8 @@ function Body({ detail }: { detail: ItemDetail }) {
           <ReleaseCheck
             itemId={item.id}
             check={detail.release_check}
-            arr={item.media === "movie" ? "Radarr" : "Sonarr"}
-            episode={item.media === "episode"}
+            arr={app.name}
+            episode={kind ? hasSeasons(kind) : item.media === "episode"}
           />
         </Section>
       )}

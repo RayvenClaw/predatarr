@@ -123,6 +123,9 @@ impl Indexers {
                 continue;
             }
             let Some(ix) = db::get(&self.db, link.indexer_id).await?.filter(|i| i.enabled) else { continue };
+            if !sync::serves(kind, &ix, &link) {
+                continue;
+            }
             if ix.protocol == "torrent" { torrent.push((ix, link)) } else { usenet.push((ix, link)) }
         }
         let mut desired = Vec::new();

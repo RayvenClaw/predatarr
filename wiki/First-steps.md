@@ -7,6 +7,8 @@ The *Get started* card on the Dashboard leads through the same steps. Nothing is
 - Include the URL base if there is one, such as `https://radarr.example.com/radarr`.
 - For an `http://` address, tick **Allow plain HTTP**.
 
+Lidarr, Readarr, Chaptarr and Whisparr are added the same way. See [Music, books and Whisparr](https://github.com/RayvenClaw/predatarr/wiki/Music-books-and-Whisparr).
+
 predatarr then reads the library. That takes a while the first time.
 
 ## 2. Make a target

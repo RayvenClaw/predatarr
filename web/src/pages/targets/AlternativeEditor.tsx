@@ -186,7 +186,7 @@ export function AlternativeEditor({
             size="sm"
             variant="ghost"
             className={ui.ghostEnd}
-            disabled={count <= 1}
+            disabled={count < 1}
             aria-label={`Remove alternative ${n}`}
             onClick={onRemove}
           >

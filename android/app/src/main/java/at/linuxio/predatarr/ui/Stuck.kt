@@ -18,7 +18,7 @@ private val causes = mapOf(
     "looping" to Cause("Upgrade loop", "Imported again and again without fixing it, so predatarr stopped searching. If the files do not say which language their audio is, say it here; else look at the group and try again.", Help.RETRY),
     "given_up" to Cause("Given up", "Every attempt was used up. It is tried again after a while, or now.", Help.RETRY),
     "untagged_audio" to Cause("Audio without a language", "The file has audio, but nothing says which language it is. Say it once for the whole series or movie.", Help.LANGUAGE),
-    "no_release" to Cause("No usable release", "A release check found nothing Sonarr or Radarr could use. Hunts skip these until the check is out of date.", Help.IGNORE),
+    "no_release" to Cause("No usable release", "A release check found nothing the instance could use. Hunts skip these until the check is out of date.", Help.IGNORE),
     "long_shot" to Cause("Long shot", "Searches for titles like these rarely bring a fix, so they share a small part of the day's searches. Ignore what you do not mind keeping as it is.", Help.IGNORE),
     "not_hunted" to Cause("Not hunted", "Hunting is off for the instance, or this kind of problem is only reported.", Help.SETTINGS),
     "waiting" to Cause("Waiting for its next search", "Searched not long ago. The wait grows with every search that finds nothing.", Help.HUNT),
@@ -27,7 +27,7 @@ private val causes = mapOf(
     "no_dub" to Cause(BLOCKED.of("no_dub"), "No indexer has ever listed one. A single release ends this by itself; the title's page shows what is known for each season.", Help.DUBS),
 )
 
-private fun causeOf(code: String) = causes[code] ?: Cause(BLOCKED.of(code), "A setting in Sonarr or Radarr stops every fix. The checks of the instance show which, and what to change.", Help.PREFLIGHT)
+private fun causeOf(code: String) = causes[code] ?: Cause(BLOCKED.of(code), "A setting in the instance stops every fix. The checks of the instance show which, and what to change.", Help.PREFLIGHT)
 
 @Serializable private data class StuckView(val cause: String? = null, val instance: Long? = null, val q: String = "")
 

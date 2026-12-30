@@ -42,6 +42,7 @@ import { InstanceForm } from "./InstanceForm";
 import s from "./Instances.module.css";
 import { PreflightTab } from "./PreflightTab";
 import { HELP } from "../../app/help";
+import { appName, appOf, isMain, isMovies, isWorks } from "../../lib/apps";
 
 // The largest tab: the Overview most visits stop at does not wait for its code. Prefetched like a
 // page (scripts/prefetch-pages.ts).
@@ -61,7 +62,7 @@ function ResetExhausted({ inst }: { inst: Instance }) {
   const qc = useQueryClient();
   const [note, setNote] = useState("");
   const change = inst.setup_change;
-  const app = inst.kind === "radarr" ? "Radarr" : "Sonarr";
+  const app = appName(inst.kind);
   const reset = async () => {
     const r = await unwrap(
       api.POST("/api/v1/instances/{id}/reset-exhausted", {
@@ -167,7 +168,7 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
           <SyncProgress inst={inst} />
           <dl className={s.facts}>
             <dt>Kind</dt>
-            <dd>{inst.kind === "radarr" ? "Radarr" : "Sonarr"}</dd>
+            <dd>{appName(inst.kind)}</dd>
             <dt>Version</dt>
             <dd>{inst.version ?? "unknown"}</dd>
             <dt>URL</dt>
@@ -222,20 +223,24 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
             <dd>{formatCount(report.items)}</dd>
             <dt>Unreadable records</dt>
             <dd>{formatCount(report.skipped)}</dd>
-            <dt>Subtitle files</dt>
-            <dd>
-              {formatCount(report.extras_fetched)} fetched, {formatCount(report.extras_failed)}{" "}
-              failed
-            </dd>
-            {inst.kind === "sonarr" && (
+            {!isWorks(inst.kind) && (
               <>
-                <dt>Failed series</dt>
+                <dt>Subtitle files</dt>
+                <dd>
+                  {formatCount(report.extras_fetched)} fetched, {formatCount(report.extras_failed)}{" "}
+                  failed
+                </dd>
+              </>
+            )}
+            {!isMovies(inst.kind) && (
+              <>
+                <dt>Failed {appOf(inst.kind).titles}</dt>
                 <dd>{formatCount(report.failed_series)}</dd>
               </>
             )}
             <dt>Duration</dt>
             <dd>{formatDuration(Math.max(1, Math.round(report.duration_ms / 1000)))}</dd>
-            <dt>{inst.kind === "radarr" ? "Radarr" : "Sonarr"} version</dt>
+            <dt>{appName(inst.kind)} version</dt>
             <dd>{report.version}</dd>
           </dl>
         ) : (
@@ -243,7 +248,7 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
         )}
       </Card>
 
-      <BazarrCard inst={inst} />
+      {isMain(inst.kind) && <BazarrCard inst={inst} />}
 
       <WebhookCard inst={inst} />
 
@@ -255,7 +260,7 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
 
       <GroupBlocksCard inst={inst} />
 
-      {inst.kind === "sonarr" && <SeriesIgnoresCard inst={inst} />}
+      {!isMovies(inst.kind) && <SeriesIgnoresCard inst={inst} />}
 
       <Card>
         <h2 className={ui.cardTitle}>Connection</h2>
@@ -372,7 +377,7 @@ export function InstanceDetailPage() {
         crumbs={CRUMBS}
         title={inst.name}
         help={HELP.instance}
-        description={`${inst.kind === "radarr" ? "Radarr" : "Sonarr"} · ${inst.base_url}`}
+        description={`${appName(inst.kind)} · ${inst.base_url}`}
         actions={<InstanceState inst={inst} />}
       />
       {/* One instance's drafts and results must not carry over to the next one. */}

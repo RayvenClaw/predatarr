@@ -1,5 +1,6 @@
 /** InstanceSettings controls and their ranges (SPEC §5.5, mirrored from src/settings.rs). */
 import type { Schemas } from "../../api/client";
+import { hasSeasons, isMain, isWorks } from "../../lib/apps";
 import { formatCount, formatDuration } from "../../lib/format";
 
 export type Settings = Schemas["InstanceSettings"];
@@ -74,9 +75,20 @@ export type Spec = (
       activeWhen?: ActiveWhen;
     }
 ) & {
-  /** The one kind of instance the setting does anything on. */
-  only?: Schemas["ArrKind"];
+  /** The kinds of instance the setting does anything on; all of them without it. */
+  only?: Only;
 };
+
+/** `main`: Radarr and Sonarr. `seasons`: what has seasons. `video`: everything but music and books. */
+export type Only = "radarr" | "sonarr" | "main" | "seasons" | "video";
+
+export function onlyFits(only: Only | undefined, kind: Schemas["ArrKind"]): boolean {
+  if (only === undefined) return true;
+  if (only === "main") return isMain(kind);
+  if (only === "seasons") return hasSeasons(kind);
+  if (only === "video") return !isWorks(kind);
+  return only === kind;
+}
 
 /** Whether a field matters for the (draft) settings; one that does not is shown disabled. */
 type ActiveWhen = (settings: Readonly<Record<SettingKey, unknown>>) => boolean;
@@ -173,6 +185,8 @@ export interface SettingSection {
   id: "sync" | "hunting" | "queue" | "titles" | "filter" | "formats" | "delay";
   title: string;
   summary: string;
+  /** The kinds of instance that have it. */
+  only?: Only;
   /** What turning it off does, shown while it is off. */
   offNote?: string;
   switch?: {
@@ -220,6 +234,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
   },
   {
     id: "titles",
+    only: "main",
     title: "Language titles",
     summary: "Finds and renames releases named by a title in another language.",
     offNote: "Language titles are off: searches and release names are left alone.",
@@ -233,6 +248,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
   },
   {
     id: "filter",
+    only: "main",
     title: "Release filter",
     summary: "Drops releases this instance would reject anyway before the proxy answers.",
     offNote: "The release filter is off: the proxy passes every release on.",
@@ -247,6 +263,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
   },
   {
     id: "formats",
+    only: "main",
     title: "Language formats",
     summary:
       "Adds a custom format for each language your targets want to the *arr, and scores it in the profiles that need it.",
@@ -263,6 +280,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
   },
   {
     id: "delay",
+    only: "main",
     title: "Delay for the wanted language",
     summary:
       "Makes the *arr wait before grabbing an English release for items that want another language; a release that scores that language goes at once.",
@@ -289,6 +307,7 @@ export const SETTING_GROUPS: {
   section: SettingSection["id"];
   title: string;
   description: string;
+  only?: Only;
   specs: Spec[];
 }[] = [
   {
@@ -434,7 +453,7 @@ export const SETTING_GROUPS: {
       {
         key: "series_stragglers_first",
         kind: "bool",
-        only: "sonarr",
+        only: "seasons",
         label: "Fix the rest of mostly done series first",
         hint: "When most of a series already meets its target, its remaining episodes are searched before upgrades of other series.",
       },
@@ -480,12 +499,14 @@ export const SETTING_GROUPS: {
       },
       {
         key: "hunt_audio",
+        only: "video",
         kind: "bool",
         label: "Hunt audio language",
         hint: "",
       },
       {
         key: "subtitle_fix",
+        only: "video",
         kind: "enum",
         label: "Subtitle-only findings",
         hint: "Searching re-downloads the whole file, so it is opt-in. Bazarr fetches just the subtitle: connect it on the Overview tab first.",
@@ -497,6 +518,7 @@ export const SETTING_GROUPS: {
       },
       {
         key: "bazarr_batch",
+        only: "main",
         kind: "int",
         label: "Bazarr requests per cycle",
         hint: "0 – 50 (0 disables)",
@@ -505,6 +527,7 @@ export const SETTING_GROUPS: {
       },
       {
         key: "bazarr_daily_cap",
+        only: "main",
         kind: "int",
         label: "Bazarr requests per day",
         hint: `1 – ${formatCount(1000)}. Subtitle providers limit downloads per day.`,
@@ -513,6 +536,7 @@ export const SETTING_GROUPS: {
       },
       {
         key: "bazarr_wait",
+        only: "main",
         kind: "duration",
         label: "Wait for Bazarr up to",
         hint: "1 minute – 1 hour per request before giving up",
@@ -606,7 +630,7 @@ export const SETTING_GROUPS: {
         key: "release_timing",
         kind: "bool",
         label: "Search again when something comes out",
-        hint: "An episode's air date and a movie's digital or physical release end the wait of an earlier search. Something still missing is then searched every few hours for a while.",
+        hint: "An episode's air date, a movie's digital or physical release and the release date of an album or a book end the wait of an earlier search. Something still missing is then searched every few hours for a while.",
       },
       {
         key: "release_wait",
@@ -667,7 +691,7 @@ export const SETTING_GROUPS: {
       {
         key: "season_pack_threshold",
         kind: "float",
-        only: "sonarr",
+        only: "seasons",
         label: "Search a whole season from",
         hint: "0.1 – 1.0 of its episodes, e.g. 0.5 = half",
         min: 0.1,
@@ -700,12 +724,14 @@ export const SETTING_GROUPS: {
       },
       {
         key: "loop_block_group",
+        only: "main",
         kind: "bool",
         label: "Leave out the group behind a loop",
         hint: "After a loop, the proxy drops that group's releases of the same title (movie or series) for the days below. The item says which group, and you can allow it again.",
       },
       {
         key: "loop_block_days",
+        only: "main",
         kind: "int",
         label: "Leave the group out for",
         hint: "1 – 365 days",
@@ -717,6 +743,7 @@ export const SETTING_GROUPS: {
   {
     section: "hunting",
     title: "Audio languages",
+    only: "main",
     description:
       "Audio in a language nobody released cannot be found, so searching for it spends indexer budget for nothing. Searches and feeds through the proxy show which languages are out there, per season, and one release ends it. This needs the release filter (recording is enough) and language titles with “Also search by these titles”. A title's page in the Library shows what is known and lets you overrule it.",
     specs: [
@@ -776,6 +803,7 @@ export const SETTING_GROUPS: {
       },
       {
         key: "queue_import",
+        only: "video",
         kind: "bool",
         label: "Import better downloads",
         hint: "Only files that fix the target and lose nothing, verified by predatarr.",
@@ -794,24 +822,28 @@ export const SETTING_GROUPS: {
       },
       {
         key: "queue_remove_unimportable",
+        only: "video",
         kind: "bool",
         label: "Remove downloads that can't be imported",
         hint: "Finished downloads the *arr won't import and that are provably not better.",
       },
       {
         key: "queue_remove_not_upgrade",
+        only: "video",
         kind: "bool",
         label: "Remove downloads that are no upgrade",
         hint: "Finished downloads the *arr calls no upgrade (e.g. a lower custom format score) and predatarr finds no better.",
       },
       {
         key: "queue_not_upgrade_trust_arr",
+        only: "video",
         kind: "bool",
         label: "Trust the *arr on “Not an upgrade”",
         hint: "Act on its “Not an upgrade for existing file(s)” at once, without waiting or a check of predatarr's own, and always blocklist the release. Needs “Remove downloads that are no upgrade”.",
       },
       {
         key: "queue_precheck_downloads",
+        only: "video",
         kind: "bool",
         label: "Check downloads before they finish",
         hint: "Downloads still in progress that predatarr finds would be no upgrade are removed and blocklisted, so the data isn't fetched for nothing.",
@@ -849,6 +881,7 @@ export const SETTING_GROUPS: {
       },
       {
         key: "queue_blocked_after",
+        only: "video",
         kind: "duration",
         label: "Act on a finished download after",
         hint: "1 hour – 30 days a finished download waits for the *arr's own import",
@@ -892,16 +925,17 @@ export const SETTING_GROUPS: {
       "Let predatarr act by itself on some kinds and ask you about the rest, for example remove failed downloads by itself but ask before any import. “Like Mode” follows the Mode above. The switches above still turn a kind off, and Mode Off stops them all.",
     specs: (
       [
-        ["queue_mode_import", "Imports"],
-        ["queue_mode_failed", "Failed downloads"],
-        ["queue_mode_stalled", "Stalled downloads"],
-        ["queue_mode_no_progress", "Downloads without progress"],
-        ["queue_mode_unimportable", "Downloads that can't be imported"],
-        ["queue_mode_not_upgrade", "Downloads that are no upgrade"],
-        ["queue_mode_pending_not_upgrade", "Downloads checked before they finish"],
+        ["queue_mode_import", "Imports", "video"],
+        ["queue_mode_failed", "Failed downloads", undefined],
+        ["queue_mode_stalled", "Stalled downloads", undefined],
+        ["queue_mode_no_progress", "Downloads without progress", undefined],
+        ["queue_mode_unimportable", "Downloads that can't be imported", "video"],
+        ["queue_mode_not_upgrade", "Downloads that are no upgrade", "video"],
+        ["queue_mode_pending_not_upgrade", "Downloads checked before they finish", "video"],
       ] as const
-    ).map(([key, text]) => ({
+    ).map(([key, text, only]) => ({
       key,
+      only,
       kind: "enum" as const,
       label: text,
       hint: "",

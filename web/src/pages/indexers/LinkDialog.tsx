@@ -21,6 +21,7 @@ import {
 import { useLeaveGuard } from "../../lib/hooks";
 import { indexerKeys, wholeError, type Indexer, type IndexerLink } from "./queries";
 import s from "./Indexers.module.css";
+import { appOf, appName } from "../../lib/apps";
 
 /** The API takes at most this many category ids per link. */
 const MAX_CATEGORIES = 64;
@@ -219,7 +220,7 @@ function LinkForm({
           <>
             <p className={ui.hint}>
               Nothing ticked means every category of the indexer.{" "}
-              {inst.kind === "radarr" ? "Radarr uses the 2000s." : "Sonarr uses the 5000s."}
+              {`${appName(inst.kind)} uses ${appOf(inst.kind).categories}.`}
             </p>
             <div className={s.cats}>
               {options.map((o) => (
@@ -301,7 +302,7 @@ export function LinkDialog({
         <ErrorState error={instances.error} onRetry={() => void instances.refetch()} />
       )}
       {instances.data?.length === 0 && (
-        <EmptyState title="No instances yet">Add a Radarr or Sonarr instance first.</EmptyState>
+        <EmptyState title="No instances yet">Add an instance first.</EmptyState>
       )}
       {instances.data && !inst && (
         <ul className={cx(ui.list, ui.divided)}>
@@ -312,7 +313,7 @@ export function LinkDialog({
                 <span className={ui.rowMain}>
                   <span className={ui.rowTitle}>{i.name}</span>
                   <span className={ui.rowMeta}>
-                    <Chip tone="outline">{i.kind === "radarr" ? "Radarr" : "Sonarr"}</Chip>
+                    <Chip tone="outline">{appName(i.kind)}</Chip>
                     {link ? (
                       <Chip tone={link.enabled ? "ok" : "neutral"} icon={link.enabled ? "✓" : "–"}>
                         {link.enabled ? "Linked" : "Linked, off"}

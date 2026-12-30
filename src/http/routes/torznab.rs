@@ -14,7 +14,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
-use crate::arr::ArrKind;
+use crate::arr::MainKind;
 use crate::db::indexers::{self as db, ArrRequestAdd, IndexerRow, LinkRow, ReleaseAdd, RequestAdd};
 use crate::dub::WHOLE_TITLE;
 use crate::filter::language::Unsure;
@@ -695,7 +695,7 @@ impl Ctx<'_> {
             return;
         }
         let kind = match crate::db::library::get_instance(&self.st.db, self.instance_id).await {
-            Ok(i) => i.and_then(|i| ArrKind::parse(&i.kind)),
+            Ok(i) => i.and_then(|i| MainKind::parse(&i.kind)),
             Err(e) => {
                 tracing::warn!(error = %e, "reading the instance failed; MULTi releases go on as they came");
                 None
@@ -1392,7 +1392,7 @@ async fn grab_checks(st: &AppState, instance_id: i64, usenet: bool, title: Optio
     if !no_upgrade && !audio {
         return None;
     }
-    let kind = if inst.kind == "radarr" { crate::arr::ArrKind::Radarr } else { crate::arr::ArrKind::Sonarr };
+    let kind = MainKind::parse(&inst.kind)?;
     let titles = st.titles.snapshot();
     let gate = crate::queue::grab_gate::load(&st.db, &titles.index, instance_id, kind, title)
         .await

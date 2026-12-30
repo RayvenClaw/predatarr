@@ -17,6 +17,7 @@ import at.linuxio.predatarr.data.Api
 import at.linuxio.predatarr.data.Episode
 import at.linuxio.predatarr.data.GroupHunt
 import at.linuxio.predatarr.data.GroupHunted
+import at.linuxio.predatarr.data.Instance
 import at.linuxio.predatarr.data.LibraryFile
 import at.linuxio.predatarr.data.Shelf
 import at.linuxio.predatarr.data.Title
@@ -68,6 +69,7 @@ fun LibraryPage() = Column(Modifier.fillMaxSize()) {
 private fun ColumnScope.TitleGrid() {
     val shell = shell
     val view = shell.shelf
+    val held = wordsOf(rememberInstances().map { it.kind }.filter { !isMovies(it) }) { it.titles }.upper().ifEmpty { "Series" }
     var ordering by remember { mutableStateOf(false) }
     var counting by remember { mutableStateOf(false) }
     Spacer(Modifier.height(10.dp))
@@ -76,7 +78,7 @@ private fun ColumnScope.TitleGrid() {
         Chip(sorts.first { it.first == view.sort }.second, view.sort != "title", Icons.Sort) { ordering = true }
         Chip(if (view.narrowed > 0) "Filters · ${view.narrowed}" else "Filters", view.narrowed > 0, Icons.Filter) { ordering = true }
         Chip("Movies", view.media == "movie", Icons.Film) { shell.shelf = view.copy(media = if (view.media == "movie") null else "movie") }
-        Chip("Series", view.media == "series", Icons.Tv) { shell.shelf = view.copy(media = if (view.media == "series") null else "series") }
+        Chip(held, view.media == "series", Icons.Tv) { shell.shelf = view.copy(media = if (view.media == "series") null else "series") }
         Chip("Files missing", view.files == "missing") { shell.shelf = view.copy(files = if (view.files == "missing") null else "missing") }
         Chip("File formats", false, Icons.Chart) { counting = true }
     }
@@ -97,7 +99,7 @@ private fun ColumnScope.TitleGrid() {
     Await(paged.items, paged.trouble, paged::again, Modifier.weight(1f)) { titles ->
         if (titles.isEmpty()) return@Await if (asked.q.isNotEmpty()) Empty(Icons.Search, "Not in the library", "Nothing here is called “${asked.q}”.", "Look for it to add") { shell.go(Page.FindTitle(asked.media ?: "movie")) }
         else if (asked.narrowed > 0 || asked.files != null || asked.media != null) Empty(Icons.Filter, "Nothing fits", "No title fits these filters.", "Show everything") { shell.shelf = ShelfView(sort = asked.sort) }
-        else Empty(Icons.Library, "Nothing here", "Movies and series of your instances show up here after their first sync.")
+        else Empty(Icons.Library, "Nothing here", "The titles of your instances show up here after their first sync.")
         LazyVerticalGrid(
             GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), state, PaddingValues(start = Sizes.edge, end = Sizes.edge, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -177,7 +179,7 @@ fun TitlePage(id: Long) {
         if (title == null || (title.freshAt ?: 0) > System.currentTimeMillis() / 1000 - STALE) return@LaunchedEffect
         try { shell.api.order("library/$id/refresh"); delay(4000); loaded.again() } catch (_: IOException) { }
     }
-    SubPage(if (title?.media == "movie") "Movie" else if (title != null) "Series" else "", {
+    SubPage(title?.let { appOf(it.instanceKind.ifEmpty { null }, it.media).title.upper() }.orEmpty(), {
         IconButton(Icons.Refresh, "Read it again") { shell.run { shell.api.order("library/$id/refresh"); shell.say("It is read again from ${title?.instanceName ?: "the instance"}."); delay(4000); loaded.again() } }
         if (title?.arrUrl != null) IconButton(Icons.Outside, "Open in ${title.arrName}") { shell.web(context, title.arrUrl) }
     }) {
@@ -185,7 +187,7 @@ fun TitlePage(id: Long) {
     }
 }
 
-private val TitleDetail.arrName get() = if (instanceKind == "radarr") "Radarr" else "Sonarr"
+private val TitleDetail.arrName get() = app(instanceKind)
 private val ratings = mapOf("imdb" to "IMDb", "tmdb" to "TMDb", "metacritic" to "Metacritic", "rottenTomatoes" to "Rotten Tomatoes", "trakt" to "Trakt", "sonarr" to "Rating")
 private fun wrong(status: String?) = status == "violation" || status == "missing"
 
@@ -203,7 +205,7 @@ private fun TitleCards(title: TitleDetail) {
                 Text(title.title, color = look.text, style = Type.title)
                 Muted(parts(title.year?.toString(), title.runtime?.takeIf { it > 0 }?.let { "$it min" }, title.certification, title.studio, title.status?.let { states.of(it) }))
                 if (movie && title.itemStatus != null) MoodTag(STATUS.of(title.itemStatus), mood(title.itemStatus))
-                else if (!movie) Tag("${title.fileCount} of ${title.wantedCount} episodes")
+                else if (!movie) Tag("${title.fileCount} of ${title.wantedCount} ${appOf(title.instanceKind).items}")
             }
         }
         if (title.ratings.isNotEmpty()) Muted(parts(*title.ratings.map { "${ratings.of(it.source)} ${if (it.source == "metacritic") "%.0f".format(it.value) else if (it.source == "rottenTomatoes") "%.0f%%".format(it.value) else "%.1f".format(it.value)}" }.toTypedArray()))
@@ -215,13 +217,13 @@ private fun TitleCards(title: TitleDetail) {
             NavRow("What the target asks for", STATUS.of(title.itemStatus), Icons.Aim) { shell.go(Page.OneItem(title.itemId)) }
             if (wrong(title.itemStatus)) NavRow("Hunt now", "Search for a better file, within the limits", Icons.Hunt, arrow = false) { shell.act("hunt", listOf(title.itemId)) }
         }
-        NavRow("Search releases", "Ask every indexer yourself", Icons.Search) { shell.go(Page.FindRelease(if (movie && title.year != null) "${title.title} ${title.year}" else title.title, if (movie) "movie" else "tv")) }
+        NavRow("Search releases", "Ask every indexer yourself", Icons.Search) { shell.go(Page.FindRelease(if (movie && title.year != null) "${title.title} ${title.year}" else title.title, if (!isMain(title.instanceKind)) "search" else if (movie) "movie" else "tv")) }
         if (title.collection != null) NavRow(title.collection, "The other films of its series", Icons.Film) { shell.go(Page.FilmSeries(title.collection)) }
     }
     if (movie) for (file in title.files) Card(spacing = 2.dp, title = "The file") { FileFacts(file) }
-    if (movie && title.files.isEmpty()) Muted(if (title.monitored) "Radarr has no file for this movie yet." else "There is no file, and Radarr does not look for one.", Modifier.padding(horizontal = 6.dp))
+    if (movie && title.files.isEmpty()) Muted(if (title.monitored) "${title.arrName} has no file for this movie yet." else "There is no file, and ${title.arrName} does not look for one.", Modifier.padding(horizontal = 6.dp))
     if (!movie) Seasons(title)
-    Dubs(title)
+    if (isMain(title.instanceKind)) Dubs(title)
     Card(spacing = 2.dp, title = "In ${title.instanceName}") {
         Fact("Monitored", if (title.monitored) "Yes" else "No")
         FactIf("Quality profile", title.qualityProfile?.name)
@@ -239,7 +241,7 @@ private fun TitleCards(title: TitleDetail) {
         if (title.sizeOnDisk > 0) Fact("Size on disk", size(title.sizeOnDisk))
         FactIf("Read", title.freshAt?.let { ago(it, now) })
     }
-    Card(title = "Original language") { OriginalLanguage("library/${title.id}", title.originalLanguage, title.originalOverride, !movie) }
+    if (!isWorks(title.instanceKind)) Card(title = "Original language") { OriginalLanguage("library/${title.id}", title.originalLanguage, title.originalOverride, !movie) }
     val links = listOfNotNull(
         title.imdbId?.let { "IMDb" to "https://www.imdb.com/title/$it/" }, title.tmdbId?.let { "TMDb" to "https://www.themoviedb.org/${if (movie) "movie" else "tv"}/$it" },
         title.tvdbId?.let { "TheTVDB" to "https://thetvdb.com/?tab=series&id=$it" }, title.youtubeTrailerId?.let { "Trailer" to "https://www.youtube.com/watch?v=$it" }, title.website?.takeIf { it.startsWith("http") }?.let { "Website" to it },
@@ -314,20 +316,22 @@ private fun Seasons(title: TitleDetail) {
     val now = now
     var open by rememberSaveable { mutableStateOf(title.seasons.maxOfOrNull { it.number }?.takeIf { title.seasons.size == 1 }) }
     val files = remember(title) { title.files.associateBy { it.id } }
-    if (title.seasons.isEmpty()) return Muted("Sonarr has listed no episodes for this series yet.", Modifier.padding(horizontal = 6.dp))
-    Card(spacing = 0.dp, title = "Seasons", action = "Hunt all".takeIf { title.episodes.any { it.wrong } }, onAction = { shell.huntSeason(title, null) }) {
+    if (title.seasons.isEmpty()) return Muted("${title.arrName} has listed no ${appOf(title.instanceKind).items} for this ${appOf(title.instanceKind).title} yet.", Modifier.padding(horizontal = 6.dp))
+    val app = appOf(title.instanceKind)
+    val works = isWorks(title.instanceKind)
+    Card(spacing = 0.dp, title = if (works) app.items.upper() else "Seasons", action = "Hunt all".takeIf { title.episodes.any { it.wrong } }, onAction = { shell.huntSeason(title, null) }) {
         for (season in title.seasons.sortedByDescending { it.number }) {
             val episodes = title.episodes.filter { it.season == season.number }
             val wrong = episodes.count { it.wrong }
             NavRow(
-                if (season.number == 0) "Specials" else "Season ${season.number}",
-                parts("${season.fileCount} of ${season.episodeCount} episodes", if (season.sizeOnDisk > 0) size(season.sizeOnDisk) else null, if (wrong > 0) "$wrong to fix" else null, if (season.monitored) null else "not monitored"),
+                if (works) "All ${app.items}" else season(season.number),
+                parts("${season.fileCount} of ${season.episodeCount} ${app.items}", if (season.sizeOnDisk > 0) size(season.sizeOnDisk) else null, if (wrong > 0) "$wrong to fix" else null, if (season.monitored) null else "not monitored"),
                 hintColor = if (wrong > 0) look.warn else look.muted, trailing = { Pic(if (open == season.number) Icons.Up else Icons.Down, look.muted, 18.dp) },
             ) { open = if (open == season.number) null else season.number }
             if (open == season.number) {
-                val odd = if (season.number == 0) emptyMap() else oddities(episodes.mapNotNull { it.fileId }.distinct().mapNotNull { files[it] })
-                for (episode in episodes.sortedByDescending { it.episode }) EpisodeRow(episode, files[episode.fileId], odd[episode.fileId], now)
-                if (wrong > 0) Button("Hunt this season", Modifier.fillMaxWidth().padding(vertical = 8.dp), Icons.Hunt) { shell.huntSeason(title, season.number) }
+                val odd = if (season.number == 0 || works) emptyMap() else oddities(episodes.mapNotNull { it.fileId }.distinct().mapNotNull { files[it] })
+                for (episode in episodes.sortedWith(compareByDescending<Episode> { it.episode }.thenByDescending { it.airDate ?: Long.MAX_VALUE })) EpisodeRow(title.instanceKind, episode, files[episode.fileId], odd[episode.fileId], now)
+                if (wrong > 0 && !works) Button("Hunt this season", Modifier.fillMaxWidth().padding(vertical = 8.dp), Icons.Hunt) { shell.huntSeason(title, season.number) }
             }
         }
     }
@@ -359,17 +363,17 @@ internal fun oddities(files: List<LibraryFile>): Map<Long, List<String>> {
 }
 
 @Composable
-private fun EpisodeRow(episode: Episode, file: LibraryFile?, odd: List<String>?, now: Long) {
+private fun EpisodeRow(kind: String, episode: Episode, file: LibraryFile?, odd: List<String>?, now: Long) {
     val shell = shell
     var facts by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).tap { if (file != null) facts = true else shell.go(Page.OneItem(episode.itemId)) }.padding(start = 8.dp, top = 4.dp, bottom = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Lines(
-            "${episode.episode}. ${episode.title ?: "Episode ${episode.episode}"}",
-            parts(episode.airDate?.let { if (it > now) "airs ${day(it)}" else day(it) } ?: "no date yet", episode.quality, file?.let { size(it.size) }, if (episode.monitored) null else "not monitored"), odd?.let { "Unlike the season: ${it.joinToString("; ")}" },
+            if (kind == "sonarr") "${episode.episode}. ${episode.title ?: "Episode ${episode.episode}"}" else episode.title ?: "Without a title",
+            parts(episode.airDate?.let { if (it > now) "${if (kind == "sonarr") "airs" else "comes out"} ${day(it)}" else day(it) } ?: "no date yet", episode.quality, file?.let { size(it.size) }, if (episode.monitored) null else "not monitored"), odd?.let { "Unlike the season: ${it.joinToString("; ")}" },
         )
         if (episode.status != null && (episode.airDate ?: 0) <= now) MoodTag(STATUS.of(episode.status), mood(episode.status))
     }
-    BottomSheet(file.takeIf { facts }, { "${episode.season}x${"%02d".format(episode.episode)}" }, { facts = false }) { f ->
+    BottomSheet(file.takeIf { facts }, { if (kind == "sonarr") "${episode.season}x${"%02d".format(episode.episode)}" else episode.title.orEmpty() }, { facts = false }) { f ->
         Column(Modifier.padding(horizontal = Sizes.pad), Arrangement.spacedBy(2.dp)) {
             FileFacts(f)
             Button("What the target asks for", Modifier.fillMaxWidth().padding(top = 12.dp), Icons.Aim) { facts = false; shell.go(Page.OneItem(episode.itemId)) }
@@ -383,12 +387,14 @@ private fun Shell.huntSeason(title: TitleDetail, season: Int?) = huntSeries(titl
 fun Shell.huntSeries(instance: Long, series: Long, season: Int?) = run {
     val ask = GroupHunt(instance, series, season)
     val plan = api.post<GroupHunt, GroupHunted>("items/group-hunt", ask.copy(dryRun = true))
+    val kind = api.get<Instance>("instances/$instance").kind
+    val name = appOf(kind).item
     if (plan.items == 0) return@run say("There is nothing to hunt for.")
-    question = Question("Hunt ${if (season == null) "every season" else if (season == 0) "the specials" else "season $season"}?", "${count(plan.items, "episode")} ${if (plan.items == 1) "needs" else "need"} a better file. That takes ${count(plan.searches, "search", "searches")} of your limit.", "Hunt") {
+    question = Question("Hunt ${if (season == null) (if (isWorks(kind)) "every $name" else "every season") else if (season == 0) "the specials" else "season $season"}?", "${count(plan.items, name)} ${if (plan.items == 1) "needs" else "need"} a better file. That takes ${count(plan.searches, "search", "searches")} of your limit.", "Hunt") {
         run {
             val done = api.post<GroupHunt, GroupHunted>("items/group-hunt", ask)
             app.live.bump(Topic.ITEMS, Topic.LIBRARY)
-            say("${count(done.queued, "episode")} queued to be searched.")
+            say("${count(done.queued, name)} queued to be searched.")
         }
     }
 }

@@ -597,7 +597,7 @@ export function IndexerForm({
         {!indexer && (
           <Checkbox
             label="Link to every instance"
-            hint="Links it to all your Sonarr and Radarr instances with the usual settings. Change a link later under Instances."
+            hint="Links it to all your instances with the usual settings. Change a link later under Instances."
             checked={draft.linkAll}
             onChange={(v) => set({ linkAll: v })}
           />

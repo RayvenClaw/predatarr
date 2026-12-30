@@ -205,7 +205,7 @@ test("findings drawer: an episode's Ignore series stands in the row of its other
     },
   });
   await page.goto("/findings?item=1");
-  const series = page.getByRole("button", { name: "Ignore series…" });
+  const series = page.getByRole("button", { name: /^Ignore (series|movie)…$/ });
   await expect(series).toBeVisible();
   const tops = await Promise.all(
     [series, page.getByRole("dialog").getByRole("button", { name: "Rescan" })].map(

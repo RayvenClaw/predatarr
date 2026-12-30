@@ -34,29 +34,55 @@ const PATH_MAX: usize = 256;
 pub enum ArrKind {
     Radarr,
     Sonarr,
+    Lidarr,
+    Readarr,
+    Chaptarr,
+    /// Whisparr 2, which grew out of Sonarr: sites with scenes.
+    Whisparr,
+    /// Whisparr 3, which grew out of Radarr: movies and single scenes.
+    WhisparrV3,
 }
 
 impl ArrKind {
+    pub const ALL: [Self; 7] =
+        [Self::Radarr, Self::Sonarr, Self::Lidarr, Self::Readarr, Self::Chaptarr, Self::Whisparr, Self::WhisparrV3];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Radarr => "radarr",
             Self::Sonarr => "sonarr",
+            Self::Lidarr => "lidarr",
+            Self::Readarr => "readarr",
+            Self::Chaptarr => "chaptarr",
+            Self::Whisparr => "whisparr",
+            Self::WhisparrV3 => "whisparr_v3",
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "radarr" => Some(Self::Radarr),
-            "sonarr" => Some(Self::Sonarr),
-            _ => None,
+        Self::ALL.into_iter().find(|k| k.as_str() == s)
+    }
+
+    /// The major versions it works with (SPEC §1). Whisparr 2 and 3 share a name but not an API.
+    pub fn majors(self) -> std::ops::RangeInclusive<u64> {
+        match self {
+            Self::Radarr => 5..=u64::MAX,
+            Self::Sonarr => 4..=u64::MAX,
+            Self::Lidarr => 1..=u64::MAX,
+            Self::Readarr | Self::Chaptarr => 0..=u64::MAX,
+            Self::Whisparr => 2..=2,
+            Self::WhisparrV3 => 3..=u64::MAX,
         }
     }
 
-    /// Lowest supported major version (SPEC §1).
-    pub fn min_major(self) -> u64 {
+    /// The part of the app's own address under which a title has its page.
+    pub fn title_page(self) -> &'static str {
         match self {
-            Self::Radarr => 5,
-            Self::Sonarr => 4,
+            Self::Radarr | Self::WhisparrV3 => "movie",
+            Self::Sonarr => "series",
+            Self::Lidarr => "artist",
+            Self::Readarr | Self::Chaptarr => "author",
+            Self::Whisparr => "site",
         }
     }
 
@@ -64,6 +90,80 @@ impl ArrKind {
         match self {
             Self::Radarr => "Radarr",
             Self::Sonarr => "Sonarr",
+            Self::Lidarr => "Lidarr",
+            Self::Readarr => "Readarr",
+            Self::Chaptarr => "Chaptarr",
+            Self::Whisparr | Self::WhisparrV3 => "Whisparr",
+        }
+    }
+
+    /// Its library is a list of movies (Radarr's API), not titles with parts below them. Else it is
+    /// built like Sonarr's: series with episodes, artists with albums, authors with books.
+    pub fn movies(self) -> bool {
+        matches!(self, Self::Radarr | Self::WhisparrV3)
+    }
+
+    /// Its files are videos, which have audio and subtitle languages. Music and books have none that
+    /// the app tells.
+    pub fn video(self) -> bool {
+        !self.works()
+    }
+
+    /// Its titles are artists or authors, and what it searches for is an album or a book.
+    pub fn works(self) -> bool {
+        matches!(self, Self::Lidarr | Self::Readarr | Self::Chaptarr)
+    }
+
+    /// Radarr or Sonarr itself. What predatarr knows of release names, language titles, custom
+    /// formats, Bazarr and discovery holds for these two only.
+    pub fn main(self) -> Option<MainKind> {
+        match self {
+            Self::Radarr => Some(MainKind::Radarr),
+            Self::Sonarr => Some(MainKind::Sonarr),
+            Self::Lidarr | Self::Readarr | Self::Chaptarr | Self::Whisparr | Self::WhisparrV3 => None,
+        }
+    }
+
+    /// The app whose way of reading release names comes closest: Whisparr's versions grew out of
+    /// Sonarr and Radarr. Good enough to look for a language or a group, not to predict a decision.
+    pub fn reads_like(self) -> MainKind {
+        if self.movies() { MainKind::Radarr } else { MainKind::Sonarr }
+    }
+
+    /// The version of its API, as in its paths.
+    fn api(self) -> &'static str {
+        if self.works() { "/api/v1/" } else { "/api/v3/" }
+    }
+}
+
+/// Radarr or Sonarr: the two whose reading of release names predatarr reproduces ([`crate::filter`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MainKind {
+    Radarr,
+    Sonarr,
+}
+
+impl MainKind {
+    pub fn as_str(self) -> &'static str {
+        ArrKind::from(self).as_str()
+    }
+
+    /// `None` for the other apps too.
+    pub fn parse(s: &str) -> Option<Self> {
+        ArrKind::parse(s)?.main()
+    }
+
+    pub fn app_name(self) -> &'static str {
+        ArrKind::from(self).app_name()
+    }
+}
+
+impl From<MainKind> for ArrKind {
+    fn from(k: MainKind) -> Self {
+        match k {
+            MainKind::Radarr => Self::Radarr,
+            MainKind::Sonarr => Self::Sonarr,
         }
     }
 }
@@ -115,7 +215,9 @@ impl ArrError {
             Self::Status(_) => "The instance answered with an error.",
             Self::TooLarge(_) => "The instance sent a response that is too large.",
             Self::Invalid(..) => "The instance sent a response predatarr does not understand.",
-            Self::UnsupportedVersion(_) => "This version is not supported (Radarr 5+ or Sonarr 4+ required).",
+            Self::UnsupportedVersion(_) => {
+                "This app or version does not match the chosen type (see the supported versions)."
+            }
             Self::Forbidden(_) => "Predatarr never deletes files, series or movies.",
         }
     }
@@ -370,9 +472,21 @@ impl ArrClient {
         Self { http: http.0.clone(), base, api_key: Arc::new(api_key), kind }
     }
 
+    /// The same instance, asked in the other version of the API.
+    pub fn other_api(&self) -> Self {
+        let kind = if self.kind.api() == ArrKind::Lidarr.api() { ArrKind::Sonarr } else { ArrKind::Lidarr };
+        Self { kind, ..self.clone() }
+    }
+
     fn url(&self, path: &str, query: &[(&str, String)]) -> Url {
         let mut url = self.base.clone();
-        let joined = format!("{}{}", self.base.path().trim_end_matches('/'), path);
+        // Callers write Radarr's and Sonarr's paths; Lidarr and the Readarr family have the same ones
+        // under another version.
+        let path = match path.strip_prefix("/api/v3/") {
+            Some(rest) => format!("{}{rest}", self.kind.api()),
+            None => path.to_owned(),
+        };
+        let joined = format!("{}{path}", self.base.path().trim_end_matches('/'));
         url.set_path(&joined);
         if !query.is_empty() {
             url.query_pairs_mut().extend_pairs(query.iter().map(|(k, v)| (*k, v.as_str())));
@@ -517,6 +631,24 @@ impl ArrClient {
         Ok((status.as_u16(), bytes))
     }
 
+    /// [`Self::write`] for an entry that Chaptarr may only warn about, as it does for every webhook
+    /// to a private address, which is where predatarr is. Its answer looks like a refusal, so it is
+    /// sent once more with `forceSave`, which real errors do not pass.
+    pub async fn write_despite_warnings(
+        &self,
+        method: Method,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<(u16, Vec<u8>), ArrError> {
+        let first = self.write(method.clone(), path, body).await?;
+        if first.0 != 400 || self.kind != ArrKind::Chaptarr {
+            return Ok(first);
+        }
+        let url = self.url(path, &[("forceSave", "true".to_owned())]);
+        let (status, bytes) = self.exchange(method, &url, Some(body), Size::Normal, BODY_CAP, true).await?;
+        Ok((status.as_u16(), bytes))
+    }
+
     /// Remove one entry from the *arr download queue (`DELETE /api/v3/queue/{id}`).
     /// Never retried. `Ok(false)` means the entry was already gone.
     pub async fn remove_queue_item(&self, id: i64, opts: RemoveOptions) -> Result<bool, ArrError> {
@@ -617,6 +749,9 @@ const ALLOWED_COMMANDS: &[&str] = &[
     "SeasonSearch",
     // Add a title: search a whole series at once (docs/specs/add-titles.md).
     "SeriesSearch",
+    // Lidarr, and Readarr with Chaptarr.
+    "AlbumSearch",
+    "BookSearch",
     "RescanMovie",
     "RescanSeries",
     "ManualImport",
@@ -642,7 +777,8 @@ pub struct RemoveOptions {
 /// outside the allowlist, and bodies that ask for `deleteFiles`. Checked on
 /// every request, whatever the caller.
 fn guard_request(method: &Method, url: &Url, body: Option<&serde_json::Value>) -> Result<(), ArrError> {
-    let whole = url.path().to_ascii_lowercase();
+    // Lidarr's and Readarr's version of the API is held to the same rules.
+    let whole = url.path().to_ascii_lowercase().replacen("/api/v1/", "/api/v3/", 1);
     // The *arr's own part of the address. What a user put before it is no endpoint: an *arr under
     // `/files/radarr` could not be sent a single command.
     let path = whole.find("/api/v3/").map_or(whole.as_str(), |at| &whole[at..]);

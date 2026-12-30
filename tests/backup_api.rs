@@ -131,7 +131,7 @@ async fn restore_rejects_bad_input_and_changes_nothing() {
         json!({ "format": "predatarr-config", "version": 1, "exported_at": 0, "targets": [target, target], "instances": [] }),
         // An invalid target definition.
         json!({ "format": "predatarr-config", "version": 1, "exported_at": 0,
-                "targets": [{ "definition": { "name": "T", "accept": [] } }], "instances": [] }),
+                "targets": [{ "definition": { "name": "T", "accept": [{}] } }], "instances": [] }),
         // An assignment naming a target the backup doesn't hold.
         json!({ "format": "predatarr-config", "version": 1, "exported_at": 0, "targets": [],
                 "instances": [{ "name": "R", "kind": "radarr", "base_url": "https://r", "settings": {},

@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::sync::{self, Meta, SyncError};
 use super::{Deps, Resolved, Resolver, SeriesType};
 use crate::arr::models::Release;
-use crate::arr::{ArrError, ArrKind};
+use crate::arr::{ArrError, works};
 use crate::db::hunts;
 use crate::db::items::ItemRow;
 use crate::db::library::{self as db, InstanceRow};
@@ -214,6 +214,22 @@ pub fn analyse(subject: &Subject<'_>, current: Option<&FileEvidence>, releases: 
 
 // --- running a check --------------------------------------------------------------
 
+/// What a search for releases answers: the list, which Chaptarr wraps with what it left out.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Found {
+    List(Vec<Value>),
+    Wrapped { releases: Vec<Value> },
+}
+
+impl Found {
+    fn list(self) -> Vec<Value> {
+        match self {
+            Self::List(l) | Self::Wrapped { releases: l } => l,
+        }
+    }
+}
+
 /// Largest `/release` answer read.
 const RELEASE_BODY_CAP: usize = 32 * 1024 * 1024;
 
@@ -291,25 +307,26 @@ pub async fn check_item(
     };
 
     let client = sync::client_for(deps, inst)?;
-    let key = match client.kind {
-        ArrKind::Radarr => "movieId",
-        ArrKind::Sonarr => "episodeId",
+    let key = match (client.kind.movies(), works::Names::of(client.kind)) {
+        (true, _) => "movieId",
+        (false, None) => "episodeId",
+        (false, Some(names)) => names.part_id,
     };
     // A check must ask the indexers, not the proxy's cache of an earlier search.
-    let (movies, series) = match client.kind {
-        ArrKind::Radarr => (vec![item.arr_id], Vec::new()),
-        ArrKind::Sonarr => (Vec::new(), item.series_arr_id.into_iter().collect()),
+    let (movies, series) = if client.kind.movies() {
+        (vec![item.arr_id], Vec::new())
+    } else {
+        (Vec::new(), item.series_arr_id.into_iter().collect())
     };
     crate::indexers::purge::purge_for_search(&deps.db, &client, inst.id, &movies, &series).await;
-    let sent =
-        client.get_once::<Vec<Value>>("/api/v3/release", &[(key, item.arr_id.to_string())], RELEASE_BODY_CAP).await;
+    let sent = client.get_once::<Found>("/api/v3/release", &[(key, item.arr_id.to_string())], RELEASE_BODY_CAP).await;
     // The *arr queried its indexers unless it was never reached.
     if !matches!(&sent, Err(ArrError::Unreachable(_) | ArrError::Auth(_) | ArrError::Redirect | ArrError::Forbidden(_)))
     {
         checks::record_search(&deps.db, inst.id, item.id, now).await?;
     }
     let mut skipped = 0;
-    let releases: Vec<Release> = sync::parse_each(sent?, Release::valid, &mut skipped);
+    let releases: Vec<Release> = sync::parse_each(sent?.list(), Release::valid, &mut skipped);
 
     let meta = Meta::from_cache(db::get_cache(&deps.db, inst.id).await?.as_ref());
     let profile = item.quality_profile_id.and_then(|id| meta.profiles.iter().find(|p| p.id == id));

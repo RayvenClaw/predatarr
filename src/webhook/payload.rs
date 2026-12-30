@@ -22,8 +22,8 @@ fn id(v: &Value) -> Option<i64> {
     v.get("id")?.as_i64().filter(|i| (1..=MAX_ID).contains(i))
 }
 
-/// A call names at most one movie or series (`movie.id`, `series.id`); episodes are read through
-/// their series or the history.
+/// A call names at most one movie or series (`movie.id`, `series.id`; `artist.id` and `author.id`
+/// for music and books); episodes, albums and books are read through it or the history.
 pub fn parse(body: &[u8]) -> Received {
     let value: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     let event_type: String = value
@@ -33,18 +33,20 @@ pub fn parse(body: &[u8]) -> Received {
         .filter(|t: &String| !t.is_empty())
         .unwrap_or_else(|| "unknown".to_owned());
     let movie = value.get("movie").and_then(id);
-    let series = value.get("series").and_then(id);
+    let series = ["series", "artist", "author"].iter().find_map(|k| value.get(*k).and_then(id));
     let mut hint = Hint::default();
     let mut test = false;
     match event_type.as_str() {
         "Test" => test = true,
-        "Grab" => {
+        "Grab" | "DownloadFailure" => {
             hint.track = true;
             hint.queue = true;
         }
-        "Download" | "ImportComplete" | "Rename" | "MovieFileDelete" | "EpisodeFileDelete" => hint.track = true,
+        "Download" | "ImportComplete" | "Rename" | "Retag" | "MovieFileDelete" | "EpisodeFileDelete"
+        | "BookFileDelete" => hint.track = true,
         "MovieAdded" | "MovieDelete" => hint.movies.extend(movie),
-        "SeriesAdd" | "SeriesDelete" => hint.series.extend(series),
+        "SeriesAdd" | "SeriesDelete" | "ArtistAdd" | "ArtistDelete" | "AlbumDelete" | "AuthorAdded" | "BookAdded"
+        | "AuthorDelete" | "BookDelete" => hint.series.extend(series),
         "ManualInteractionRequired" => hint.queue = true,
         "Health" | "HealthIssue" | "HealthRestored" => hint.health = true,
         "ApplicationUpdate" => hint.status = true,
@@ -75,6 +77,12 @@ mod tests {
         assert!(!added.hint.track);
         let series = of(json!({"series": {"id": 1, "tvdbId": 81189}, "eventType": "SeriesAdd"}));
         assert_eq!(series.hint.series.iter().copied().collect::<Vec<_>>(), [1]);
+        let album = of(json!({"artist": {"id": 4}, "album": {"id": 9}, "eventType": "AlbumDelete"}));
+        assert_eq!(album.hint.series.iter().copied().collect::<Vec<_>>(), [4]);
+        let author = of(json!({"author": {"id": 5, "name": "x"}, "eventType": "AuthorAdded"}));
+        assert_eq!(author.hint.series.iter().copied().collect::<Vec<_>>(), [5]);
+        let failed = of(json!({"eventType": "DownloadFailure"}));
+        assert!(failed.hint.track && failed.hint.queue);
         let dl =
             of(json!({"series": {"id": 1}, "episodes": [{"id": 21}], "isUpgrade": false, "eventType": "Download"}));
         assert!(dl.hint.track && dl.hint.series.is_empty(), "an import is read through the history");

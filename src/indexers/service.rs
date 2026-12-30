@@ -645,10 +645,11 @@ impl Indexers {
     /// §12.2). Many indexers answer `t=caps` without looking at the key, so only the search proves it.
     pub async fn probe(&self, target: &Target) -> Result<Caps, FetchError> {
         let caps = self.probe_caps(target).await?;
-        let t = [("search", "search"), ("tv-search", "tvsearch"), ("movie-search", "movie")]
+        let t = [QueryMode::Search, QueryMode::TvSearch, QueryMode::Movie, QueryMode::Music, QueryMode::Book]
             .into_iter()
-            .find(|(mode, _)| caps.supports(mode))
-            .map_or("search", |(_, t)| t);
+            .find(|mode| caps.supports(mode.caps_name()))
+            .unwrap_or(QueryMode::Search)
+            .as_str();
         let pairs =
             [("t", t.to_owned()), ("extended", "1".to_owned()), ("offset", "0".to_owned()), ("limit", "1".to_owned())];
         let body = upstream::get_xml(target, &pairs, PAGE_CAP).await?;
@@ -688,15 +689,10 @@ impl Indexers {
         query: &Query,
         reserve: bool,
     ) -> Result<(Page, Origin), ProxyError> {
-        if let Some(caps) = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<Caps>(j).ok()) {
-            let wanted = match query.mode {
-                QueryMode::Movie => "movie-search",
-                QueryMode::TvSearch => "tv-search",
-                _ => "search",
-            };
-            if !caps.supports(wanted) {
-                return Err(ProxyError::NotSupported);
-            }
+        if let Some(caps) = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<Caps>(j).ok())
+            && !caps.supports(query.mode.caps_name())
+        {
+            return Err(ProxyError::NotSupported);
         }
         let (stored, origin) = self.cached_in(ix, query.clone(), query.kind(), reserve).await?;
         match &*stored {
@@ -919,7 +915,7 @@ impl Indexers {
         let empty = matches!(stored, Stored::Page(p) if p.releases.is_empty());
         let now = crate::now();
         let (fresh, stale) = self.ttl(&job.ix, job.kind, empty);
-        let terms = job.query.terms();
+        let terms = job.query.cache_terms();
         db::cache_put(
             &self.db,
             &CachePut {

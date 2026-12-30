@@ -7044,7 +7044,7 @@
         "tags": [
           "items"
         ],
-        "summary": "Hunt a whole season, or every season, of a series with season searches: one search unit per\nseason, however many of its episodes need a fix. Sonarr only.",
+        "summary": "Hunt a whole season, or every season, of a series with season searches: one search unit per\nseason, however many of its episodes need a fix. For an artist or author, every album or book\nthat needs a fix is searched, one search unit each; a movie has no group.",
         "operationId": "group_hunt",
         "requestBody": {
           "content": {
@@ -17210,7 +17210,12 @@
         "type": "string",
         "enum": [
           "radarr",
-          "sonarr"
+          "sonarr",
+          "lidarr",
+          "readarr",
+          "chaptarr",
+          "whisparr",
+          "whisparr_v3"
         ]
       },
       "ArrRequestOut": {
@@ -23848,7 +23853,7 @@
           "searches": {
             "type": "integer",
             "format": "int64",
-            "description": "Season searches the hunt sends, which is also the search units it costs.",
+            "description": "Season searches (for an artist or author: album or book searches) the hunt sends, which is also the search units it costs.",
             "minimum": 0
           }
         }
@@ -30959,6 +30964,13 @@
             ],
             "format": "int64"
           },
+          "episode_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the episode, album, book or scene."
+          },
           "item_id": {
             "type": "integer",
             "format": "int64"
@@ -31085,6 +31097,13 @@
               "null"
             ],
             "format": "int64"
+          },
+          "episode_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the episode, album, book or scene."
           },
           "instance_id": {
             "type": "integer",
@@ -32395,7 +32414,7 @@
         "properties": {
           "source": {
             "type": "string",
-            "description": "`imdb`, `tmdb`, `metacritic`, `rottenTomatoes`, `trakt`, or `sonarr`."
+            "description": "`imdb`, `tmdb`, `metacritic`, `rottenTomatoes`, `trakt`, or the app that names no source:\n`sonarr`, `lidarr`, `readarr`, `chaptarr`."
           },
           "value": {
             "type": "number",

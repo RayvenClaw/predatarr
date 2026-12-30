@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::instances::load;
+use super::instances::{load, only_main_apps};
 use crate::arrcfg::{self, Error, Run};
 use crate::db::arrcfg as db;
 use crate::http::auth::Principal;
@@ -215,6 +215,7 @@ pub async fn apply_formats(
         return Err(ApiError::invalid("plan_hash is too long."));
     }
     let inst = load(&st, id).await?;
+    only_main_apps(&inst)?;
     if InstanceSettings::from_db(&inst.settings_json).formats_mode == ArrWriteMode::Off {
         return Err(ApiError::new(StatusCode::CONFLICT, "formats_off", "Turn language formats on first."));
     }

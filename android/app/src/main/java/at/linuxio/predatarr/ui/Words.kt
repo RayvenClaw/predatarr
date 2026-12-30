@@ -63,10 +63,11 @@ fun PartialDate.text(): String = when {
     else -> dayForm.format(LocalDate.of(year, month, 1).run { withDayOfMonth(this@text.day.coerceIn(1, lengthOfMonth())) })
 }
 
-fun episode(season: Int?, episode: Int?) = "S%s%s".format(season?.let { "%02d".format(it) } ?: "??", episode?.let { "E%02d".format(it) }.orEmpty())
+/** A scene of Whisparr has only the year, an album or a book neither. */
+fun episode(season: Int?, episode: Int?) = if (episode == null && season != null && season > 1900) "$season" else "S%s%s".format(season?.let { "%02d".format(it) } ?: "??", episode?.let { "E%02d".format(it) }.orEmpty())
 
 /** Without the name of the episode, which stands below. */
-fun Item.name() = if (media == "episode") "$title ${episode(season, episode)}" else if (year != null) "$title ($year)" else title
+fun Item.name() = if (media == "episode") (if (season == null && episode == null) title else "$title ${episode(season, episode)}") else if (year != null) "$title ($year)" else title
 
 /** The names of languages are looked up by their two letters; the server and mediainfo write three, some in the older form. */
 private val TWO = Locale.getISOLanguages().associateBy { Locale.forLanguageTag(it).isO3Language } +
@@ -87,8 +88,6 @@ fun wanted(want: String): String {
 fun Problem.titled(): String = parts(subject).let { if (it.isEmpty()) PROBLEM.of(kind).replaceFirstChar(Char::uppercase) else "$it ${PROBLEM.of(kind)}" }
 
 fun Problem.why(): String? = detail?.let { PROBLEM_WHY[kind]?.get(it) ?: it }
-
-fun app(kind: String) = if (kind == "radarr") "Radarr" else "Sonarr"
 
 /** One word about how an instance is, and whether that is good. */
 enum class Mood { GOOD, BUSY, QUIET, WARN, BAD }

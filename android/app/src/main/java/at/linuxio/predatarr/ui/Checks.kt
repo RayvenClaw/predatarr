@@ -27,8 +27,8 @@ fun InstanceChecksPage(id: Long) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val app = app(instance.kind)
                 ProfileCheck(instance, app)
-                Formats(instance, app) { shell.go(Page.InstanceSettings(id)) }
-                Delay(instance, app) { shell.go(Page.InstanceSettings(id)) }
+                if (isMain(instance.kind)) Formats(instance, app) { shell.go(Page.InstanceSettings(id)) }
+                if (isMain(instance.kind)) Delay(instance, app) { shell.go(Page.InstanceSettings(id)) }
             }
         }
     }
@@ -205,7 +205,7 @@ fun InstanceLinksPage(id: Long) {
     val one = rememberLoaded<Instance>("instance $id", Topic.INSTANCES) { get("instances/$id") }
     SubPage("Connections") {
         Await(one) { instance ->
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { Webhook(instance); Bazarr(instance); QueueClient(instance) }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { Webhook(instance); if (isMain(instance.kind)) Bazarr(instance); QueueClient(instance) }
         }
     }
 }
@@ -213,7 +213,7 @@ fun InstanceLinksPage(id: Long) {
 private val hookStates = mapOf("off" to ("Off" to Mood.QUIET), "pending" to ("Being set up" to Mood.BUSY), "synced" to ("Works" to Mood.GOOD), "missing" to ("Not there" to Mood.WARN), "error" to ("Failed" to Mood.BAD))
 private val hookEvents = mapOf(
     "Test" to "Test", "Grab" to "Grab", "Download" to "Import", "ImportComplete" to "Import complete", "Rename" to "Rename", "MovieAdded" to "Movie added", "MovieDelete" to "Movie deleted", "MovieFileDelete" to "Movie file deleted", "SeriesAdd" to "Series added",
-    "SeriesDelete" to "Series deleted", "EpisodeFileDelete" to "Episode file deleted", "ManualInteractionRequired" to "Manual interaction required", "Health" to "Health issue", "HealthIssue" to "Health issue", "HealthRestored" to "Health restored", "ApplicationUpdate" to "Application update",
+    "SeriesDelete" to "Series deleted", "EpisodeFileDelete" to "Episode file deleted", "ArtistAdd" to "Artist added", "ArtistDelete" to "Artist deleted", "AlbumDelete" to "Album deleted", "AuthorAdded" to "Author added", "AuthorDelete" to "Author deleted", "BookDelete" to "Book deleted", "BookFileDelete" to "Book file deleted", "DownloadFailure" to "Download failed", "ImportFailure" to "Import failed", "Retag" to "Tags written", "ManualInteractionRequired" to "Manual interaction required", "Health" to "Health issue", "HealthIssue" to "Health issue", "HealthRestored" to "Health restored", "ApplicationUpdate" to "Application update",
 )
 
 /** The connection with which the instance tells Predatarr of what happens. */
@@ -229,7 +229,7 @@ private fun Webhook(one: Instance) {
     // the server sets it up on its own: often for the first minute, then rarely
     LaunchedEffect(hook?.entry?.state) { var turn = 0; while (hook?.entry?.state == "pending") { delay(if (turn++ < 40) 1500 else 15_000); loaded.again() } }
     Card(title = "Webhook") {
-        Muted("The connection “Webhook (predatarr)” in $app tells Predatarr of grabs, imports and new ${if (one.kind == "radarr") "films" else "series"} as they happen, instead of at the next look.")
+        Muted("The connection “Webhook (predatarr)” in $app tells Predatarr of grabs, imports and new ${appOf(one.kind).titles} as they happen, instead of at the next look.")
         Await(loaded) { d ->
             var address by remember(d.address) { mutableStateOf(d.address.orEmpty()) }
             val typed = address.trim()

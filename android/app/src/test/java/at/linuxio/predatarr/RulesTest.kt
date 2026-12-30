@@ -1,10 +1,12 @@
 package at.linuxio.predatarr
 
 import at.linuxio.predatarr.data.Instance
+import at.linuxio.predatarr.data.Item
 import at.linuxio.predatarr.data.LastSync
 import at.linuxio.predatarr.data.gen.Assignments
 import at.linuxio.predatarr.data.gen.LogEntry
 import at.linuxio.predatarr.data.gen.TagRule
+import at.linuxio.predatarr.data.gen.TargetDef
 import at.linuxio.predatarr.ui.*
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
@@ -80,6 +82,25 @@ class RulesTest {
         assertEquals(listOf(false, false, false, false), done(emptyList(), 0, emptyMap()))
         assertEquals(listOf(true, true, false, false), done(listOf(one), 1, mapOf(1L to Assignments())))
         assertEquals("a tag is enough", listOf(true, true, true, true), done(listOf(one.copy(lastSync = LastSync(at = 5))), 1, mapOf(1L to Assignments(overrides = listOf(TagRule(targetId = 4))))))
+    }
+
+    @Test fun `each app calls its library by its own words`() {
+        assertEquals("series, artists and authors", wordsOf(listOf("sonarr", "chaptarr", "lidarr", "readarr")) { it.titles })
+        assertEquals("", wordsOf(emptyList()) { it.items })
+        assertEquals("album", appOf("lidarr").item)
+        assertEquals("an instance that is not loaded yet", "movie", appOf(null, "movie").item)
+        val book = Item(1, media = "episode", title = "An Author", episodeTitle = "A Book")
+        assertEquals("a book has no number", "An Author", book.name())
+        assertEquals("a scene has its year", "A Site 2021", book.copy(title = "A Site", season = 2021).name())
+        assertEquals("An episode", "A Show S01E02", book.copy(title = "A Show", season = 1, episode = 2).name())
+        assertEquals("2021", season(2021))
+    }
+
+    @Test fun `a setting is shown only where it does something`() {
+        val shown = { kind: String -> settingGroups.filter { fits(it.only, kind) }.flatMap { it.all }.filter { fits(it.only, kind) }.map { it.key } }
+        assertEquals("a language of music", emptyList<String>(), shown("lidarr").filter { it in listOf("hunt_audio", "subtitle_fix", "season_pack_threshold", "bazarr_wait") })
+        assertEquals(true, "season_pack_threshold" in shown("whisparr") && "release_wait" in shown("readarr"))
+        assertEquals("a target may ask for no language", null, faults(TargetDef(accept = emptyList(), name = "Music", undeterminedAudio = "unknown", undeterminedSubtitles = "fail")).first)
     }
 
     @Test fun `every address the server names has its page`() {

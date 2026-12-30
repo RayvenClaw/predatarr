@@ -10,16 +10,8 @@ use super::xml::{Caps, Category, Mode as CapsMode, Page, Release, Sub};
 /// Results per page the combined entry announces (the *arr pages by it).
 pub const LIMIT: u32 = 100;
 
-fn caps_mode(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Movie => "movie-search",
-        Mode::TvSearch => "tv-search",
-        _ => "search",
-    }
-}
-
 fn takes(caps: &Caps, mode: Mode, param: &str) -> bool {
-    caps.mode(caps_mode(mode)).is_some_and(|m| m.params.iter().any(|p| p == param))
+    caps.mode(mode.caps_name()).is_some_and(|m| m.params.iter().any(|p| p == param))
 }
 
 /// The *arr's request as one indexer can take it, or `None` when it cannot answer it at all.
@@ -37,7 +29,8 @@ pub fn fit(query: &Query, caps: Option<&Caps>, title: Option<&str>) -> Option<Qu
     if matches!(q.mode, Mode::Caps) {
         return Some(q);
     }
-    if !caps.supports(caps_mode(q.mode)) {
+    name_work_in_text(caps, &mut q);
+    if !caps.supports(q.mode.caps_name()) {
         if q.mode == Mode::Search || !caps.supports("search") {
             return None;
         }
@@ -83,6 +76,22 @@ pub fn fit(query: &Query, caps: Option<&Caps>, title: Option<&str>) -> Option<Qu
         (q.season, q.ep) = (None, None);
     }
     Some(q)
+}
+
+/// An album or book the indexer cannot be asked for by its fields goes into the text, as Lidarr and
+/// Readarr themselves search an indexer without music or book search.
+fn name_work_in_text(caps: &Caps, q: &mut Query) {
+    let work = q.work();
+    if work.is_empty() || work.iter().all(|(param, _)| takes(caps, q.mode, param)) {
+        return;
+    }
+    let words = q.q.as_deref().into_iter().chain(work.iter().map(|(_, v)| *v)).chain(q.year.as_deref());
+    let text = words.collect::<Vec<_>>().join(" ");
+    if !takes(caps, q.mode, "q") {
+        q.mode = Mode::Search;
+    }
+    q.q = Some(text);
+    (q.artist, q.album, q.author, q.title, q.year) = (None, None, None, None, None);
 }
 
 /// Whether the function `q` asks has parameters for the season and episode it names.
@@ -143,7 +152,7 @@ pub fn unite(all: &[Option<Caps>]) -> Caps {
         }
     }
     // A stable order the *arr reads the same way every time.
-    let order = ["search", "tv-search", "movie-search"];
+    let order = ["search", "tv-search", "movie-search", "audio-search", "book-search"];
     let mut modes: Vec<CapsMode> = modes.into_iter().map(|(name, params)| CapsMode { name, params }).collect();
     modes.sort_by_key(|m| order.iter().position(|o| *o == m.name).unwrap_or(order.len()));
     Caps {
@@ -233,6 +242,23 @@ mod tests {
     fn query(s: &str) -> Query {
         let pairs: Vec<(String, String)> = url::form_urlencoded::parse(s.as_bytes()).into_owned().collect();
         Query::parse(&pairs).unwrap()
+    }
+
+    #[test]
+    fn an_album_or_book_is_searched_by_text_where_its_fields_are_not_taken() {
+        let album = query("t=music&artist=Ada Quill&album=Ada Quill&year=2019&cat=3000");
+        let full = caps(&[("audio-search", &["q", "artist", "album"])]);
+        assert_eq!(fit(&album, Some(&full), None), Some(album.clone()));
+        for c in [caps(&[("search", &["q"])]), caps(&[("search", &["q"]), ("audio-search", &["genre"])])] {
+            let q = fit(&album, Some(&c), None).unwrap();
+            assert_eq!(q.canonical(), "t=search&q=ada quill ada quill 2019&cat=3000");
+        }
+        let q = fit(&album, Some(&caps(&[("audio-search", &["q", "artist"])])), None).unwrap();
+        assert_eq!((q.mode, q.q.as_deref()), (Mode::Music, Some("Ada Quill Ada Quill 2019")));
+        let book = query("t=book&author=Ida Quill&title=The Long Way");
+        let q = fit(&book, Some(&caps(&[("search", &["q"])])), None).unwrap();
+        assert_eq!(q.q.as_deref(), Some("Ida Quill The Long Way"));
+        assert!(fit(&book, Some(&caps(&[("tv-search", &["q"])])), None).is_none());
     }
 
     #[test]

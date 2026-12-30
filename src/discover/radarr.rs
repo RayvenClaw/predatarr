@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::plan::{LibMovie, MovieLibrary};
 use super::rules::{Dest, RadarrDest};
 use super::sonarr::{ActError, Options, check_dest, first_message, tag_ids};
-use crate::arr::{ArrClient, ArrError, ArrKind};
+use crate::arr::{ArrClient, ArrError, MainKind};
 
 const MAX_STR: usize = 4096;
 
@@ -87,7 +87,7 @@ pub async fn lookup(client: &ArrClient, tmdb_id: i64) -> Result<Lookup, ActError
 
 fn dest(d: &RadarrDest) -> Dest<'_> {
     Dest {
-        kind: ArrKind::Radarr,
+        kind: MainKind::Radarr,
         instance_id: d.instance_id,
         root_folder: &d.root_folder,
         quality_profile_id: d.quality_profile_id,

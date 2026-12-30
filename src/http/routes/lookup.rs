@@ -21,7 +21,7 @@ use utoipa::{IntoParams, ToSchema};
 use super::discover::image_type;
 use super::instances::arr_error;
 use super::valid_id;
-use crate::arr::{ArrClient, ArrKind};
+use crate::arr::{ArrClient, MainKind};
 use crate::db::auth::audit;
 use crate::db::library::{self as lib_db, InstanceRow};
 use crate::db::media;
@@ -247,23 +247,23 @@ fn genres_of(v: &Value) -> Vec<String> {
 }
 
 /// A title as one instance's lookup describes it; `None` for a resource without an id and a name.
-pub(super) fn shape(kind: ArrKind, v: &Value) -> Option<(LookupTitle, Option<i64>)> {
+pub(super) fn shape(kind: MainKind, v: &Value) -> Option<(LookupTitle, Option<i64>)> {
     let title = text(&v["title"], TEXT_MAX)?;
     let tmdb_id = positive(&v["tmdbId"]);
     let tvdb_id = positive(&v["tvdbId"]);
     // The id a title is added by: a film's TMDB id, a series' TVDB id.
     match kind {
-        ArrKind::Radarr if tmdb_id.is_none() => return None,
-        ArrKind::Sonarr if tvdb_id.is_none() => return None,
+        MainKind::Radarr if tmdb_id.is_none() => return None,
+        MainKind::Sonarr if tvdb_id.is_none() => return None,
         _ => {}
     }
     let imdb_id = text(&v["imdbId"], 16)
         .filter(|i| i.len() >= 9 && i.starts_with("tt") && i.bytes().skip(2).all(|b| b.is_ascii_digit()));
-    let seasons = (kind == ArrKind::Sonarr).then(|| {
+    let seasons = (kind == MainKind::Sonarr).then(|| {
         v["seasons"].as_array().map_or(0, |a| a.iter().filter(|s| s["seasonNumber"].as_i64() > Some(0)).count() as i64)
     });
     let out = LookupTitle {
-        kind: if kind == ArrKind::Radarr { "movie" } else { "series" }.to_owned(),
+        kind: if kind == MainKind::Radarr { "movie" } else { "series" }.to_owned(),
         title,
         year: number(&v["year"], 1850, 2200),
         overview: text(&v["overview"], OVERVIEW_MAX),
@@ -272,7 +272,7 @@ pub(super) fn shape(kind: ArrKind, v: &Value) -> Option<(LookupTitle, Option<i64
         imdb_id,
         runtime: number(&v["runtime"], 1, 100_000),
         status: text(&v["status"], 32),
-        studio: text(if kind == ArrKind::Radarr { &v["studio"] } else { &v["network"] }, 120),
+        studio: text(if kind == MainKind::Radarr { &v["studio"] } else { &v["network"] }, 120),
         genres: genres_of(v),
         seasons,
         rating: rating_of(v),
@@ -344,16 +344,16 @@ fn term_of(raw: &str) -> Result<String, ApiError> {
     Ok(term.to_owned())
 }
 
-pub(super) async fn arr_rows(st: &AppState, kinds: &[ArrKind]) -> Result<Vec<InstanceRow>, ApiError> {
+pub(super) async fn arr_rows(st: &AppState, kinds: &[MainKind]) -> Result<Vec<InstanceRow>, ApiError> {
     Ok(lib_db::list_instances(&st.db)
         .await?
         .into_iter()
-        .filter(|i| i.enabled && ArrKind::parse(&i.kind).is_some_and(|k| kinds.contains(&k)))
+        .filter(|i| i.enabled && MainKind::parse(&i.kind).is_some_and(|k| kinds.contains(&k)))
         .collect())
 }
 
-async fn ask(client: &ArrClient, kind: ArrKind, term: &str) -> Result<Answer, crate::arr::ArrError> {
-    let path = if kind == ArrKind::Radarr { "/api/v3/movie/lookup" } else { "/api/v3/series/lookup" };
+async fn ask(client: &ArrClient, kind: MainKind, term: &str) -> Result<Answer, crate::arr::ArrError> {
+    let path = if kind == MainKind::Radarr { "/api/v3/movie/lookup" } else { "/api/v3/series/lookup" };
     let found: Vec<Value> = client.get(path, &[("term", term.to_owned())]).await?;
     Ok(found.iter().filter_map(|v| shape(kind, v)).take(PER_INSTANCE).collect())
 }
@@ -370,10 +370,10 @@ pub async fn lookup(
     Query(q): Query<LookupQuery>,
 ) -> Result<Json<LookupOut>, ApiError> {
     let term = term_of(&q.term)?;
-    let kinds: &[ArrKind] = match q.kind.as_deref() {
-        None | Some("") => &[ArrKind::Radarr, ArrKind::Sonarr],
-        Some("movie") => &[ArrKind::Radarr],
-        Some("series") => &[ArrKind::Sonarr],
+    let kinds: &[MainKind] = match q.kind.as_deref() {
+        None | Some("") => &[MainKind::Radarr, MainKind::Sonarr],
+        Some("movie") => &[MainKind::Radarr],
+        Some("series") => &[MainKind::Sonarr],
         Some(_) => return Err(ApiError::invalid("kind is movie or series.")),
     };
     let rows = arr_rows(&st, kinds).await?;
@@ -397,7 +397,7 @@ pub async fn lookup(
         }
     }
     let answers = futures_util::future::join_all(jobs.iter().map(|(inst, client)| {
-        let kind = ArrKind::parse(&inst.kind).unwrap_or(ArrKind::Radarr);
+        let kind = MainKind::parse(&inst.kind).unwrap_or(MainKind::Radarr);
         let term = &term;
         async move { (*inst, ask(client, kind, term).await) }
     }))
@@ -491,9 +491,9 @@ fn act_error(e: ActError) -> ApiError {
     }
 }
 
-async fn instance_of(st: &AppState, id: i64) -> Result<(InstanceRow, ArrKind), ApiError> {
+async fn instance_of(st: &AppState, id: i64) -> Result<(InstanceRow, MainKind), ApiError> {
     let inst = lib_db::get_instance(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
-    let kind = ArrKind::parse(&inst.kind).ok_or(ApiError::NOT_FOUND)?;
+    let kind = MainKind::parse(&inst.kind).ok_or(ApiError::invalid("Titles are added to Radarr and Sonarr only."))?;
     Ok((inst, kind))
 }
 
@@ -520,7 +520,7 @@ pub async fn lookup_add(
     let client = crate::hunt::sync::client_for(st.hunt.deps(), &inst).map_err(ApiError::internal)?;
     let opts = sonarr::options(&client).await.map_err(|e| arr_error(&e))?;
     let (arr_id, id_text, added) = match kind {
-        ArrKind::Radarr => {
+        MainKind::Radarr => {
             let tmdb = req.tmdb_id.filter(|&t| t > 0).ok_or(ApiError::invalid("A film is added by its TMDB id."))?;
             let dest = RadarrDest {
                 instance_id: inst.id,
@@ -541,7 +541,7 @@ pub async fn lookup_add(
                 }
             }
         }
-        ArrKind::Sonarr => {
+        MainKind::Sonarr => {
             let tvdb = req.tvdb_id.filter(|&t| t > 0).ok_or(ApiError::invalid("A series is added by its TVDB id."))?;
             let dest = SonarrDest {
                 instance_id: inst.id,
@@ -579,7 +579,7 @@ pub async fn lookup_add(
         // The library page follows within a moment.
         st.hunt.request_sync(inst.id);
     }
-    let media_kind = if kind == ArrKind::Radarr { "movie" } else { "series" };
+    let media_kind = if kind == MainKind::Radarr { "movie" } else { "series" };
     let library_id = media::title_id(&st.db, inst.id, media_kind, arr_id).await?;
     Ok(Json(LookupAddOut { arr_id, added, library_id }))
 }
@@ -599,8 +599,8 @@ pub async fn lookup_search(
     }
     let arr_id = valid_id(req.arr_id)?;
     let (media_kind, command) = match kind {
-        ArrKind::Radarr => ("movie", json!({ "name": "MoviesSearch", "movieIds": [arr_id] })),
-        ArrKind::Sonarr => ("series", json!({ "name": "SeriesSearch", "seriesId": arr_id })),
+        MainKind::Radarr => ("movie", json!({ "name": "MoviesSearch", "movieIds": [arr_id] })),
+        MainKind::Sonarr => ("series", json!({ "name": "SeriesSearch", "seriesId": arr_id })),
     };
     // Only a title predatarr's library holds: the id is not a way to start a search for anything.
     if media::title_id(&st.db, inst.id, media_kind, arr_id).await?.is_none() {
@@ -668,16 +668,16 @@ mod tests {
                        { "coverType": "poster", "remoteUrl": "https://artworks.thetvdb.com/banners/p.jpg" }],
             "id": 0
         });
-        let (t, id) = shape(ArrKind::Sonarr, &v).unwrap();
+        let (t, id) = shape(MainKind::Sonarr, &v).unwrap();
         assert_eq!(id, None);
         assert_eq!((t.kind.as_str(), t.tvdb_id, t.seasons, t.rating), ("series", Some(81189), Some(2), Some(9.0)));
         assert_eq!(t.overview.unwrap().chars().count(), OVERVIEW_MAX);
         assert_eq!(t.poster.as_deref(), Some("https://artworks.thetvdb.com/banners/p.jpg"));
         // A film has no id for Sonarr to add it by, and a series none for Radarr.
-        assert!(shape(ArrKind::Radarr, &v).is_some_and(|(t, _)| t.tmdb_id == Some(1396)));
-        assert!(shape(ArrKind::Radarr, &json!({ "title": "x", "tvdbId": 5 })).is_none());
-        assert!(shape(ArrKind::Sonarr, &json!({ "title": "x", "tmdbId": 5 })).is_none());
-        assert!(shape(ArrKind::Sonarr, &json!({ "tvdbId": 5 })).is_none());
+        assert!(shape(MainKind::Radarr, &v).is_some_and(|(t, _)| t.tmdb_id == Some(1396)));
+        assert!(shape(MainKind::Radarr, &json!({ "title": "x", "tvdbId": 5 })).is_none());
+        assert!(shape(MainKind::Sonarr, &json!({ "title": "x", "tmdbId": 5 })).is_none());
+        assert!(shape(MainKind::Sonarr, &json!({ "tvdbId": 5 })).is_none());
     }
 
     #[test]

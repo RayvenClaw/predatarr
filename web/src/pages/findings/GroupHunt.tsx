@@ -4,6 +4,8 @@ import { api, unwrap } from "../../api/client";
 import { Button, Confirm } from "../../components/ui";
 import { plural } from "../../lib/format";
 import { refreshItemViews } from "./actions";
+import { useAppKind } from "../../api/queries";
+import { appOf, isWorks } from "../../lib/apps";
 
 /**
  * Hunt a whole season, or every season, of a series with season searches. The list only holds the
@@ -36,20 +38,24 @@ export function GroupHuntButton({
     gcTime: 0,
     queryFn: () => unwrap(api.POST("/api/v1/items/group-hunt", { body: body(true) })),
   });
-  const what = season === null ? "this series" : season === 0 ? "the specials" : `season ${season}`;
+  const kind = useAppKind(instanceId);
+  const app = appOf(kind);
+  const works = isWorks(kind);
+  const what =
+    season === null ? `this ${app.title}` : season === 0 ? "the specials" : `season ${season}`;
   const c = count.data;
   const description = !c
     ? count.isError
-      ? "The episodes could not be counted."
-      : "Counting the episodes…"
+      ? `The ${app.items} could not be counted.`
+      : `Counting the ${app.items}…`
     : c.items === 0
-      ? `No episode of ${what} needs a fix right now, or all of them are ignored or being searched.`
-      : `${plural(c.items, "episode")} of ${what} ${c.items === 1 ? "needs" : "need"} a fix. Sonarr gets ${plural(c.searches, "season search", "season searches")} instead of one search per episode, which costs ${plural(c.searches, "search unit")}. Your limits still apply.`;
+      ? `No ${app.item} of ${what} needs a fix right now, or all of them are ignored or being searched.`
+      : `${plural(c.items, app.item)} of ${what} ${c.items === 1 ? "needs" : "need"} a fix. ${app.name} gets ${works ? `one search per ${app.item}` : `${plural(c.searches, "season search", "season searches")} instead of one search per ${app.item}`}, which costs ${plural(c.searches, "search unit")}. Your limits still apply.`;
   return (
     <Confirm
       trigger={
         <Button size="sm" aria-label={`Hunt ${what} of ${title}`}>
-          {season === null ? "Hunt series" : "Hunt season"}
+          {season === null ? `Hunt ${app.title}` : "Hunt season"}
         </Button>
       }
       onOpen={() => {

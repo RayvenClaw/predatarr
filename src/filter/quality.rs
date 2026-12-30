@@ -12,7 +12,7 @@ use std::sync::{LazyLock, OnceLock};
 use fancy_regex::Regex;
 
 use super::{Version, title};
-use crate::arr::ArrKind;
+use crate::arr::MainKind;
 
 /// Longest title judged; longer ones parse as unknown.
 pub const MAX_TITLE: usize = 512;
@@ -50,7 +50,7 @@ pub struct Quality {
 
 impl Quality {
     /// The *arr's name for this quality.
-    pub fn name(self, kind: ArrKind) -> &'static str {
+    pub fn name(self, kind: MainKind) -> &'static str {
         use Source::*;
         match (self.source, self.resolution, kind) {
             (Workprint, _, _) => "WORKPRINT",
@@ -63,10 +63,10 @@ impl Quality {
             (DvdR, _, _) => "DVD-R",
             (RawHd, _, _) => "Raw-HD",
             (BrDisk, _, _) => "BR-DISK",
-            (Remux, 1080, ArrKind::Radarr) => "Remux-1080p",
-            (Remux, _, ArrKind::Radarr) => "Remux-2160p",
-            (Remux, 1080, ArrKind::Sonarr) => "Bluray-1080p Remux",
-            (Remux, _, ArrKind::Sonarr) => "Bluray-2160p Remux",
+            (Remux, 1080, MainKind::Radarr) => "Remux-1080p",
+            (Remux, _, MainKind::Radarr) => "Remux-2160p",
+            (Remux, 1080, MainKind::Sonarr) => "Bluray-1080p Remux",
+            (Remux, _, MainKind::Sonarr) => "Bluray-2160p Remux",
             (Bluray, 480, _) => "Bluray-480p",
             (Bluray, 576, _) => "Bluray-576p",
             (Bluray, 720, _) => "Bluray-720p",
@@ -88,7 +88,7 @@ impl Quality {
     }
 
     /// The value of the *arr's `SourceSpecification` enum for this quality (spec §13 P4).
-    pub fn source_value(self, kind: ArrKind) -> i64 {
+    pub fn source_value(self, kind: MainKind) -> i64 {
         use Source::*;
         match (self.source, kind) {
             (Cam, _) => 1,
@@ -96,16 +96,16 @@ impl Quality {
             (Telecine, _) => 3,
             (Workprint, _) => 4,
             (Dvd | DvdR | Screener | Regional, _) => 5,
-            (Hdtv | RawHd, ArrKind::Radarr) => 6,
-            (WebDl, ArrKind::Radarr) => 7,
-            (WebRip, ArrKind::Radarr) => 8,
-            (Bluray | BrDisk | Remux, ArrKind::Radarr) => 9,
-            (Hdtv, ArrKind::Sonarr) => 1,
-            (RawHd, ArrKind::Sonarr) => 2,
-            (WebDl, ArrKind::Sonarr) => 3,
-            (WebRip, ArrKind::Sonarr) => 4,
-            (Bluray | BrDisk, ArrKind::Sonarr) => 6,
-            (Remux, ArrKind::Sonarr) => 7,
+            (Hdtv | RawHd, MainKind::Radarr) => 6,
+            (WebDl, MainKind::Radarr) => 7,
+            (WebRip, MainKind::Radarr) => 8,
+            (Bluray | BrDisk | Remux, MainKind::Radarr) => 9,
+            (Hdtv, MainKind::Sonarr) => 1,
+            (RawHd, MainKind::Sonarr) => 2,
+            (WebDl, MainKind::Sonarr) => 3,
+            (WebRip, MainKind::Sonarr) => 4,
+            (Bluray | BrDisk, MainKind::Sonarr) => 6,
+            (Remux, MainKind::Sonarr) => 7,
         }
     }
 
@@ -180,8 +180,8 @@ const SINCE: [[Version; GENERATIONS - 1]; 2] =
     [[[5, 14, 0, 9383], [5, 28, 0, 10274], [7, 1, 2, 11103]], [[4, 0, 5, 1710], [4, 0, 9, 2244], [4, 0, 15, 2941]]];
 
 /// The generation of a version, the oldest when it is not known.
-fn generation(kind: ArrKind, version: Option<Version>) -> usize {
-    let since = &SINCE[usize::from(kind == ArrKind::Sonarr)];
+fn generation(kind: MainKind, version: Option<Version>) -> usize {
+    let since = &SINCE[usize::from(kind == MainKind::Sonarr)];
     version.map_or(0, |v| since.iter().filter(|s| v >= **s).count())
 }
 
@@ -322,11 +322,11 @@ fn of_generation(src: &str, generation: usize) -> Regex {
 }
 
 /// The patterns of `kind` in `generation`, compiled when a title first needs them.
-fn patterns(kind: ArrKind, generation: usize) -> &'static Patterns {
+fn patterns(kind: MainKind, generation: usize) -> &'static Patterns {
     static SETS: [[OnceLock<Patterns>; GENERATIONS]; 2] = [const { [const { OnceLock::new() }; GENERATIONS] }; 2];
     let (set, src) = match kind {
-        ArrKind::Radarr => (&SETS[0], &RADARR),
-        ArrKind::Sonarr => (&SETS[1], &SONARR),
+        MainKind::Radarr => (&SETS[0], &RADARR),
+        MainKind::Sonarr => (&SETS[1], &SONARR),
     };
     set[generation].get_or_init(|| {
         let [source, resolution, uhd, remux, codec] = src.map(|p| of_generation(p, generation));
@@ -350,12 +350,12 @@ fn is_match(r: &Regex, s: &str) -> bool {
 }
 
 /// A title as every supported version reads it.
-pub fn parse(title: &str, kind: ArrKind) -> Parsed {
+pub fn parse(title: &str, kind: MainKind) -> Parsed {
     parse_since(title, kind, None)
 }
 
 /// A title as `version` and every later one read it.
-pub fn parse_since(title: &str, kind: ArrKind, version: Option<Version>) -> Parsed {
+pub fn parse_since(title: &str, kind: MainKind, version: Option<Version>) -> Parsed {
     if let Some(why) = title::unreadable(title) {
         return Parsed { unparsed: Some(why), ..Parsed::default() };
     }
@@ -367,7 +367,7 @@ pub fn parse_since(title: &str, kind: ArrKind, version: Option<Version>) -> Pars
 }
 
 /// `QualityParser.ParseQuality`, where the generations from `oldest` on answer the same.
-fn quality(title: &str, kind: ArrKind, oldest: usize) -> Result<Quality, Unparsed> {
+fn quality(title: &str, kind: MainKind, oldest: usize) -> Result<Quality, Unparsed> {
     let title = title.trim();
     let name = title.replace('_', " ");
     let name = name.trim();
@@ -381,7 +381,7 @@ fn quality(title: &str, kind: ArrKind, oldest: usize) -> Result<Quality, Unparse
 }
 
 /// The last source marker of the name, which is the one the *arr goes by.
-fn last_marker(p: &Patterns, name: &str, kind: ArrKind) -> Option<Marker> {
+fn last_marker(p: &Patterns, name: &str, kind: MainKind) -> Option<Marker> {
     let mut last = None;
     let mut from = 0;
     while let Ok(Some(c)) = p.source.captures_from_pos(name, from) {
@@ -393,7 +393,7 @@ fn last_marker(p: &Patterns, name: &str, kind: ArrKind) -> Option<Marker> {
         // also takes a second separator, and then no `Rip` can follow).
         let refused = match marker {
             Some(Marker::Bluray) => rest.is_empty() && text.eq_ignore_ascii_case("bd"),
-            Some(Marker::Dvd) => kind == ArrKind::Radarr && text.eq_ignore_ascii_case("dvd") && starts(rest, "-r"),
+            Some(Marker::Dvd) => kind == MainKind::Radarr && text.eq_ignore_ascii_case("dvd") && starts(rest, "-r"),
             Some(Marker::WebDl) => {
                 starts(rest, "rip")
                     && ["amzn", "nf", "dp"].iter().any(|s| starts(text, s) && text.len() == s.len() + "-web-".len())
@@ -464,10 +464,10 @@ fn is_disk(name: &str, lower: &str, generation: usize) -> bool {
 
 /// `QualityParser.ParseQualityName` of one generation, `None` for its `Unknown`. `title` is the name
 /// before `_` became a space, `lower` the name in lower case.
-fn by_name(title: &str, name: &str, lower: &str, kind: ArrKind, generation: usize) -> Option<Quality> {
+fn by_name(title: &str, name: &str, lower: &str, kind: MainKind, generation: usize) -> Option<Quality> {
     use Source::*;
     let p = patterns(kind, generation);
-    let radarr = kind == ArrKind::Radarr;
+    let radarr = kind == MainKind::Radarr;
     let is = |source, resolution| Some(Quality { source, resolution });
     let dvd = is(Dvd, if radarr { 0 } else { 480 });
     let disk = || radarr && is_disk(name, lower, generation);
@@ -592,16 +592,16 @@ fn by_name(title: &str, name: &str, lower: &str, kind: ArrKind, generation: usiz
 }
 
 /// `MediaFileExtensions.GetQualityForExtension`: what the *arr takes a file for by its extension.
-pub(super) fn by_extension(title: &str, kind: ArrKind) -> Option<Quality> {
+pub(super) fn by_extension(title: &str, kind: MainKind) -> Option<Quality> {
     use Source::*;
     let (_, extension) = title.rsplit_once('.')?;
     let (source, resolution) = match (extension.to_ascii_lowercase().as_str(), kind) {
-        ("mkv" | "mk3d", ArrKind::Radarr) => (WebDl, 720),
-        ("mkv" | "ts" | "wtv", ArrKind::Sonarr) => (Hdtv, 720),
+        ("mkv" | "mk3d", MainKind::Radarr) => (WebDl, 720),
+        ("mkv" | "ts" | "wtv", MainKind::Sonarr) => (Hdtv, 720),
         ("m2ts", _) => (Bluray, 720),
-        ("img" | "iso" | "vob", ArrKind::Radarr) => (Dvd, 0),
-        ("img" | "iso" | "vob", ArrKind::Sonarr) => (Dvd, 480),
-        ("ts" | "wtv", ArrKind::Radarr) => (Hdtv, 480),
+        ("img" | "iso" | "vob", MainKind::Radarr) => (Dvd, 0),
+        ("img" | "iso" | "vob", MainKind::Sonarr) => (Dvd, 480),
+        ("ts" | "wtv", MainKind::Radarr) => (Hdtv, 480),
         (e, _) if SD_EXTENSIONS.contains(&e) => (Hdtv, 480),
         _ => return None,
     };
@@ -616,7 +616,7 @@ const SD_EXTENSIONS: &[&str] = &[
 
 /// A marker that any version reads as a revision above the first (`ParseQualityModifiers`): the
 /// upgrade rule then keeps the release (spec §5.4).
-fn revised(title: &str, kind: ArrKind) -> bool {
+fn revised(title: &str, kind: MainKind) -> bool {
     static REVISION: LazyLock<Regex> = LazyLock::new(|| {
         re(r"(?i)\bproper\b|\b(?:repack|rerip)\d?\b|(?:repack|rerip)[2-9]|\d[-._ ]?v[2-9][-._ ]|\[v[2-9]\]")
     });
@@ -627,17 +627,17 @@ fn revised(title: &str, kind: ArrKind) -> bool {
     let name = title.replace('_', " ");
     is_match(&REVISION, &name)
         || is_match(&REAL, title)
-        || (kind == ArrKind::Sonarr && is_match(&BEHIND_A_RESOLUTION, &name))
+        || (kind == MainKind::Sonarr && is_match(&BEHIND_A_RESOLUTION, &name))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    use ArrKind::{Radarr, Sonarr};
+    use MainKind::{Radarr, Sonarr};
 
     /// A name with `tail` behind the movie or episode, and what the *arr calls its quality.
-    fn read(tail: &str, kind: ArrKind) -> Parsed {
+    fn read(tail: &str, kind: MainKind) -> Parsed {
         let name = if kind == Radarr { "Movie.2020" } else { "Show.S01E05" };
         parse(&format!("{name}.{tail}"), kind)
     }

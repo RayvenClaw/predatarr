@@ -33,7 +33,7 @@ val HUNT_STATE = mapOf(
     "looping" to "Upgrade loop",
 )
 
-/** How far one command to Sonarr or Radarr is. */
+/** How far one command to an instance is. */
 val HUNT_RECORD = mapOf(
     "dispatching" to "Sending",
     "dispatched" to "Running",
@@ -186,7 +186,7 @@ val SYNC_ERROR = mapOf(
     "instance_error" to "The instance answered with an error.",
     "instance_response_too_large" to "The instance sent a response that is too large.",
     "instance_invalid_response" to "The instance sent a response predatarr does not understand.",
-    "unsupported_version" to "Unsupported version (Radarr 5+ or Sonarr 4+ required).",
+    "unsupported_version" to "Not the app chosen as its kind, or a version Predatarr does not support (needed: Radarr 5, Sonarr 4 or newer; Whisparr 2 and 3 are two kinds).",
     "api_key_unreadable" to "The stored API key cannot be decrypted. Enter it again.",
     "invalid_base_url" to "The stored URL is invalid. Edit the instance.",
     "internal" to "An internal error stopped this. See the Logs page.",

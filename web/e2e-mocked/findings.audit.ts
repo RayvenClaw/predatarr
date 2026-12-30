@@ -124,8 +124,9 @@ audit("findings", overrides, [
   {
     name: "drawer series ignore",
     route: "/findings?item=1",
+    // The made-up instance is a Radarr, whose word for a title it takes.
     expect: (p) =>
-      expect(p.getByRole("button", { name: /Unignore series|Ignore series/ })).toBeVisible(),
+      expect(p.getByRole("button", { name: /(Unignore|Ignore) (series|movie)/ })).toBeVisible(),
     within: "dialog",
   },
   {

@@ -1,4 +1,5 @@
-//! Serde models for the parts of Radarr/Sonarr API v3 predatarr reads.
+//! Serde models for the parts of the apps' APIs predatarr reads (Radarr's and Sonarr's v3; [`super::works`]
+//! reads Lidarr's and the Readarr family's into these).
 //!
 //! Every field predatarr doesn't strictly need is optional or defaulted, so
 //! a new *arr version adding or dropping fields doesn't break sync. Records
@@ -7,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::ArrKind;
 use crate::lang::{self, ExternalSub, Track};
 use crate::rules::{FileEvidence, QualityInfo};
 
@@ -507,6 +509,9 @@ pub struct TitleInfo {
     pub digital_release: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub physical_release: Option<String>,
+    /// Whisparr has this one date alone.
+    #[serde(default, deserialize_with = "lenient")]
+    pub release_date: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub size_on_disk: Option<i64>,
     #[serde(default, deserialize_with = "lenient")]
@@ -644,6 +649,9 @@ pub struct Series {
     /// Releases number the episodes in their own way, which Sonarr maps to its own.
     #[serde(default, deserialize_with = "lenient")]
     pub use_scene_numbering: Option<bool>,
+    /// Chaptarr: the quality profile of its ebooks and of its audiobooks.
+    #[serde(skip)]
+    pub format_profiles: std::collections::HashMap<String, i64>,
     #[serde(flatten)]
     pub info: TitleInfo,
 }
@@ -683,8 +691,12 @@ pub struct Episode {
     pub scene_episode_number: Option<i64>,
     #[serde(default)]
     pub title: Option<String>,
-    #[serde(default)]
+    /// Whisparr has a day here, and names it otherwise.
+    #[serde(default, alias = "releaseDate")]
     pub air_date_utc: Option<String>,
+    /// Its own quality profile, where it is not that of its title (Chaptarr).
+    #[serde(skip)]
+    pub quality_profile_id: Option<i64>,
     /// Minutes; 0 when not known, then Sonarr counts the series' runtime.
     #[serde(default, deserialize_with = "lenient")]
     pub runtime: Option<i64>,
@@ -1026,9 +1038,9 @@ pub struct HistoryRecord {
     pub date: Option<String>,
     #[serde(default)]
     pub movie_id: Option<i64>,
-    #[serde(default)]
+    #[serde(default, alias = "albumId", alias = "bookId")]
     pub episode_id: Option<i64>,
-    #[serde(default)]
+    #[serde(default, alias = "artistId", alias = "authorId")]
     pub series_id: Option<i64>,
     /// The download this event belongs to: shared by a grab and the import or failure of it.
     #[serde(default)]
@@ -1102,7 +1114,17 @@ impl HistoryRecord {
     }
 
     pub fn is_import(&self) -> bool {
-        matches!(self.event_type.as_str(), "downloadFolderImported" | "movieFolderImported" | "seriesFolderImported")
+        matches!(
+            self.event_type.as_str(),
+            "downloadFolderImported"
+                | "movieFolderImported"
+                | "seriesFolderImported"
+                // Lidarr: once per album, when all of the download is in. Its `trackFileImported` comes
+                // per track, the first of them long before the album is whole.
+                | "downloadImported"
+                // Readarr and Chaptarr have no event of the whole.
+                | "bookFileImported"
+        )
     }
 
     pub fn is_failure(&self) -> bool {
@@ -1116,6 +1138,10 @@ impl HistoryRecord {
             || self.is_failure()
             || self.event_type.ends_with("FileDeleted")
             || self.event_type.ends_with("FileRenamed")
+            || matches!(
+                self.event_type.as_str(),
+                "trackFileImported" | "albumImportIncomplete" | "bookImportIncomplete"
+            )
     }
 }
 
@@ -1171,9 +1197,9 @@ pub struct QueueRecord {
     pub download_id: Option<String>,
     #[serde(default)]
     pub movie_id: Option<i64>,
-    #[serde(default)]
+    #[serde(default, alias = "artistId", alias = "authorId")]
     pub series_id: Option<i64>,
-    #[serde(default)]
+    #[serde(default, alias = "albumId", alias = "bookId")]
     pub episode_id: Option<i64>,
     #[serde(default)]
     pub title: Option<String>,
@@ -1213,6 +1239,13 @@ pub struct QueueRecord {
 }
 
 impl QueueRecord {
+    /// The library item it is for, as items are stored: a movie, else an episode, scene, album or
+    /// book, all kept as `episode`.
+    pub fn item(&self, kind: ArrKind) -> Option<(&'static str, i64)> {
+        let (item, id) = if kind.movies() { ("movie", self.movie_id) } else { ("episode", self.episode_id) };
+        id.filter(|&i| i > 0).map(|i| (item, i))
+    }
+
     /// What predatarr knows about the release before it is downloaded: the
     /// *arr's parse of its name (quality, languages, custom format score), no
     /// mediaInfo and no subtitles. `None` without a quality to judge by.

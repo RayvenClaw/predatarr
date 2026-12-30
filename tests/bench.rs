@@ -352,7 +352,7 @@ async fn parsing_and_re_emitting_a_page_stays_within_the_budget() {
 #[test]
 #[ignore = "release-mode benchmark; see the module docs"]
 fn release_filter_judges_a_page_within_budget() {
-    use predatarr::arr::ArrKind;
+    use predatarr::arr::MainKind;
     use predatarr::arr::models::{ArrLimits, ReleaseProfile, SizeLimit};
     use predatarr::arr::models::{CustomFormat, QualityProfile};
     use predatarr::filter::facts::Source;
@@ -375,7 +375,7 @@ fn release_filter_judges_a_page_within_budget() {
         .collect();
     formats.extend(doubled);
     let started = Instant::now();
-    let engine = Formats::build(ArrKind::Radarr, &formats);
+    let engine = Formats::build(MainKind::Radarr, &formats);
     let build = started.elapsed();
     let items: Vec<serde_json::Value> = formats
         .iter()
@@ -414,7 +414,7 @@ fn release_filter_judges_a_page_within_budget() {
         for title in &titles {
             // As the proxy does it (no library item here).
             let (parsed, facts) = engine.read(&Source {
-                kind: ArrKind::Radarr,
+                kind: MainKind::Radarr,
                 version: None,
                 title,
                 attrs: &[],
@@ -424,7 +424,7 @@ fn release_filter_judges_a_page_within_budget() {
                 multi: None,
             });
             let release = Release { title, size: 4_000_000_000, parsed: &parsed, facts: &facts };
-            let quality = parsed.quality.map(|q| q.name(ArrKind::Radarr));
+            let quality = parsed.quality.map(|q| q.name(MainKind::Radarr));
             let bounds = Bounds {
                 size: limits.size(release.size, quality, Some(Length::Movie(Some(120))), None),
                 words: limits.words(Named { title, tags: None, entries: &[] }),
@@ -437,13 +437,13 @@ fn release_filter_judges_a_page_within_budget() {
         times.sort();
         times[times.len() * 99 / 100]
     };
-    let one = Subject { kind: ArrKind::Radarr, profiles: vec![&six[0]], file: None };
-    let all = Subject { kind: ArrKind::Radarr, profiles: six.iter().collect(), file: None };
+    let one = Subject { kind: MainKind::Radarr, profiles: vec![&six[0]], file: None };
+    let all = Subject { kind: MainKind::Radarr, profiles: six.iter().collect(), file: None };
     // Warm the process up (allocator, page faults) with one page that is not measured.
-    page(&Formats::build(ArrKind::Radarr, &formats), &all);
+    page(&Formats::build(MainKind::Radarr, &formats), &all);
     // Cold: releases never seen before, every format evaluated (a fresh engine per page).
     let cold = |subject: &Subject<'_>| {
-        p99((0..50).map(|_| page(&Formats::build(ArrKind::Radarr, &formats), subject)).collect())
+        p99((0..50).map(|_| page(&Formats::build(MainKind::Radarr, &formats), subject)).collect())
     };
     let (cold_one, cold_all) = (cold(&one), cold(&all));
     // Warm: the same releases again (RSS polls, cache hits).

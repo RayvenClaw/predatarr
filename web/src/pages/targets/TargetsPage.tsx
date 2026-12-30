@@ -35,6 +35,7 @@ function langList(rule: Rule, langs: Language[] | undefined) {
 
 /** The alternatives a file may pass, each as one pill, in order. */
 function Accepts({ def, langs }: { def: TargetDef; langs: Language[] | undefined }) {
+  if (def.accept.length === 0) return <p className={s.accepts}>Any language</p>;
   return (
     <ol className={s.accepts} aria-label="Accepts">
       {def.accept.map((a, i) => (

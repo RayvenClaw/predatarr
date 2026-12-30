@@ -13,6 +13,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::instances::arr_error;
 use super::valid_id;
+use crate::arr::ArrKind;
 use crate::db::library as lib;
 use crate::db::media::{self as db, Files, Filter, Sort, TitleRow};
 use crate::http::auth::Principal;
@@ -456,7 +457,11 @@ pub async fn get_library_title(
         (Vec::new(), item.as_ref().map(|i| i.0), item.and_then(|i| i.1))
     };
     let arr_url = d.title_slug.as_ref().map(|slug| {
-        let page = if row.kind == "movie" { "movie" } else { "series" };
+        let kind = ArrKind::parse(&inst.kind).unwrap_or(ArrKind::Radarr);
+        let page = kind.title_page();
+        // Chaptarr's pages go by its own id.
+        let id = row.arr_id.to_string();
+        let slug = if kind == ArrKind::Chaptarr { &id } else { slug };
         format!("{}/{page}/{slug}", inst.base_url.trim_end_matches('/'))
     });
     let fresh_at = db::last_full_sync(&st.db, inst.id).await?.max(row.refreshed_at);

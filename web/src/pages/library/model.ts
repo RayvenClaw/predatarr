@@ -161,6 +161,9 @@ export const RATING_LABEL: Record<string, string> = {
   rottenTomatoes: "Rotten Tomatoes",
   trakt: "Trakt",
   sonarr: "Rating",
+  lidarr: "MusicBrainz",
+  readarr: "Goodreads",
+  chaptarr: "Rating",
 };
 
 export function ratingText(r: { source: string; value: number }) {

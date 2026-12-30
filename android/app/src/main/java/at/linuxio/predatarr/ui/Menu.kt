@@ -29,14 +29,14 @@ class Entry(val name: String, val hint: String, val icon: ImageVector, val words
 /** All pages, in the order and with the names of the web interface. */
 val menu: List<Pair<String, List<Entry>>> = listOf(
     "Media" to listOf(
-        Entry("Library", "Movies and series, with their files and episodes", Icons.Library, page = Page.Library),
+        Entry("Library", "Every title of your instances, with its files", Icons.Library, page = Page.Library),
         Entry("NZB library", "Releases you have saved: watch, download or sort them", Icons.Bookmark, "folder saved stream", Page.Nzbs(0)),
         Entry("Moments", "Spots you saved in videos, with your notes", Icons.Pin, page = Page.Moments),
         Entry("Storage", "What fills your disks", Icons.Disk, "size space", Page.Storage),
         Entry("Streams", "What is playing, and how your Usenet providers are doing", Icons.Screen, "watch play", Page.Streams),
     ),
     "Upgrades" to listOf(
-        Entry("Findings", "Every movie and episode that misses its target", Icons.Hunt, page = Page.Findings),
+        Entry("Findings", "Everything that misses its target", Icons.Hunt, page = Page.Findings),
         Entry("Why stuck", "Why findings stay open, and what helps", Icons.Question, page = Page.Stuck()),
         Entry("Targets", "What a good file has: audio, subtitles and quality", Icons.Aim, "language rules profile", Page.Targets),
         Entry("Activity", "Each search and rescan, newest first", Icons.History, "hunts", Page.Activity),
@@ -56,19 +56,19 @@ val menu: List<Pair<String, List<Entry>>> = listOf(
     "Indexing" to listOf(
         Entry("Indexers", "Your Newznab and Torznab indexers", Icons.Rss, "limit key priority", Page.Indexers),
         Entry("Manual search", "Search every indexer at once yourself", Icons.Search, "release", Page.FindRelease()),
-        Entry("Index sync", "Put your indexers into Radarr and Sonarr", Icons.Refresh, page = Page.IndexSync),
+        Entry("Index sync", "Put your indexers into your instances", Icons.Refresh, page = Page.IndexSync),
         Entry("Release filter", "Releases removed before Radarr and Sonarr would reject them", Icons.Filter, "reject", Page.ReleaseFilter),
         Entry("Language titles", "Other titles, so releases named by them are found", Icons.Languages, "alias", Page.Names),
         Entry("Cache and health", "The stored answers that spare your indexers", Icons.Database, page = Page.Cache),
         Entry("Indexer statistics", "Response times, failures and what the cache saved", Icons.Columns, page = Page.IndexerStats),
         Entry("Smart indexing flow", "How a search passes through Predatarr", Icons.Flow, page = Page.Flow),
         Entry("Answer statistics", "Where answers came from, and how fast", Icons.Chart, page = Page.AnswerStats),
-        Entry("Request log", "Every search and download Radarr and Sonarr sent", Icons.List, page = Page.Requests()),
+        Entry("Request log", "Every search and download your instances sent", Icons.List, page = Page.Requests()),
         Entry("Client keys", "For cross-seed, autobrr and other tools", Icons.Key, page = Page.Clients),
         Entry("Prowlarr import", "Take over the indexers of a Prowlarr", Icons.Upload, page = Page.IndexerImport),
     ),
     "Setup" to listOf(
-        Entry("Instances", "Connect Radarr and Sonarr, and choose what each hunts for", Icons.Server, "add", Page.Instances),
+        Entry("Instances", "Connect Radarr, Sonarr and the others, and choose what each hunts for", Icons.Server, "add", Page.Instances),
         Entry("Account", "Your password, second step, passkeys and sessions", Icons.User, "two-factor 2fa login", Page.SettingsGroup("account")),
         Entry("Connections", "Usenet providers, proxies, download clients, notifications, media servers", Icons.Plug, "vpn sabnzbd nzbget jellyfin plex emby ntfy telegram email webhook", Page.SettingsGroup("connections")),
         Entry("Users and keys", "Who can sign in, API keys and AI keys", Icons.Users, "token", Page.SettingsGroup("access")),

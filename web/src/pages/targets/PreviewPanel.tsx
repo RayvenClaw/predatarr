@@ -75,10 +75,11 @@ function Change({ change: c }: { change: Schemas["PreviewChange"] }) {
                   <li key={x.item_id} className={s.sample}>
                     <Link to={`/findings?item=${x.item_id}`} className={s.sampleName}>
                       {itemTitle({
-                        media: x.season != null ? "episode" : "movie",
+                        media: x.season != null || x.episode_title != null ? "episode" : "movie",
                         title: x.title,
                         season: x.season,
                         episode: x.episode,
+                        episode_title: x.episode_title,
                       })}
                     </Link>
                     <span className={s.sampleMeta}>
@@ -214,10 +215,11 @@ export function PreviewPanel({
                     <li key={x.item_id} className={s.sample}>
                       <Link to={`/findings?item=${x.item_id}`} className={s.sampleName}>
                         {itemTitle({
-                          media: x.season != null ? "episode" : "movie",
+                          media: x.season != null || x.episode_title != null ? "episode" : "movie",
                           title: x.title,
                           season: x.season,
                           episode: x.episode,
+                          episode_title: x.episode_title,
                         })}
                       </Link>
                       <span className={s.sampleMeta}>

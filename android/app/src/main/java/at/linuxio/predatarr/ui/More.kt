@@ -78,7 +78,7 @@ fun ActivityPage() = Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = Sizes.pad), Arrangement.spacedBy(2.dp)) {
             Fact("State", parts(HUNT_RECORD.of(hunt.state), if (hunt.trigger == "manual") "started by hand" else "by itself"))
             FactIf("Result", hunt.result().upper())
-            Fact("Where", parts(hunt.instanceName, hunt.season?.let { if (it == 0) "specials" else "season $it" }))
+            Fact("Where", parts(hunt.instanceName, hunt.season?.let { if (it == 0) "specials" else season(it).lowercase() }))
             Fact("Searches", number(hunt.searchUnits))
             Fact("Created", moment(hunt.createdAt))
             FactIf("Sent", hunt.dispatchedAt?.let(::moment))
@@ -90,6 +90,7 @@ fun ActivityPage() = Column(Modifier.fillMaxSize()) {
     }
 }
 
+/** An album or a book has only its own name beside the one of who made it. */
 private fun HuntItem.said() = if (season != null) "$title ${episode(season, episode)}" else title
 
 /** One bar a day, the last one today. Its words say what is seen, for those who hear it. */

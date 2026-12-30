@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
-import { api, unwrap } from "../../api/client";
+import { api, unwrap, type Schemas } from "../../api/client";
 import {
   keys,
   languageName,
@@ -86,6 +86,11 @@ import { ViewsMenu } from "./Views";
 
 import s from "./Findings.module.css";
 import { HELP } from "../../app/help";
+import { appOf, capital, isMovies, wordsOf } from "../../lib/apps";
+
+/** The kinds of the instances whose items are parts of something: episodes, albums, books. */
+const withParts = (list: { kind: Schemas["ArrKind"] }[] | undefined) =>
+  list?.map((i) => i.kind).filter((k) => !isMovies(k)) ?? [];
 
 // Only an opened item needs it (its waiver, release check, ignores and hunt history): its own chunk,
 // fetched at idle with the other pages (scripts/prefetch-pages.ts), keeps the list's first load small.
@@ -142,6 +147,8 @@ function MoreFilters({
   reasonCounts?: Record<string, number>;
   onChange: (f: Filters) => void;
 }) {
+  const partKinds = withParts(useInstances().data);
+
   const [open, setOpen] = useState(false);
   const languages = useLanguages();
   const targets = useTargets();
@@ -226,9 +233,11 @@ function MoreFilters({
                   })
                 }
               >
-                <option value="">Movies and episodes</option>
+                <option value="">Every type</option>
                 <option value="movie">Movies</option>
-                <option value="episode">Episodes</option>
+                <option value="episode">
+                  {capital(wordsOf(partKinds, "items")) || "Episodes"}
+                </option>
               </Select>
             )}
           </Field>
@@ -286,6 +295,7 @@ function MoreFilters({
 
 function ActiveChips({ filters, onChange }: { filters: Filters; onChange: (f: Filters) => void }) {
   const instances = useInstances();
+  const partKinds = withParts(instances.data);
   const languages = useLanguages();
   const targets = useTargets();
   const chips: { key: string; text: string; clear: Filters }[] = [];
@@ -317,7 +327,7 @@ function ActiveChips({ filters, onChange }: { filters: Filters; onChange: (f: Fi
   if (filters.instance !== null && filters.series !== null)
     chips.push({
       key: "series",
-      text: "One series",
+      text: `One ${appOf(instances.data?.find((i) => i.id === filters.instance)?.kind).title}`,
       clear: { ...filters, series: null },
     });
   if (filters.target !== null)
@@ -347,7 +357,8 @@ function ActiveChips({ filters, onChange }: { filters: Filters; onChange: (f: Fi
   if (filters.media)
     chips.push({
       key: "media",
-      text: filters.media === "movie" ? "Movies" : "Episodes",
+      text:
+        filters.media === "movie" ? "Movies" : capital(wordsOf(partKinds, "items")) || "Episodes",
       clear: { ...filters, media: null },
     });
   for (const k of LANG_FILTERS) {
@@ -622,6 +633,7 @@ export function FindingsPage() {
   const queryKey = JSON.stringify(query);
   const narrow = useMediaQuery(PHONE);
   const instances = useInstances();
+  const partKinds = withParts(instances.data);
   const itemParam = Number(params.get("item"));
   const openItem = Number.isSafeInteger(itemParam) && itemParam > 0 ? itemParam : null;
   const location = useLocation();
@@ -825,14 +837,14 @@ export function FindingsPage() {
           </Link>
         }
       >
-        Connect a Radarr or Sonarr to see its findings.
+        Connect Radarr, Sonarr or another app to see its findings.
       </EmptyState>
     ) : needsFixing && anyChecked ? (
       <EmptyState
         title="Nothing needs fixing"
         action={<Button onClick={() => update({ ...filters, status: [] })}>Show everything</Button>}
       >
-        No movie or episode is below target or without a file.
+        Nothing is below target or without a file.
       </EmptyState>
     ) : activeFilterCount(filters) && !(needsFixing && facets.data) ? (
       <NoMatches onClear={() => update(clearFilters(filters))} />
@@ -957,7 +969,7 @@ export function FindingsPage() {
               checked={filters.group}
               onChange={(e) => update({ ...filters, group: e.target.checked })}
             />
-            <span>Group by series</span>
+            <span>Group by {wordsOf(partKinds, "titles") || "series"}</span>
           </label>
         </div>
       </div>

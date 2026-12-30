@@ -95,11 +95,12 @@ pub struct Resolver {
 
 impl Resolver {
     pub async fn load(db: &SqlitePool, instance_id: i64) -> Result<Self, sqlx::Error> {
+        let kind = db::get_instance(db, instance_id).await?.and_then(|i| crate::arr::ArrKind::parse(&i.kind));
         let targets: HashMap<i64, Arc<TargetDef>> = db::list_targets(db)
             .await?
             .into_iter()
             .filter_map(|t| match serde_json::from_str::<TargetDef>(&t.definition_json) {
-                Ok(def) => Some((t.id, Arc::new(def))),
+                Ok(def) => Some((t.id, Arc::new(def.for_kind(kind)))),
                 Err(e) => {
                     tracing::error!(target_id = t.id, error = %e, "stored target is unreadable");
                     None
@@ -598,9 +599,9 @@ impl Supervisor {
         let now = crate::now();
         // Ids of the other kind cannot be this instance's.
         let movies: HashSet<i64> =
-            if inst.kind == "radarr" { hint.movies.iter().copied().collect() } else { HashSet::new() };
+            if client.kind.movies() { hint.movies.iter().copied().collect() } else { HashSet::new() };
         let series: HashSet<i64> =
-            if inst.kind == "sonarr" { hint.series.iter().copied().collect() } else { HashSet::new() };
+            if !client.kind.movies() { hint.series.iter().copied().collect() } else { HashSet::new() };
         if !movies.is_empty() || !series.is_empty() {
             cycle::refetch(&self.deps, inst, &client, settings, &movies, &series, now).await?;
             cycle::reevaluate(&self.deps, inst, &movies, &series).await?;

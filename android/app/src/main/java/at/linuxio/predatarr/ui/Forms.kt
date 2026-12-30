@@ -340,7 +340,11 @@ fun rememberTextSaver(kind: String = "application/json"): (name: String, text: S
             shell.say("Saved on the phone.")
         }
     }
-    return { name, text -> wanted = text; ask.launch(name) }
+    return { name, text -> 
+        wanted = text
+        // a text may arrive when its page is gone, and nobody waits for it there any more
+        try { ask.launch(name) } catch (_: IllegalStateException) { wanted = null }
+    }
 }
 
 /** A file somebody has chosen on the phone. */

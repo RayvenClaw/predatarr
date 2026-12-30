@@ -143,7 +143,7 @@ async fn instance_crud_and_validation() {
         (json!({ "name": "" }), "invalid_request"),
         (json!({ "settings": { "max_attempts": 0 } }), "invalid_request"),
         (json!({ "settings": { "nope": 1 } }), "invalid_request"),
-        (json!({ "kind": "lidarr" }), "invalid_request"),
+        (json!({ "kind": "mylar" }), "invalid_request"),
     ] {
         let mut body = base.clone();
         body.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
@@ -453,7 +453,7 @@ async fn target_changes_reevaluate_and_preview_writes_nothing() {
 
     // Validation.
     for bad in [
-        json!({ "name": "x", "accept": [] }),
+        json!({ "name": "x", "accept": [{}] }),
         json!({ "name": "x", "accept": [{ "audio": { "any_of": ["xx"] } }] }),
         json!({ "name": "x", "accept": [{ "audio": { "any_of": ["de"] } }], "extra": true }),
     ] {

@@ -29,7 +29,9 @@ import {
   parseOffset,
   rangeError,
   ADVANCED_KEYS,
+  onlyFits,
   SETTING_GROUPS,
+  type Only,
   SETTING_SECTIONS,
   UNITS,
   unitSeconds,
@@ -39,6 +41,7 @@ import {
   type Unit,
 } from "./settingsSpec";
 import s from "./Instances.module.css";
+import { appName } from "../../lib/apps";
 
 type Draft = Record<SettingKey, unknown>;
 
@@ -418,10 +421,14 @@ export function SettingsTab({ inst }: { inst: Instance }) {
   const [draft, setDraft] = useState<Draft>(() => ({ ...inst.settings }));
   // Bumped per field the server replaced, so its input remounts and rereads the value.
   const [versions, setVersions] = useState<Partial<Record<SettingKey, number>>>({});
-  const forThisKind = (sp: Spec) => !sp.only || sp.only === inst.kind;
-  const specs = SETTING_GROUPS.flatMap((g) => g.specs).filter(forThisKind);
+  const forThisKind = (x: { only?: Only }) => onlyFits(x.only, inst.kind);
+  const sections = SETTING_SECTIONS.filter(forThisKind);
+  const groups = SETTING_GROUPS.filter(
+    (g) => forThisKind(g) && sections.some((sec) => sec.id === g.section),
+  );
+  const specs = groups.flatMap((g) => g.specs).filter(forThisKind);
   // The sections' master switches are settings too, some with a field in a group as well: one each.
-  const switchKeys = SETTING_SECTIONS.flatMap((sec) => (sec.switch ? [sec.switch.key] : []));
+  const switchKeys = sections.flatMap((sec) => (sec.switch ? [sec.switch.key] : []));
   const tracked: SettingKey[] = [...new Set([...specs.map((sp) => sp.key), ...switchKeys])];
   // Settings changed elsewhere (another tab, removing Bazarr, a restore) replace the fields the
   // person has not touched; their own edits stay. Otherwise Save would write the old values of
@@ -550,7 +557,7 @@ export function SettingsTab({ inst }: { inst: Instance }) {
       void qc.invalidateQueries({ queryKey: keys.preflight(inst.id) });
     },
   });
-  const app = inst.kind === "radarr" ? "Radarr" : "Sonarr";
+  const app = appName(inst.kind);
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -563,7 +570,7 @@ export function SettingsTab({ inst }: { inst: Instance }) {
     <form onSubmit={submit} className={s.settingsForm} key={formKey} noValidate>
       <SectionNav
         label="Settings sections"
-        sections={SETTING_SECTIONS.map((sec) => ({
+        sections={sections.map((sec) => ({
           id: `settings-${sec.id}`,
           title: sec.title,
           on: sec.switch ? sec.switch.isOn(draft[sec.switch.key]) : null,
@@ -585,7 +592,7 @@ export function SettingsTab({ inst }: { inst: Instance }) {
           {showAll ? "Show only the main settings" : "Show all settings"}
         </Button>
       </div>
-      {SETTING_SECTIONS.map((sec) => {
+      {sections.map((sec) => {
         const on = sec.switch ? sec.switch.isOn(draft[sec.switch.key]) : true;
         return (
           <section
@@ -620,7 +627,8 @@ export function SettingsTab({ inst }: { inst: Instance }) {
                     // back with no way to fix it: such fields go back to what is saved.
                     const broken = v
                       ? []
-                      : SETTING_GROUPS.filter((g) => g.section === sec.id)
+                      : groups
+                          .filter((g) => g.section === sec.id)
                           .flatMap((g) => g.specs)
                           .filter((sp) => errors[sp.key])
                           .map((sp) => sp.key);
@@ -648,27 +656,29 @@ export function SettingsTab({ inst }: { inst: Instance }) {
                 stay visible, and can be read, but not changed. */}
             <fieldset className={s.sectionBody} disabled={!on}>
               <legend className="visually-hidden">{sec.title} settings</legend>
-              {SETTING_GROUPS.filter((g) => g.section === sec.id).map((g, gi) =>
-                g.specs.some(shown) ? (
-                  <div
-                    key={g.title}
-                    className={s.group}
-                    role="group"
-                    aria-labelledby={`settings-${sec.id}-group-${gi}`}
-                  >
-                    {/* A section with one card of its own name already says it in its heading. */}
-                    <h3
-                      id={`settings-${sec.id}-group-${gi}`}
-                      className={g.title === sec.title ? "visually-hidden" : s.groupTitle}
+              {groups
+                .filter((g) => g.section === sec.id)
+                .map((g, gi) =>
+                  g.specs.some(shown) ? (
+                    <div
+                      key={g.title}
+                      className={s.group}
+                      role="group"
+                      aria-labelledby={`settings-${sec.id}-group-${gi}`}
                     >
-                      {g.title}
-                    </h3>
-                    <p className={ui.hint}>{g.description}</p>
-                    {controls(g.specs.filter((sp) => shown(sp) && sp.kind !== "bool"))}
-                    {controls(g.specs.filter((sp) => shown(sp) && sp.kind === "bool"))}
-                  </div>
-                ) : null,
-              )}
+                      {/* A section with one card of its own name already says it in its heading. */}
+                      <h3
+                        id={`settings-${sec.id}-group-${gi}`}
+                        className={g.title === sec.title ? "visually-hidden" : s.groupTitle}
+                      >
+                        {g.title}
+                      </h3>
+                      <p className={ui.hint}>{g.description}</p>
+                      {controls(g.specs.filter((sp) => shown(sp) && sp.kind !== "bool"))}
+                      {controls(g.specs.filter((sp) => shown(sp) && sp.kind === "bool"))}
+                    </div>
+                  ) : null,
+                )}
             </fieldset>
           </section>
         );

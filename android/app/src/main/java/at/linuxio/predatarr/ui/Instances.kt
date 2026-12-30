@@ -47,7 +47,7 @@ fun InstancesPage() = Column(Modifier.fillMaxSize()) {
     val list = rememberLoaded<List<Instance>>("instances", Topic.INSTANCES) { get("instances") }
     TopBar("Instances", { shell.back() }) { IconButton(Icons.Plus, "Add an instance") { shell.go(Page.EditInstance()) } }
     Await(list, Modifier.weight(1f)) { all ->
-        if (all.isEmpty()) Empty(Icons.Server, "No instances yet", "Add a Radarr or Sonarr with its address and API key.", "Add an instance") { shell.go(Page.EditInstance()) }
+        if (all.isEmpty()) Empty(Icons.Server, "No instances yet", "Add Radarr, Sonarr, Lidarr, Readarr, Chaptarr or Whisparr with its address and API key.", "Add an instance") { shell.go(Page.EditInstance()) }
         else PlainList(all) { one, first, last ->
             val (word, mood) = one.state()
             CardRow(first, last, onClick = { shell.go(Page.OneInstance(one.id)) }) {
@@ -197,10 +197,10 @@ private fun InstanceCards(one: Instance) {
         else Button("Pause", Modifier.fillMaxWidth(), Icons.Pause) { order("pause", "${one.name} is paused.") }
     }
     Card(spacing = 0.dp, title = "Set it up") {
-        NavRow("Settings", "Sync, hunting, downloads, titles, filter, formats", Icons.Sliders) { shell.go(Page.InstanceSettings(one.id)) }
+        NavRow("Settings", if (isMain(one.kind)) "Sync, hunting, downloads, titles, filter, formats" else "Sync, hunting, downloads", Icons.Sliders) { shell.go(Page.InstanceSettings(one.id)) }
         NavRow("Targets", "Which target counts for which titles", Icons.Aim) { shell.go(Page.InstanceTargets(one.id)) }
         NavRow("Checks", "Whether $app would take what a hunt finds", Icons.Shield) { shell.go(Page.InstanceChecks(one.id)) }
-        NavRow("Connections", "Bazarr, webhook and the queue of the download client", Icons.Plug) { shell.go(Page.InstanceLinks(one.id)) }
+        NavRow("Connections", if (isMain(one.kind)) "Bazarr, webhook and the queue of the download client" else "Webhook and the queue of the download client", Icons.Plug) { shell.go(Page.InstanceLinks(one.id)) }
         NavRow("Its indexers", "What index sync puts there", Icons.Rss) { shell.go(Page.IndexSync) }
     }
     Counts(one)
@@ -335,9 +335,9 @@ private fun InstanceForm(one: Instance?) = Column(Modifier.fillMaxSize()) {
     val app = app(way.kind)
     TopBar(if (one == null) "New instance" else "Edit ${one.name}", { shell.back() })
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(Sizes.edge), Arrangement.spacedBy(12.dp)) {
-        if (one == null) Choice("What it is", listOf("radarr" to "Radarr (films)", "sonarr" to "Sonarr (series)"), way.kind) { way = way.copy(kind = it) }
+        if (one == null) Choice("What it is", APPS.map { it.key to it.value.choice }, way.kind) { way = way.copy(kind = it) }
         Field(way.name, { way = way.copy(name = it) }, "Name", placeholder = app, error = refused?.takeIf { it.first == "name_taken" }?.second ?: badName.takeIf { tried })
-        Field(way.url, { way = way.copy(url = it) }, "Address", placeholder = "https://${way.kind}.example.com", hint = "With the URL base if it has one, such as https://example.com/${way.kind}", error = badUrl.takeIf { tried }, typed = Typed.ADDRESS)
+        Field(way.url, { way = way.copy(url = it) }, "Address", placeholder = "https://${app.lowercase()}.example.com", hint = "With the URL base if it has one, such as https://example.com/${app.lowercase()}", error = badUrl.takeIf { tried }, typed = Typed.ADDRESS)
         Field(way.key, { way = way.copy(key = it) }, "API key", hint = if (one?.apiKeySet == true) "One is stored. Enter another to replace it." else "In $app under Settings, General.", error = refused?.takeIf { it.first == "api_key_required" }?.second ?: badKey.takeIf { tried }, typed = Typed.SECRET, last = true)
         Toggle("Allow plain HTTP", way.http) { way = way.copy(http = it) }
         if (way.http) Notice("Plain HTTP sends the API key unencrypted. Use it only for one on the same host or the same Docker network.")

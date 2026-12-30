@@ -92,7 +92,7 @@ fun StoragePage() = Column(Modifier.fillMaxSize()) {
         Chunk(page.titles, page.nextOffset?.toString(), page.total.toInt())
     }
     LongList(
-        list, { it.id }, { Empty(Icons.Disk, "Nothing here", if (asked == StorageView()) "The files of your movies and series show here after the first sync." else "No file matches. Change the search or the filters.") }, Modifier.weight(1f),
+        list, { it.id }, { Empty(Icons.Disk, "Nothing here", if (asked == StorageView()) "The files of your titles show here after the first sync." else "No file matches. Change the search or the filters.") }, Modifier.weight(1f),
         head = {
             item("head") {
                 Column(Modifier.padding(horizontal = Sizes.edge).padding(bottom = 12.dp), Arrangement.spacedBy(12.dp)) {

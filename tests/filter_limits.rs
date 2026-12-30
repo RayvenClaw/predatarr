@@ -4,7 +4,7 @@
 //!
 //! predatarr may answer "unknown" anywhere; wherever it answers for sure, it must agree.
 
-use predatarr::arr::ArrKind;
+use predatarr::arr::MainKind;
 use predatarr::arr::models::{ArrLimits, ReleaseProfile, SizeLimit};
 use predatarr::filter::facts::episodes_since;
 use predatarr::filter::limits::{Length, Limits, Named, Runtimes, names_a_special};
@@ -12,10 +12,10 @@ use predatarr::filter::{quality, version};
 use serde_json::{Value, json};
 
 /// What the versions that agree answered, with the newest and the oldest of them.
-fn recorded() -> Vec<(ArrKind, Vec<String>, Value)> {
+fn recorded() -> Vec<(MainKind, Vec<String>, Value)> {
     let path = format!("{}/tests/fixtures/filter-limits.json", env!("CARGO_MANIFEST_DIR"));
     let all: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("recording present")).unwrap();
-    [("radarr", ArrKind::Radarr), ("sonarr", ArrKind::Sonarr)]
+    [("radarr", MainKind::Radarr), ("sonarr", MainKind::Sonarr)]
         .into_iter()
         .flat_map(|(app, kind)| {
             all[app].as_array().unwrap().iter().map(move |g| {
@@ -40,11 +40,11 @@ enum Item {
     Series(Runtimes),
 }
 
-fn item(kind: ArrKind, group: &Value, title: &str) -> Item {
+fn item(kind: MainKind, group: &Value, title: &str) -> Item {
     let spaced = title.trim_start_matches("[GRP] ").replace('.', " ");
     let listed = group["listed"].as_array().unwrap();
     let row = listed.iter().find(|r| spaced.starts_with(r[0].as_str().unwrap())).expect("an item of the library");
-    if kind == ArrKind::Radarr {
+    if kind == MainKind::Radarr {
         return Item::Movie(minutes(&row[1]));
     }
     let mut runtimes = Runtimes::new(row[2].as_bool().unwrap());

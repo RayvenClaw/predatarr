@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api, unwrap, type Schemas } from "../../api/client";
 import { keys, type Instance } from "../../api/queries";
 import { Alert, Button, ErrorText, Loading, Modal, ui } from "../../components/ui";
+import { appName } from "../../lib/apps";
 
 type Report = Schemas["DetachReport"];
 
@@ -36,7 +37,7 @@ function Parts({ report }: { report: Report }) {
 export function DetachButton({ inst }: { inst: Instance }) {
   const [open, setOpen] = useState(false);
   const qc = useQueryClient();
-  const app = inst.kind === "radarr" ? "Radarr" : "Sonarr";
+  const app = appName(inst.kind);
   const preview = useQuery({
     queryKey: [...keys.instances, inst.id, "detach"],
     queryFn: ({ signal }) =>

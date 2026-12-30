@@ -152,7 +152,8 @@ The pictures show the real interface with a library made up for them.
 
 ## Get started
 
-You need Docker with Compose, and Radarr 5 or Sonarr 4 (or newer). Make a folder for predatarr and put these two
+You need Docker with Compose, and Radarr 5 or Sonarr 4 (or newer), or one of
+[the other apps](docs/more-apps.md) it works with. Make a folder for predatarr and put these two
 files in it.
 
 `compose.yaml`:
@@ -233,7 +234,7 @@ off until you switch it on, and most features can first only propose or record w
 | | Pages |
 |---|---|
 | **Set up** | [Quickstart](docs/quickstart.md) · [Unraid](docs/unraid.md) · [Configuration](docs/configuration.md) · [HTTPS and the phone app](docs/https.md) · [Android app](docs/android.md) · [Reverse proxy](docs/reverse-proxy.md) |
-| **Hunt** | [Targets and findings](docs/targets.md) · [Hunting](docs/hunting.md) · [Download queue](docs/downloads.md) · [Subtitles](docs/subtitles.md) · [Radarr and Sonarr](docs/radarr-sonarr.md) |
+| **Hunt** | [Targets and findings](docs/targets.md) · [Hunting](docs/hunting.md) · [Download queue](docs/downloads.md) · [Subtitles](docs/subtitles.md) · [Radarr and Sonarr](docs/radarr-sonarr.md) · [Music, books and Whisparr](docs/more-apps.md) |
 | **Find and watch** | [Library](docs/library.md) · [Upcoming titles](docs/discovery.md) · [Indexers](docs/indexers.md) · [Language titles](docs/language-titles.md) · [Release filter](docs/release-filter.md) · [Player and NZB library](docs/player.md) |
 | **Run** | [Users, sign-in and keys](docs/accounts.md) · [Notifications, media servers, proxies](docs/connections.md) · [Backups](docs/backups.md) · [Upgrading](docs/upgrading.md) · [Troubleshooting](docs/troubleshooting.md) |
 | **How it works** | [Specification](docs/SPEC.md) · [Feature specifications](docs/specs/) · [Design](docs/design/DESIGN.md) · [Development](docs/development.md) |
@@ -242,7 +243,8 @@ off until you switch it on, and most features can first only propose or record w
 
 - It does not pick releases for the hunt. Radarr and Sonarr do, by their own profiles.
 - It never deletes a movie, a series or a library file.
-- It does not work with Lidarr, Readarr or Whisparr.
+- For Lidarr, Readarr, Chaptarr and Whisparr it looks for missing items and low quality. What works by languages and release
+  names is for Radarr and Sonarr.
 - It does not scrape trackers. Indexers that exist only as Prowlarr definitions, and FlareSolverr, are not supported.
 - It cannot be opened without signing in.
 

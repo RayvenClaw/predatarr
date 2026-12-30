@@ -869,7 +869,7 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
         let (checks, _) = crate::arrcfg::stored_health(st.hunt.deps(), i.id).await.map_err(|_| ApiError::INTERNAL)?;
         for c in checks.iter().filter(|c| c.kind != "notice") {
             let sev = if c.kind == "error" { "error" } else { "warn" };
-            let app = if i.kind == crate::arr::ArrKind::Radarr { "Radarr" } else { "Sonarr" };
+            let app = i.kind.app_name();
             problems.push(problem(
                 sev,
                 scope.clone(),

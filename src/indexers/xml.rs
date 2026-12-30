@@ -438,6 +438,9 @@ fn params_unless_listed(function: &str) -> &'static str {
     match function {
         "tv-search" => "q,rid,season,ep",
         "movie-search" => "q,imdbid",
+        // As Lidarr's and Readarr's source has it.
+        "audio-search" => "q,artist,album",
+        "book-search" => "q,author,title",
         _ => "q",
     }
 }
@@ -518,7 +521,11 @@ pub fn parse_caps(xml: &[u8]) -> Result<Caps, ParseError> {
                             .filter(|p| p.bytes().all(|b| b.is_ascii_alphanumeric()))
                             .take(32)
                             .collect();
-                        caps.modes.push(Mode { name: other.to_owned(), params });
+                        // Jackett and Prowlarr list music search under both names; the apps read one.
+                        let name = if other == "music-search" { "audio-search" } else { other };
+                        if !caps.supports(name) {
+                            caps.modes.push(Mode { name: name.to_owned(), params });
+                        }
                     }
                     _ => {}
                 }
@@ -864,6 +871,13 @@ mod tests {
         assert_eq!(params("tv-search").as_deref(), Some("q,rid,season,ep"));
         assert_eq!(params("movie-search").as_deref(), Some("q,imdbid"));
         assert_eq!(params("book-search"), None);
+        let music = parse_caps(
+            br#"<caps><searching><search available="yes"/><music-search available="yes" supportedParams="q,artist"/>
+                <audio-search available="yes"/></searching></caps>"#,
+        )
+        .unwrap();
+        assert_eq!(music.modes.len(), 2, "one function under two names");
+        assert_eq!(music.mode("audio-search").unwrap().params, ["q", "artist"]);
         // An empty list is the indexer's own word: it takes nothing.
         let none = parse_caps(br#"<caps><searching><search available="yes" supportedParams=""/></searching></caps>"#);
         assert!(none.unwrap().mode("search").unwrap().params.is_empty());

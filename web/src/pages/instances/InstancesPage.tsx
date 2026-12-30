@@ -16,6 +16,7 @@ import { plural } from "../../lib/format";
 import { InstanceForm } from "./InstanceForm";
 import { HELP } from "../../app/help";
 import { KindMark } from "../../components/KindMark";
+import { appName } from "../../lib/apps";
 
 export function InstancesPage() {
   const instances = useInstances({ poll: true });
@@ -40,7 +41,7 @@ export function InstancesPage() {
       <PageHeader
         title="Instances"
         help={HELP.instances}
-        description="The Radarr and Sonarr servers predatarr watches and hunts for."
+        description="The servers predatarr watches and hunts for: Radarr, Sonarr, Lidarr, Readarr, Chaptarr and Whisparr."
         actions={
           <Button variant="primary" onClick={() => setOpen(true)}>
             <span aria-hidden="true">+</span> Add instance
@@ -67,7 +68,7 @@ export function InstancesPage() {
               </Button>
             }
           >
-            Add a Radarr or Sonarr with its URL and API key.
+            Add Radarr, Sonarr or another app with its URL and API key.
           </EmptyState>
         </Card>
       )}
@@ -83,7 +84,7 @@ export function InstancesPage() {
                       <Link to={`/instances/${inst.id}`}>{inst.name}</Link>
                     </h2>
                     <span className={ui.hint}>
-                      {inst.kind === "radarr" ? "Radarr" : "Sonarr"}
+                      {appName(inst.kind)}
                       {inst.version && ` ${inst.version}`} · {inst.base_url}
                     </span>
                   </div>

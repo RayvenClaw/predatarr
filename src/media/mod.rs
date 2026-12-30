@@ -35,7 +35,8 @@ pub struct CoverRef {
 /// One rating of a title.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct RatingInfo {
-    /// `imdb`, `tmdb`, `metacritic`, `rottenTomatoes`, `trakt`, or `sonarr`.
+    /// `imdb`, `tmdb`, `metacritic`, `rottenTomatoes`, `trakt`, or the app that names no source:
+    /// `sonarr`, `lidarr`, `readarr`, `chaptarr`.
     pub source: String,
     /// 0–10 (IMDb, TMDb, Trakt, Sonarr) or 0–100 (Metacritic, Rotten Tomatoes).
     pub value: f64,
@@ -191,15 +192,21 @@ fn ratings(raw: &serde_json::Value) -> Vec<RatingInfo> {
         (value > 0.0).then(|| RatingInfo { source: source.to_owned(), value, votes })
     }
     if raw.get("value").is_some() {
-        return one("sonarr", raw).into_iter().collect();
+        let app = raw.get("source").and_then(serde_json::Value::as_str);
+        let app = app.filter(|a| OWN_RATING.contains(a)).unwrap_or("sonarr");
+        return one(app, raw).into_iter().collect();
     }
     ["imdb", "tmdb", "metacritic", "rottenTomatoes", "trakt"].iter().filter_map(|s| one(s, raw.get(*s)?)).collect()
 }
 
-/// The 0–10 rating the grid sorts by: the first of IMDb, TMDb, Trakt, Sonarr's.
+/// The apps that list one rating without its source.
+const OWN_RATING: [&str; 4] = ["sonarr", "lidarr", "readarr", "chaptarr"];
+
+/// The 0–10 rating the grid sorts by: the first of IMDb, TMDb, Trakt, the app's own.
 fn headline(ratings: &[RatingInfo]) -> Option<f64> {
-    ["imdb", "tmdb", "trakt", "sonarr"]
+    ["imdb", "tmdb", "trakt"]
         .iter()
+        .chain(&OWN_RATING)
         .find_map(|s| ratings.iter().find(|r| r.source == *s))
         .map(|r| r.value)
         .filter(|v| *v <= 10.0)
@@ -233,6 +240,8 @@ fn detail(
             alternate_titles.push(t);
         }
     }
+    let dated = info.in_cinemas.is_some() || info.digital_release.is_some() || info.physical_release.is_some();
+    let only_date = info.release_date.as_deref().filter(|_| !dated);
     LibraryInfo {
         overview: text(info.overview.as_deref(), OVERVIEW_MAX),
         original_title: text(original_title, 256),
@@ -244,7 +253,8 @@ fn detail(
         series_type: text(info.series_type.as_deref(), 32),
         path: text(info.path.as_deref(), PATH_MAX),
         title_slug: text(info.title_slug.as_deref(), 256)
-            .filter(|s| s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')),
+            // Whisparr 3 has a `tmdb:9002`.
+            .filter(|s| s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b':')),
         imdb_id: ids.0.filter(|i| i.len() <= 16 && i.starts_with("tt")),
         tmdb_id: ids.1.filter(|&i| i > 0),
         tvdb_id: ids.2.filter(|&i| i > 0),
@@ -253,7 +263,7 @@ fn detail(
             .filter(|s| s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))),
         website: text(info.website.as_deref(), 512).filter(|w| w.starts_with("https://") || w.starts_with("http://")),
         in_cinemas: parse_time(info.in_cinemas.as_deref()),
-        digital_release: parse_time(info.digital_release.as_deref()),
+        digital_release: parse_time(info.digital_release.as_deref().or(only_date)),
         physical_release: parse_time(info.physical_release.as_deref()),
         first_aired: parse_time(info.first_aired.as_deref()),
         last_aired: parse_time(info.last_aired.as_deref()),
