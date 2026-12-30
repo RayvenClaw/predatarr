@@ -25,6 +25,8 @@ data class Settings(
     val hiddenParts: Set<String> = emptySet(), val hiddenPages: Set<String> = emptySet(),
     /** The name of the main page the app begins with. */
     val opens: String = "Home",
+    /** The version of the server whose news was opened; empty until the app has met one. */
+    val newsSeen: String = "",
 )
 
 /** What has been told or seen, so that nothing is told twice. */

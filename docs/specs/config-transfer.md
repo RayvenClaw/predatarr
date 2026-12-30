@@ -18,6 +18,7 @@ Besides targets, instance settings and assignments, indexers and links, title al
 | `download_clients` | name, kind, category, on/off | address, user name, API key or password, proxy |
 | `retention` | the data retention settings | — |
 | `snapshot_schedule` | when snapshots are written and how many are kept | — |
+| `update_check` | whether the daily check for new versions is on | — |
 | `stream_settings` | `convert_video`, `grab_check`, `cast_http`, stream limits per user and in all, idle and detach seconds, download and serving caps, saved NZB check days | the Usenet proxy (proxies hold secrets) |
 | `usenet_providers` (more) | quota gigabytes and days, retention days | what was used this period |
 | `indexers` (more) | what the daily query and grab limits count over (`queries_unit`, `grabs_unit`) and `use_reported_limits`; `multi_languages` | — |

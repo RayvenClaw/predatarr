@@ -202,6 +202,7 @@ function RestoreSummary({ report, aliases = 0 }: { report: Report; aliases?: num
 const SETTING_LABEL: Record<string, string> = {
   retention: "data retention (older records go at the next cleanup)",
   snapshot_schedule: "scheduled snapshots",
+  update_check: "the check for new versions",
   stream_settings: "stream settings",
 };
 

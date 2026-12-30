@@ -388,6 +388,7 @@ async fn serve() -> Result<()> {
     {
         tracing::warn!(error = %e, "could not record the running version");
     }
+    state.updates.start();
     predatarr::db::start_maintenance(state.db.clone());
     predatarr::logs::start_store(state.db.clone());
     predatarr::runs::report();

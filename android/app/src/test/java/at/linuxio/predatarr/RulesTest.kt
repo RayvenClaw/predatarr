@@ -31,6 +31,17 @@ class RulesTest {
         assertNull(addressFault("http://radarr.lan", true))
     }
 
+    @Test fun `versions are compared by their numbers`() {
+        assert(older("6.9.9", "6.10.0") && older("6.10.0", "7.0.0"))
+        for ((a, b) in listOf("7.0.0" to "7.0.0", "7.0.1" to "7.0.0", "0.1" to "7.0.0", "x.y.z" to "7.0.0")) assert(!older(a, b))
+    }
+
+    @Test fun `release notes lose their marks, but the arr keeps its star`() {
+        val lines = noteLines("## Added\n\n- **One** that\n  goes on\n  - inner\n\nThe *arr waits, see\n[the docs](docs/x.md) for *all* of `it`.")
+        assertEquals(listOf(NoteLine("#", "Added"), NoteLine("•", "**One** that goes on"), NoteLine("•", "inner", 1), NoteLine("", "The *arr waits, see [the docs](docs/x.md) for *all* of `it`.")), lines)
+        assertEquals(listOf("Added", "One that goes on", "inner", "The *arr waits, see the docs for all of it."), lines.map { spoken(it.text).text })
+    }
+
     @Test fun `offsets of the time are written as people do`() {
         assertEquals(listOf("UTC+00:00", "UTC+05:30", "UTC−03:30"), listOf(offset(0), offset(330), offset(-210)))
     }

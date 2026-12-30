@@ -73,6 +73,7 @@ class Example(private val held: HeldCertificate = certificate()) : AutoCloseable
             "GET /stats" -> json(stats)
             "GET /system/problems" -> json("""[{"kind":"indexer_failing","severity":"warn","subject":"Example indexer","detail":"indexer_unreachable","page":"/indexers"},{"kind":"disk_low","severity":"error","page":"/settings"},{"kind":"backup_failed","severity":"warn","detail":"disk_full","page":"/settings"}]""")
             "GET /system/status" -> json("""{"version":"6.4.0","uptime_seconds":86400}""")
+            "GET /system/updates" -> json(UPDATES.format("null"))
             "GET /queue/pending" -> json("""{"proposed":2,"no_progress":1}""")
             "GET /discovery/status" -> json("""{"enabled":true,"counts":{"proposed":3,"added":12}}""")
             "GET /items" -> json(items(query("status").orEmpty().split(','), query("q").orEmpty()))
@@ -137,6 +138,7 @@ class Example(private val held: HeldCertificate = certificate()) : AutoCloseable
     }
 
     companion object {
+        const val UPDATES = """{"current":"6.4.0","released":true,"enabled":true,"available":%s,"last_ok_at":1798412400,"last_run_at":1798412400,"unseen":false}"""
         const val NOW = 1_798_416_000L // 2026-12-28, 00:00 UTC
         const val KEY = "pdt_3_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         private val NAMES = listOf("The Lighthouse Keepers", "The Glass Harbour", "Night Train to Trieste", "Paper Moons over Vienna", "Salt and Starlight", "A Winter in Reykjavik", "Copper Valley", "The Clockmaker's Daughter", "Seven Bridges", "Under a Tin Sky")

@@ -1,0 +1,59 @@
+/* The notes scroll, not the dialog, so its buttons stay in view. */
+.notes {
+  display: grid;
+  gap: var(--sp-5);
+  max-height: 60dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Room for the focus ring of a link at the edge. */
+  margin: calc(var(--sp-1) * -1);
+  padding: var(--sp-1);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--sp-3);
+  margin-bottom: var(--sp-2);
+}
+
+.head h3 {
+  margin: 0;
+  font-size: var(--fs-lg);
+}
+
+.release + .release {
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--border);
+}
+
+.text {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+  overflow-wrap: anywhere;
+}
+
+.text :is(p, h4, ul, ol, pre) {
+  margin: 0;
+}
+
+.text h4 {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-md);
+}
+
+.text :is(ul, ol) {
+  display: grid;
+  gap: var(--sp-1);
+  padding-left: 1.25rem;
+}
+
+.text li > :is(ul, ol, p) {
+  margin-top: var(--sp-1);
+}
+
+.text pre {
+  overflow-x: auto;
+}

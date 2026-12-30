@@ -84,6 +84,11 @@ They are off until you turn them on under **The app → Notifications**, behind 
 The app asks your server about twice an hour while the phone is online, so nothing goes through Google, and a message
 can come late. For messages at once, use a [notification channel](connections.md).
 
+## New versions
+
+**Settings → Updates** shows what is new, and lets your server [check for new versions](upgrading.md#hear-of-new-versions). When
+one is out, the start page says so, and the page leads to the APK. The app itself asks nobody but your server.
+
 ## Away from home
 
 The app needs to reach the server, for example through your VPN or a [reverse proxy](reverse-proxy.md).

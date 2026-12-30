@@ -411,13 +411,16 @@ import at.linuxio.predatarr.data.gen.TwoFactorSetupRequest as TwoFactorSetupRequ
 import at.linuxio.predatarr.data.gen.TwoFactorStatus as TwoFactorStatus_
 import at.linuxio.predatarr.data.gen.TypeDefault as TypeDefault_
 import at.linuxio.predatarr.data.gen.Unsupported as Unsupported_
+import at.linuxio.predatarr.data.gen.UpdateNotes as UpdateNotes_
 import at.linuxio.predatarr.data.gen.UpdateUser as UpdateUser_
+import at.linuxio.predatarr.data.gen.Updates as Updates_
 import at.linuxio.predatarr.data.gen.UpgradeLoop as UpgradeLoop_
 import at.linuxio.predatarr.data.gen.UploadIn as UploadIn_
 import at.linuxio.predatarr.data.gen.UsageDay as UsageDay_
 import at.linuxio.predatarr.data.gen.UsageOut as UsageOut_
 import at.linuxio.predatarr.data.gen.UsenetStatus as UsenetStatus_
 import at.linuxio.predatarr.data.gen.UserInfo as UserInfo_
+import at.linuxio.predatarr.data.gen.VersionNotes as VersionNotes_
 import at.linuxio.predatarr.data.gen.WaiverIn as WaiverIn_
 import at.linuxio.predatarr.data.gen.WaiverOut as WaiverOut_
 import at.linuxio.predatarr.data.gen.WatchedIn as WatchedIn_
@@ -838,13 +841,16 @@ val generated: Map<String, SerialDescriptor> = mapOf(
     "TwoFactorStatus" to TwoFactorStatus_.serializer().descriptor,
     "TypeDefault" to TypeDefault_.serializer().descriptor,
     "Unsupported" to Unsupported_.serializer().descriptor,
+    "UpdateNotes" to UpdateNotes_.serializer().descriptor,
     "UpdateUser" to UpdateUser_.serializer().descriptor,
+    "Updates" to Updates_.serializer().descriptor,
     "UpgradeLoop" to UpgradeLoop_.serializer().descriptor,
     "UploadIn" to UploadIn_.serializer().descriptor,
     "UsageDay" to UsageDay_.serializer().descriptor,
     "UsageOut" to UsageOut_.serializer().descriptor,
     "UsenetStatus" to UsenetStatus_.serializer().descriptor,
     "UserInfo" to UserInfo_.serializer().descriptor,
+    "VersionNotes" to VersionNotes_.serializer().descriptor,
     "WaiverIn" to WaiverIn_.serializer().descriptor,
     "WaiverOut" to WaiverOut_.serializer().descriptor,
     "WatchedIn" to WatchedIn_.serializer().descriptor,

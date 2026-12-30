@@ -3,7 +3,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { extname, join } from "node:path";
 import { expect, type Page, type Route } from "@playwright/test";
-import { NOW, responseOf, synth } from "./synth";
+import { fake, NOW, responseOf, synth } from "./synth";
 
 export const DIST = process.env.DIST ?? "/dist";
 const TYPES: Record<string, string> = {
@@ -75,6 +75,9 @@ export async function mount(page: Page, overrides: Overrides = {}): Promise<Mock
     if (path === "/events")
       return route.fulfill({ body: ":ok\n\n", contentType: "text/event-stream" });
     if (path === "/auth/me") return route.fulfill({ json: ME });
+    // Or "What's new" would open over every page; the arrow beside the brand stays.
+    if (path === "/system/updates")
+      return route.fulfill({ json: { ...fake<object>("GET", "/system/updates"), unseen: false } });
     const r = responseOf(req.method(), path);
     if (!r.found) {
       mock.problems.push(`unmocked ${req.method()} ${path}`);

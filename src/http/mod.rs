@@ -118,6 +118,8 @@ pub struct AppState {
     /// The library's offline copies, and the call that wakes their download.
     pub offline: Arc<crate::offline::Store>,
     pub offline_wake: Arc<tokio::sync::Notify>,
+    /// The check for new versions, and what is new in this one (docs/specs/updates.md).
+    pub updates: Arc<crate::updates::Updates>,
     /// Live plain-http connections on the shared port (see `listener`).
     pub plain_conns: Arc<crate::listener::PlainConns>,
     /// How often an open event stream re-checks the credentials it was opened with.
@@ -152,6 +154,7 @@ impl AppState {
         let offline = crate::offline::Store::new(cfg.offline_dir.clone(), key.clone());
         streams.set_local(offline.clone());
         let search_images = search_images::SearchImages::new(&cfg.data_dir);
+        let updates = crate::updates::Updates::new(db.clone(), http.clone());
         Self {
             db,
             cfg: Arc::new(cfg),
@@ -172,6 +175,7 @@ impl AppState {
             search_images,
             offline,
             offline_wake: Arc::default(),
+            updates,
             plain_conns: Arc::default(),
             throttle: Arc::default(),
             key_throttle: Arc::default(),
@@ -306,6 +310,10 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::system::run_job))
         .routes(routes!(routes::system::certificate))
         .routes(routes!(routes::system::certificate_download))
+        .routes(routes!(routes::updates::get_updates, routes::updates::put_updates))
+        .routes(routes!(routes::updates::check_updates))
+        .routes(routes!(routes::updates::update_notes))
+        .routes(routes!(routes::updates::updates_seen))
         .routes(routes!(routes::retention::get_retention, routes::retention::put_retention))
         .routes(routes!(routes::keys::list_api_keys, routes::keys::create_api_key))
         .routes(routes!(routes::keys::delete_api_key))

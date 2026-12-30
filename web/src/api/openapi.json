@@ -14765,6 +14765,113 @@
         }
       }
     },
+    "/api/v1/system/updates": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "get_updates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Updates"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "put_updates",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Updates"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/updates/check": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Ask GitHub now, also while the daily check is off. A check that failed says why in `last_error`.",
+        "operationId": "check_updates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Updates"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/updates/notes": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "What \"What's new\" shows. The installed part comes from this build and needs no network.",
+        "operationId": "update_notes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateNotes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/updates/seen": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "The signed-in user has seen what is new in this version.",
+        "operationId": "updates_seen",
+        "responses": {
+          "204": {}
+        }
+      }
+    },
     "/api/v1/targets": {
       "get": {
         "tags": [
@@ -20015,6 +20122,13 @@
                 "type": "null"
               }
             ]
+          },
+          "update_check": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the daily check for new versions is on."
           },
           "usenet_providers": {
             "type": "array",
@@ -26936,7 +27050,7 @@
           },
           "id": {
             "type": "string",
-            "description": "Stable id: `backup`, `retention`, `integrity`, `discovery`, `sync:<instance id>`,\n`hunt:<instance id>` or `indexer-sync:<instance id>`."
+            "description": "Stable id: `backup`, `retention`, `integrity`, `discovery`, `updates` (while that check is on), `sync:<instance id>`,\n`hunt:<instance id>` or `indexer-sync:<instance id>`."
           },
           "last_error": {
             "type": [
@@ -33504,7 +33618,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Which of `retention`, `snapshot_schedule` and `stream_settings` were replaced."
+            "description": "Which of `retention`, `snapshot_schedule`, `stream_settings` and `update_check` were replaced."
           },
           "targets_created": {
             "type": "array",
@@ -38479,6 +38593,29 @@
           }
         }
       },
+      "UpdateNotes": {
+        "type": "object",
+        "required": [
+          "available",
+          "installed"
+        ],
+        "properties": {
+          "available": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VersionNotes"
+            },
+            "description": "Versions newer than the one that runs, newest first, as of the last check."
+          },
+          "installed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VersionNotes"
+            },
+            "description": "What this version changed, newest first: every version since the signed-in user last looked, or\nthe running one alone."
+          }
+        }
+      },
       "UpdateUser": {
         "type": "object",
         "properties": {
@@ -38506,6 +38643,75 @@
               "null"
             ],
             "description": "A new name (1–256 characters from A–Z, a–z, 0–9, `.`, `_`, `-`, `@`, `+`)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Updates": {
+        "type": "object",
+        "required": [
+          "current",
+          "released",
+          "enabled",
+          "unseen"
+        ],
+        "properties": {
+          "available": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The newest version, when it is newer than the one that runs (as of the last check)."
+          },
+          "current": {
+            "type": "string",
+            "description": "The version that runs."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "The check runs once a day."
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last check failed: `unreachable`, `rate_limited` or `unexpected_answer`."
+          },
+          "last_ok_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The last check that got an answer."
+          },
+          "last_run_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "released": {
+            "type": "boolean",
+            "description": "It is a release. Another build has no place among the versions, so nothing counts as newer."
+          },
+          "unseen": {
+            "type": "boolean",
+            "description": "predatarr was updated and the signed-in user has not yet seen what changed."
+          }
+        }
+      },
+      "UpdatesIn": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Ask GitHub once a day whether a new version is out. Off, predatarr asks only when told to."
           }
         },
         "additionalProperties": false
@@ -38806,6 +39012,36 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "VersionNotes": {
+        "type": "object",
+        "description": "One version and what it changed.",
+        "required": [
+          "version",
+          "url",
+          "notes"
+        ],
+        "properties": {
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The day it came out (`YYYY-MM-DD`), when known."
+          },
+          "notes": {
+            "type": "string",
+            "description": "What it changed, as Markdown. Links without a host belong to the repository."
+          },
+          "url": {
+            "type": "string",
+            "description": "Its page on GitHub."
+          },
+          "version": {
+            "type": "string",
+            "description": "Without the tag's `v`, e.g. `7.1.0`."
           }
         }
       },

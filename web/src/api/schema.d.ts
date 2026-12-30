@@ -4317,6 +4317,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_updates"];
+        put: operations["put_updates"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/updates/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask GitHub now, also while the daily check is off. A check that failed says why in `last_error`. */
+        post: operations["check_updates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/updates/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What "What's new" shows. The installed part comes from this build and needs no network. */
+        get: operations["update_notes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/updates/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The signed-in user has seen what is new in this version. */
+        post: operations["updates_seen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/targets": {
         parameters: {
             query?: never;
@@ -6052,6 +6119,8 @@ export interface components {
             /** @description The user's own title aliases and blocks (never the ones a source found). */
             title_aliases?: components["schemas"]["BackupTitleAlias"][];
             title_yield?: components["schemas"]["BackupYield"] | null;
+            /** @description Whether the daily check for new versions is on. */
+            update_check?: boolean | null;
             /** @description Usenet providers without their passwords and CAs (docs/specs/config-transfer.md). */
             usenet_providers?: components["schemas"]["BackupProvider"][];
             /** Format: int32 */
@@ -9046,7 +9115,7 @@ export interface components {
             /** @description `POST /system/jobs/{id}/run` starts it now. */
             can_run: boolean;
             /**
-             * @description Stable id: `backup`, `retention`, `integrity`, `discovery`, `sync:<instance id>`,
+             * @description Stable id: `backup`, `retention`, `integrity`, `discovery`, `updates` (while that check is on), `sync:<instance id>`,
              *     `hunt:<instance id>` or `indexer-sync:<instance id>`.
              */
             id: string;
@@ -11549,7 +11618,7 @@ export interface components {
             /** @description Ignored series put back; those without episodes in the library here are counted as skipped. */
             series_ignores_restored: number;
             series_ignores_skipped: number;
-            /** @description Which of `retention`, `snapshot_schedule` and `stream_settings` were replaced. */
+            /** @description Which of `retention`, `snapshot_schedule`, `stream_settings` and `update_check` were replaced. */
             settings_restored: string[];
             targets_created: string[];
             targets_updated: string[];
@@ -13440,12 +13509,46 @@ export interface components {
             count: number;
             implementation: string;
         };
+        UpdateNotes: {
+            /** @description Versions newer than the one that runs, newest first, as of the last check. */
+            available: components["schemas"]["VersionNotes"][];
+            /**
+             * @description What this version changed, newest first: every version since the signed-in user last looked, or
+             *     the running one alone.
+             */
+            installed: components["schemas"]["VersionNotes"][];
+        };
         UpdateUser: {
             /** @description A new password (12–256 characters). Every session of the user ends, except the caller's own. */
             password?: string | null;
             role?: components["schemas"]["Role"] | null;
             /** @description A new name (1–256 characters from A–Z, a–z, 0–9, `.`, `_`, `-`, `@`, `+`). */
             username?: string | null;
+        };
+        Updates: {
+            /** @description The newest version, when it is newer than the one that runs (as of the last check). */
+            available?: string | null;
+            /** @description The version that runs. */
+            current: string;
+            /** @description The check runs once a day. */
+            enabled: boolean;
+            /** @description Why the last check failed: `unreachable`, `rate_limited` or `unexpected_answer`. */
+            last_error?: string | null;
+            /**
+             * Format: int64
+             * @description The last check that got an answer.
+             */
+            last_ok_at?: number | null;
+            /** Format: int64 */
+            last_run_at?: number | null;
+            /** @description It is a release. Another build has no place among the versions, so nothing counts as newer. */
+            released: boolean;
+            /** @description predatarr was updated and the signed-in user has not yet seen what changed. */
+            unseen: boolean;
+        };
+        UpdatesIn: {
+            /** @description Ask GitHub once a day whether a new version is out. Off, predatarr asks only when told to. */
+            enabled: boolean;
         };
         /** @description An item's imports without a fix, and whether they took it out of the hunt. */
         UpgradeLoop: {
@@ -13578,6 +13681,17 @@ export interface components {
             sessions: number;
             two_factor: boolean;
             username: string;
+        };
+        /** @description One version and what it changed. */
+        VersionNotes: {
+            /** @description The day it came out (`YYYY-MM-DD`), when known. */
+            date?: string | null;
+            /** @description What it changed, as Markdown. Links without a host belong to the repository. */
+            notes: string;
+            /** @description Its page on GitHub. */
+            url: string;
+            /** @description Without the tag's `v`, e.g. `7.1.0`. */
+            version: string;
         };
         WaiverIn: {
             /**
@@ -24455,6 +24569,111 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Storage"];
                 };
+            };
+        };
+    };
+    get_updates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Updates"];
+                };
+            };
+        };
+    };
+    put_updates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatesIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Updates"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    check_updates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Updates"];
+                };
+            };
+        };
+    };
+    update_notes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateNotes"];
+                };
+            };
+        };
+    };
+    updates_seen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

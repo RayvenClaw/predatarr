@@ -1,3 +1,9 @@
+## Hear of new versions
+
+Switch on **Settings → System → Updates → Check for new versions**. predatarr then asks GitHub once a day, and shows an arrow beside its name when a newer version is out. It is off by default, and predatarr never updates itself.
+
+After an update, **What's new** opens once with what changed.
+
 ## Upgrade
 
 1. Read the [changelog](https://github.com/RayvenClaw/predatarr/blob/main/CHANGELOG.md) for the versions in between.

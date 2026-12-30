@@ -30,7 +30,8 @@ export const SETTINGS_GROUPS = [
   {
     id: "system",
     title: "System",
-    description: "What is running, this app on your devices, and the audit log of what changed.",
+    description:
+      "Updates and what is new, what is running, this app on your devices, and the audit log of what changed.",
   },
 ] as const;
 

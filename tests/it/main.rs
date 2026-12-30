@@ -225,6 +225,8 @@ mod titles_wikidata;
 mod tls_reload;
 #[path = "../two_factor.rs"]
 mod two_factor;
+#[path = "../updates_api.rs"]
+mod updates_api;
 #[path = "../usenet_api.rs"]
 mod usenet_api;
 #[path = "../viewer_role.rs"]

@@ -149,6 +149,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   },
   {
     group: "system",
+    id: "updates",
+    title: "Updates",
+    description: "Look for new versions of predatarr, and see what changed in this one.",
+    keywords: "update upgrade new version release notes changelog what's new github",
+  },
+  {
+    group: "system",
     id: "status",
     title: "Status",
     description: "The version, how long it has been up, the log level, background jobs and disk.",

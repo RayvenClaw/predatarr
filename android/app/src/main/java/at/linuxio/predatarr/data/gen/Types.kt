@@ -2377,8 +2377,19 @@ data class Unsupported(
 )
 
 @Serializable
+data class UpdateNotes(
+    val available: List<VersionNotes> = emptyList(), val installed: List<VersionNotes> = emptyList(),
+)
+
+@Serializable
 data class UpdateUser(
     val password: String? = null, val role: String? = null, val username: String? = null,
+)
+
+@Serializable
+data class Updates(
+    val available: String? = null, val current: String = "", val enabled: Boolean = false, val lastError: String? = null, val lastOkAt: Long? = null,
+    val lastRunAt: Long? = null, val released: Boolean = false, val unseen: Boolean = false,
 )
 
 @Serializable
@@ -2414,6 +2425,11 @@ data class UsenetStatus(
 data class UserInfo(
     val createdAt: Long = 0, val current: Boolean = false, val id: Long = 0, val lastLoginAt: Long? = null, val passkeys: Long = 0,
     val role: String = "", val sessions: Long = 0, val twoFactor: Boolean = false, val username: String = "",
+)
+
+@Serializable
+data class VersionNotes(
+    val date: String? = null, val notes: String = "", val url: String = "", val version: String = "",
 )
 
 @Serializable

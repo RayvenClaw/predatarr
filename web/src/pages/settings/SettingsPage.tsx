@@ -45,6 +45,7 @@ import { InstallCard } from "./InstallCard";
 import { RetentionCard } from "./RetentionCard";
 import { SnapshotScheduleCard } from "./SnapshotScheduleCard";
 import { StatusCard } from "./StatusCard";
+import { UpdatesCard } from "./UpdatesCard";
 import { PasskeysCard } from "./PasskeysCard";
 import { TwoFactorCard } from "./TwoFactorCard";
 import { auditAction, auditField, auditTarget } from "./audit";
@@ -860,6 +861,7 @@ const RENDER: Record<string, (kind: string | undefined, name: string) => ReactNo
   parts: () => <PartsCard />,
   retention: () => <RetentionCard />,
   snapshots: () => <SnapshotScheduleCard />,
+  updates: () => <UpdatesCard />,
   status: () => <StatusCard />,
   install: () => <InstallCard />,
   audit: () => <AuditCard />,

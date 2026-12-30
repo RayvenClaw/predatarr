@@ -602,6 +602,15 @@
   padding: var(--sp-1) var(--sp-2) var(--sp-2) 0;
 }
 
+.brandEnd {
+  display: flex;
+  align-items: center;
+}
+
+.brandEnd .update {
+  color: var(--accent-text);
+}
+
 .connectionsCompact {
   margin-top: 0;
   padding: var(--sp-1);
