@@ -779,7 +779,7 @@ data class HistoryOut(
 data class HuntInfo(
     val attempts: Long = 0, val chance: ChanceOut? = null, val cooldownUntil: Long? = null, val emptySearches: Long = 0,
     val ignoreReason: String? = null, val ignoredUntil: Long? = null, val lastSearchedAt: Long? = null, val nextWaitSecs: Long = 0,
-    val note: String? = null, val state: String = "",
+    val note: String? = null, val release: ReleaseTimingOut? = null, val state: String = "",
 )
 
 @Serializable
@@ -982,6 +982,7 @@ data class InstanceSettings(
     val queueRemoveFromClient: Boolean? = null, val queueRemoveNoProgress: Boolean? = null, val queueRemoveNotUpgrade: Boolean? = null,
     val queueRemoveStalled: Boolean? = null, val queueRemoveUnimportable: Boolean? = null, val queueStalledAfter: Long? = null,
     val rearmOnConfigChange: Boolean? = null, val refuseNoUpgradeGrabs: Boolean? = null, val releaseCheckValidFor: Long? = null,
+    val releaseRetry: Long? = null, val releaseRetryFor: Long? = null, val releaseTiming: Boolean? = null, val releaseWait: Long? = null,
     val seasonPackThreshold: Double? = null, val seriesStragglersFirst: Boolean? = null, val skipUnreleased: Boolean? = null,
     val subtitleFix: String? = null, val titlesEnabled: Boolean? = null, val titlesExpand: Boolean? = null, val titlesImdb: Boolean? = null,
     val titlesLanguages: List<String> = emptyList(), val titlesMaxExtraQueries: Long? = null, val titlesRewrite: String? = null,
@@ -1671,6 +1672,11 @@ data class ReleaseOut(
 data class ReleaseProfileAnswer(
     val hasRequired: String? = null, val id: Long = 0, val ignored: List<String> = emptyList(), val name: String = "", val refuses: String = "",
     val required: List<String> = emptyList(),
+)
+
+@Serializable
+data class ReleaseTimingOut(
+    val releasedAt: Long = 0, val retrySecs: Long = 0, val retryUntil: Long = 0, val searchAt: Long = 0,
 )
 
 @Serializable

@@ -399,6 +399,10 @@ private fun ItemCards(detail: ItemDetail) {
     Card(spacing = 2.dp, title = "The hunt") {
         Fact("State", HUNT_STATE.of(hunt.state).ifEmpty { "Idle" })
         Fact("Searches", if (hunt.attempts == 0) "None yet" else "${number(hunt.attempts)}, the last one ${ago(hunt.lastSearchedAt, now)}")
+        hunt.release?.let {
+            val every = if (it.retryUntil > it.searchAt && it.retryUntil > now) " every ${duration(it.retrySecs)} until ${ago(it.retryUntil, now, true).removePrefix("in ")} from now" else ""
+            Fact("Just out", "Out ${ago(it.releasedAt, now)}. ${if (it.searchAt > now) "First search ${ago(it.searchAt, now, true)}${if (every.isEmpty()) "" else ", then"}" else "Searched"}$every")
+        }
         if (hunt.emptySearches > 0) Fact("Found nothing", "${count(hunt.emptySearches, "search", "searches")} in a row, next wait ${duration(hunt.nextWaitSecs)}")
         if (hunt.cooldownUntil != null && hunt.cooldownUntil > now) Fact("Next one", "Not before ${ago(hunt.cooldownUntil, now, true).removePrefix("in ").let { if (it == "a moment") "a moment" else "$it from now" }}")
         hunt.chance?.let { Fact("Chance", "${if (it.longShot) "A long shot" else "Likely enough"}: about ${share(it.perSearch)} of searches for titles like this bring a fix, on average ${share(it.average)}") }

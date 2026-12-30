@@ -632,6 +632,17 @@ function Body({ detail }: { detail: ItemDetail }) {
               </dd>
             </>
           )}
+          {hunt.release && (
+            <>
+              <dt>Just out</dt>
+              <dd>
+                Since {formatDateTime(hunt.release.released_at)}. Searched from{" "}
+                {formatDateTime(hunt.release.search_at)}
+                {hunt.release.retry_until > hunt.release.search_at &&
+                  `, then every ${formatDuration(hunt.release.retry_secs)} until ${formatDateTime(hunt.release.retry_until)}`}
+              </dd>
+            </>
+          )}
           {hunt.empty_searches > 0 && (
             <>
               <dt>Found nothing</dt>

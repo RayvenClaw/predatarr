@@ -28,6 +28,7 @@ The limits are set per instance (**Instances → the instance → Settings → H
 | Missing items and upgrades per cycle | 5 and 5 |
 | Pause hunting at this many queued items | 10 |
 | Wait after a search | 7 days, doubling with each search that finds nothing, up to 60 days |
+| When something comes out | First search after 6 hours, then every 2 hours for a day while it is missing |
 | Attempts before giving up | 3, then a rest of 30 days |
 
 An attempt is a download that failed, never arrived or did not fix the item. A search that finds nothing
@@ -42,6 +43,20 @@ only makes the next wait longer. **Hunt now** on a finding goes out at once, wha
 - **The rest of a series that is mostly done** goes before the start of another.
 
 **Upgrades → Activity** lists every search and what came of it.
+
+## When something comes out
+
+Releases turn up in the hours after an episode airs or a movie gets its digital or physical release. So a date
+that passes ends the wait an earlier search left, however long, and the item is searched again 6 hours later. While
+it is still missing it is searched every 2 hours for a day. These searches do not make the next wait longer, and
+take at most half of a cycle's missing items while others wait. After that the usual waits apply.
+
+- A file you already have is not searched every 2 hours. It gets the one new search, as a better release may be out.
+- A cinema date does not count, and an item that was given up or is in an upgrade loop stays so.
+- An episode counts as missing from the next cycle after it airs, not only from the next full sync.
+
+The times are under **Settings → Hunting → Retries** (press **Show all settings**), where you can also switch this
+off. An item's details show when it is searched.
 
 ## Quiet hours
 

@@ -20,6 +20,8 @@ export type Spec = (
       max: number;
       /** 0 is allowed besides min – max (it turns the setting off). */
       allowZero?: boolean;
+      /** What 0 means, when that is not "never". */
+      zero?: string;
     }
   | {
       key: SettingKey;
@@ -154,6 +156,10 @@ export const ADVANCED_KEYS: ReadonlySet<SettingKey> = new Set<SettingKey>([
   "item_cooldown",
   "cooldown_growth",
   "cooldown_max",
+  "release_timing",
+  "release_wait",
+  "release_retry",
+  "release_retry_for",
   "max_attempts",
   "exhausted_retry_after",
   "dub_search_days",
@@ -619,6 +625,38 @@ export const SETTING_GROUPS: {
         hint: "1 – 365 days",
         min: DAY,
         max: 365 * DAY,
+      },
+      {
+        key: "release_timing",
+        kind: "bool",
+        label: "Search again when something comes out",
+        hint: "An episode's air date and a movie's digital or physical release end the wait of an earlier search. Something still missing is then searched every few hours for a while.",
+      },
+      {
+        key: "release_wait",
+        kind: "duration",
+        label: "First search after a release",
+        hint: "0 – 7 days after the date, so that releases have time to turn up",
+        min: 0,
+        max: 7 * DAY,
+        zero: "at once",
+      },
+      {
+        key: "release_retry",
+        kind: "duration",
+        label: "Then search again every",
+        hint: "1 – 24 hours, only while the file is missing. Uses the search limits.",
+        min: HOUR,
+        max: DAY,
+      },
+      {
+        key: "release_retry_for",
+        kind: "duration",
+        label: "Keep that up for",
+        hint: "0 (one search only) – 14 days, then the usual wait applies",
+        min: 0,
+        max: 14 * DAY,
+        zero: "one search only",
       },
       {
         key: "max_attempts",

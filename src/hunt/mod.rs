@@ -29,6 +29,7 @@ pub mod loops;
 pub mod policy;
 pub mod preflight;
 pub mod probe;
+pub mod release;
 pub mod sync;
 
 use sync::{Progress, SyncError, SyncReport};
@@ -809,6 +810,12 @@ impl Supervisor {
             // The linked download client's own queue: the dispatch gate and the queue view read it.
             if let Err(e) = crate::sendto::queue::refresh(&self.deps, inst.id, now).await {
                 tracing::warn!(instance = inst.id, error = %e, "loading the linked download client failed");
+            }
+            // What aired or came out since the last full sync is missing from now on, not from tomorrow.
+            match release::came_out(&self.deps, inst, &client, settings, now).await {
+                Ok(true) => self.emit(Event::ItemsUpdated { instance_id: inst.id }),
+                Ok(false) => {}
+                Err(e) => tracing::warn!(instance = inst.id, code = e.code(), "reading what came out failed"),
             }
             *plan = cycle::plan(&self.deps, inst, settings, now).await?.into();
             hunts::record_cycle(&self.deps.db, inst.id, now, None).await?;

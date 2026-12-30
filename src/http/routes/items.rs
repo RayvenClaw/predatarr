@@ -348,6 +348,18 @@ pub struct TargetRef {
     pub name: String,
 }
 
+/// How the searches of an item that just came out are timed.
+#[derive(Serialize, ToSchema)]
+pub struct ReleaseTimingOut {
+    /// The air date, or the digital or physical release that passed last.
+    pub released_at: i64,
+    /// The first search goes out from here on.
+    pub search_at: i64,
+    /// Until then it is searched again every `retry_secs` while nothing is found.
+    pub retry_until: i64,
+    pub retry_secs: i64,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct HuntInfo {
     pub state: String,
@@ -360,6 +372,9 @@ pub struct HuntInfo {
     pub empty_searches: i64,
     /// Seconds the item will wait after its next search if that brings nothing too.
     pub next_wait_secs: i64,
+    /// For a missing item that came out lately: when it is searched (SPEC §5.4.1). `null` once its
+    /// usual waits apply, and while `release_timing` is off.
+    pub release: Option<ReleaseTimingOut>,
     pub ignored_until: Option<i64>,
     pub ignore_reason: Option<String>,
     /// Why the last attempt ended without a fix, as a code (e.g. `bazarr_no_subtitle`).
@@ -531,6 +546,7 @@ pub async fn get_item(
             cooldown_until: row.cooldown_until,
             empty_searches,
             next_wait_secs: settings.empty_search_wait(empty_searches),
+            release: release_timing(&st, &row, &settings).await?,
             ignored_until: row.ignored_until,
             ignore_reason: row.ignore_reason.clone(),
             note: row.hunt_note.clone(),
@@ -577,6 +593,27 @@ async fn chance(st: &AppState, row: &ItemRow, settings: &InstanceSettings) -> Re
         average: c.average,
         long_shot: c.long_shot(),
     }))
+}
+
+/// How the searches of the item are timed by its release, while that differs from the usual waits.
+async fn release_timing(
+    st: &AppState,
+    row: &ItemRow,
+    settings: &InstanceSettings,
+) -> Result<Option<ReleaseTimingOut>, sqlx::Error> {
+    if row.kinds as u8 & rules::kinds::MISSING == 0 {
+        return Ok(None);
+    }
+    let now = crate::now();
+    let released = crate::db::releases::released_at(&st.db, row.id, now).await?;
+    Ok(released.and_then(|at| crate::hunt::release::Timing::new(at, settings)).filter(|t| now <= t.retry_until).map(
+        |t| ReleaseTimingOut {
+            released_at: t.released_at,
+            search_at: t.search_at,
+            retry_until: t.retry_until,
+            retry_secs: i64::from(settings.release_retry),
+        },
+    ))
 }
 
 /// The item's imports without a fix, explained; `None` while there are none.
