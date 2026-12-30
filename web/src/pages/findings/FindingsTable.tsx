@@ -29,6 +29,9 @@ import { HuntStateChip } from "../../components/HuntChips";
 import { itemTitle, plural } from "../../lib/format";
 import { PAGE_BARS, pageScroll, usePageTop } from "../../lib/pageScroll";
 import s from "./Findings.module.css";
+import { useInstances } from "../../api/queries";
+import { appOf } from "../../lib/apps";
+import { seasonTitle } from "../../lib/format";
 
 /** Loaded when a grouped list first shows a header: most lists never group. */
 const GroupHuntButton = lazy(() =>
@@ -154,7 +157,8 @@ export function buildEntries(
           title: item.title,
           count: 0,
         };
-        if (!collapsed.has(sk)) out.push(seasonHeader);
+        // Albums and books come in no seasons: their artist or author is group enough.
+        if (!collapsed.has(sk) && item.season != null) out.push(seasonHeader);
       }
       if (seriesHeader) seriesHeader.count++;
       if (seasonHeader) seasonHeader.count++;
@@ -435,6 +439,8 @@ export function FindingsTable({
 }) {
   const qc = useQueryClient();
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const instances = useInstances().data;
+  const kindOf = (id: number) => instances?.find((i) => i.id === id)?.kind;
   const entries = useMemo(() => buildEntries(items, group, collapsed), [items, group, collapsed]);
   // The row that keeps the roving tab stop, by key: a refresh that adds or drops rows above it
   // must not hand it to a neighbour. Its last position is the fallback once it is gone.
@@ -794,11 +800,11 @@ export function FindingsTable({
                       <span className={s.groupMeta}>{entry.instance}</span>
                     </>
                   ) : (
-                    <strong>
-                      {entry.season === 0 ? "Specials" : `Season ${entry.season ?? "?"}`}
-                    </strong>
+                    <strong>{seasonTitle(entry.season)}</strong>
                   )}
-                  <span className={s.groupMeta}>{plural(entry.count, "loaded episode")}</span>
+                  <span className={s.groupMeta}>
+                    {plural(entry.count, `loaded ${appOf(kindOf(entry.instanceId)).item}`)}
+                  </span>
                   {entry.seriesArrId !== null &&
                     entry.seriesArrId > 0 &&
                     (entry.type === "series" || entry.season !== null) && (

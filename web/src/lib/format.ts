@@ -72,6 +72,12 @@ export function formatEpisode(season: number, episode?: number | null): string {
   return episode == null ? se : `${se}E${String(episode).padStart(2, "0")}`;
 }
 
+/** A season's heading. Whisparr numbers a site's seasons by the year. */
+export function seasonTitle(season: number | null): string {
+  if (season === 0) return "Specials";
+  return season !== null && season > 1900 ? String(season) : `Season ${season ?? "?"}`;
+}
+
 export function formatDuration(seconds: number): string {
   if (seconds <= 0) return "0 s";
   const parts: string[] = [];
@@ -326,7 +332,8 @@ export const SYNC_ERROR_LABEL: Record<string, string> = {
   instance_error: "The instance answered with an error.",
   instance_response_too_large: "The instance sent a response that is too large.",
   instance_invalid_response: "The instance sent a response predatarr does not understand.",
-  unsupported_version: "Unsupported version (Radarr 5+ or Sonarr 4+ required).",
+  unsupported_version:
+    "Not the app chosen as its kind, or a version predatarr does not support (needed: Radarr 5, Sonarr 4 or newer; Whisparr 2 and 3 are two kinds).",
   api_key_unreadable: "The stored API key cannot be decrypted. Enter it again.",
   invalid_base_url: "The stored URL is invalid. Edit the instance.",
   internal: "An internal error stopped this. See the Logs page.",
@@ -343,7 +350,8 @@ export const CONNECTION_FIX: Record<string, string> = {
     "Check that the address includes the *arr's URL base (Settings → General → URL Base), and read the *arr's own log.",
   instance_invalid_response:
     "The address may lead to something other than the *arr, such as a proxy's page. Open it in a browser to see.",
-  unsupported_version: "Update the *arr, then test again.",
+  unsupported_version:
+    "Check that the address is that app's and that the right kind is chosen, or update the *arr. Then test again.",
 };
 
 export const connectionFix = (code: string | null | undefined) =>
@@ -378,7 +386,10 @@ export function label(map: Record<string, string>, key: string | null | undefine
   return map[key] ?? key.replace(/_/g, " ");
 }
 
-/** "Series S01E02 · Episode title" for episodes, "Title (2020)" for movies. */
+/**
+ * "Series S01E02 · Episode title" for episodes, "Title (2020)" for movies. An album or a book has
+ * neither season nor number ("Artist · Album"), a scene only its year ("Site 2021 · Scene").
+ */
 export function itemTitle(item: {
   media: string;
   title: string;
@@ -388,10 +399,13 @@ export function itemTitle(item: {
   episode_title?: string | null;
 }): string {
   if (item.media === "episode") {
-    const se = `S${pad(item.season)}E${pad(item.episode)}`;
-    return item.episode_title
-      ? `${item.title} ${se} · ${item.episode_title}`
-      : `${item.title} ${se}`;
+    const numbered = item.episode != null || !item.episode_title;
+    const place = numbered
+      ? ` S${pad(item.season)}E${pad(item.episode)}`
+      : item.season != null
+        ? ` ${item.season}`
+        : "";
+    return item.title + place + (item.episode_title ? ` · ${item.episode_title}` : "");
   }
   return item.year ? `${item.title} (${item.year})` : item.title;
 }

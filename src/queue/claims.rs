@@ -91,10 +91,12 @@ pub fn claim(kind: ArrKind, g: &Group, file: &ManualImportFile, arr_block: Optio
     if file_name.is_empty() {
         return None;
     }
-    let parsed = quality::parse(&release_title, kind);
-    let (item_kind, arr_item_id) = match kind {
-        ArrKind::Radarr => ("movie", file.movie.as_ref().map(|m| m.id).or(rec.movie_id)),
-        ArrKind::Sonarr => ("episode", file.episodes.first().map(|e| e.id).or(rec.episode_id)),
+    let reads = kind.main()?;
+    let parsed = quality::parse(&release_title, reads);
+    let (item_kind, arr_item_id) = if kind.movies() {
+        ("movie", file.movie.as_ref().map(|m| m.id).or(rec.movie_id))
+    } else {
+        ("episode", file.episodes.first().map(|e| e.id).or(rec.episode_id))
     };
     Some(NewClaim {
         download_id,
@@ -104,7 +106,7 @@ pub fn claim(kind: ArrKind, g: &Group, file: &ManualImportFile, arr_block: Optio
         release_group: clean(file.release_group.as_deref()).or_else(|| clean(parsed.group.as_deref())),
         item_kind,
         arr_item_id: arr_item_id.filter(|id| *id > 0),
-        parsed_quality: parsed.quality.map(|q| q.name(kind)),
+        parsed_quality: parsed.quality.map(|q| q.name(reads)),
         verdict: verdict(&claimed, &file_quality),
         claimed,
         file: file_quality,

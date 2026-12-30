@@ -15,7 +15,7 @@
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use crate::arr::ArrKind;
+use crate::arr::MainKind;
 use crate::filter::{language, title as arr_title};
 
 /// Titles longer than this (bytes) are not read.
@@ -450,7 +450,7 @@ fn without_tail(title: &str) -> &str {
 
 /// The group the *arr read: "" for none, `None` where that is not sure. Where their versions differ
 /// it is over a language at the end (`-GRP-GER`), which only the newer ones know for one.
-fn arr_group(title: &str, kind: ArrKind) -> Option<String> {
+fn arr_group(title: &str, kind: MainKind) -> Option<String> {
     let mut read = arr_title::groups(title, kind)?;
     if read.len() > 1 {
         read.retain(|g| !language::names_one(kind, g));
@@ -459,7 +459,7 @@ fn arr_group(title: &str, kind: ArrKind) -> Option<String> {
 }
 
 /// The group as the *arr reads it, or by its place in the name where that is not sure.
-fn group_of(title: &str, ws: &[Word<'_>], marked: &[bool], kind: ArrKind) -> Option<String> {
+fn group_of(title: &str, ws: &[Word<'_>], marked: &[bool], kind: MainKind) -> Option<String> {
     // A name without a release marker is a bare title: its last word is no group.
     if marked.contains(&true)
         && let Some(read) = arr_group(title, kind)
@@ -504,7 +504,7 @@ fn group_by_place(title: &str, ws: &[Word<'_>], marked: &[bool]) -> Option<Strin
 /// The languages the *arr reads in the release's part of the name, under the names used here.
 /// `text` starts at the first release marker, so a word of the title is no language, and `group` is
 /// not one either (`-ES`).
-fn arr_languages(text: &str, group: Option<&str>, kind: ArrKind) -> Vec<String> {
+fn arr_languages(text: &str, group: Option<&str>, kind: MainKind) -> Vec<String> {
     let without = group.and_then(|g| text.rsplit_once(g)).map(|(front, rest)| format!("{front}{rest}"));
     let read = language::parse(kind, without.as_deref().unwrap_or(text));
     let names = read.into_iter().filter(|l| ![language::UNKNOWN, language::ORIGINAL].contains(l));
@@ -631,7 +631,7 @@ pub fn parse(title: &str) -> ParsedRelease {
         set(&mut marked, i, 1);
     }
 
-    let kind = if f.season.or(f.episode).is_some() { ArrKind::Sonarr } else { ArrKind::Radarr };
+    let kind = if f.season.or(f.episode).is_some() { MainKind::Sonarr } else { MainKind::Radarr };
     out.group = group_of(title, &ws, &marked, kind);
 
     // Languages and flags count after the first release marker; before one they could be the title.
@@ -1721,7 +1721,7 @@ mod tests {
     fn it_agrees_with_the_arr_quality_parser_where_that_reads_a_quality() {
         let mut compared = 0;
         for e in table() {
-            let Some(q) = quality::parse(e.t, ArrKind::Radarr).quality else { continue };
+            let Some(q) = quality::parse(e.t, MainKind::Radarr).quality else { continue };
             let mine = parse(e.t);
             compared += 1;
             // At 480p the *arr also files the names whose resolution it does not know (`720p50`, a lone `4K`).

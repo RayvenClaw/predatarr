@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
 
-use super::instances::{audit, load, url_error, validate_key};
+use super::instances::{audit, load, only_main_apps, url_error, validate_key};
 use super::valid_id;
 use crate::arr::validate_base_url;
 use crate::bazarr::client::BazarrClient;
@@ -120,6 +120,7 @@ pub async fn put_bazarr(
     ApiJson(req): ApiJson<BazarrPut>,
 ) -> Result<Json<BazarrOut>, ApiError> {
     let inst = load(&st, id).await?;
+    only_main_apps(&inst)?;
     let url = validate_base_url(&req.base_url, req.allow_http).map_err(url_error)?;
     let existing = bdb::get(&st.db, inst.id).await?;
     let now = crate::now();

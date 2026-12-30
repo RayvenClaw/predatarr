@@ -1032,14 +1032,15 @@ pub struct GroupHunt {
 pub struct GroupHuntResult {
     /// Episodes that need a fix and are not ignored or being searched: the ones the hunt covers.
     pub items: u64,
-    /// Season searches the hunt sends, which is also the search units it costs.
+    /// Season searches (for an artist or author: album or book searches) the hunt sends, which is also the search units it costs.
     pub searches: u64,
     /// Episodes queued (0 for a dry run).
     pub queued: u64,
 }
 
 /// Hunt a whole season, or every season, of a series with season searches: one search unit per
-/// season, however many of its episodes need a fix. Sonarr only.
+/// season, however many of its episodes need a fix. For an artist or author, every album or book
+/// that needs a fix is searched, one search unit each; a movie has no group.
 #[utoipa::path(
     post, path = "/api/v1/items/group-hunt", tag = "items", request_body = GroupHunt,
     responses((status = 200, body = GroupHuntResult), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
@@ -1053,19 +1054,21 @@ pub async fn group_hunt(
         return Err(ApiError::invalid("The series or season is out of range."));
     }
     let inst = db::get_instance(&st.db, valid_id(req.instance_id)?).await?.ok_or(ApiError::NOT_FOUND)?;
-    if inst.kind != "sonarr" {
-        return Err(ApiError::invalid("Only a Sonarr series has seasons."));
+    let kind = crate::arr::ArrKind::parse(&inst.kind).ok_or(ApiError::INTERNAL)?;
+    if kind.movies() || (kind.works() && req.season.is_some()) {
+        return Err(ApiError::invalid("Only a Sonarr series or a Whisparr 2 site has seasons."));
     }
     let now = crate::now();
     let found = hunts::group_items(&st.db, inst.id, req.series_arr_id, req.season, now).await?;
     let ids: Vec<i64> = found.iter().map(|(id, _)| *id).collect();
     let seasons: std::collections::BTreeSet<i64> = found.iter().map(|(_, s)| *s).filter(|s| *s >= 0).collect();
     let items = ids.len() as u64;
-    let searches = seasons.len() as u64;
+    // An album or a book has a search of its own.
+    let searches = if kind.works() { items } else { seasons.len() as u64 };
     if req.dry_run || ids.is_empty() {
         return Ok(Json(GroupHuntResult { items, searches, queued: 0 }));
     }
-    let queued = hunts::queue_items_scoped(&st.db, &ids, now, Some("season")).await?;
+    let queued = hunts::queue_items_scoped(&st.db, &ids, now, (!kind.works()).then_some("season")).await?;
     crate::db::auth::audit(
         &st.db,
         now,

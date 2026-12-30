@@ -36,6 +36,7 @@ import { FormatsCard } from "./FormatsCard";
 import { useLibrary, useLibraryFacets } from "./queries";
 import s from "./Library.module.css";
 import { fingerprint, LIBRARY_SCROLL_KEY } from "../../lib/traces";
+import { appOf, capital, isMovies, wordsOf } from "../../lib/apps";
 
 /** Narrowest a card gets; the grid fits as many columns as the width allows. */
 const CARD_MIN = 150;
@@ -74,11 +75,9 @@ function Cover({ entry }: { entry: LibraryEntry }) {
 }
 
 /** One title of the grid. Hand-memoized: the virtualized grid is outside the React Compiler. */
-const Card = memo(function Card({ entry }: { entry: LibraryEntry }) {
+const Card = memo(function Card({ entry, title }: { entry: LibraryEntry; title: string }) {
   const p = progress(entry);
-  const meta = [entry.year, entry.media === "movie" ? "Movie" : "Series", entry.instance_name]
-    .filter(Boolean)
-    .join(" · ");
+  const meta = [entry.year, capital(title), entry.instance_name].filter(Boolean).join(" · ");
   return (
     <Link
       to={`/library/${entry.id}`}
@@ -127,11 +126,13 @@ function useColumns(ref: React.RefObject<HTMLElement | null>) {
 
 function Grid({
   items,
+  titleOf,
   hasMore,
   loadMore,
   restoreKey,
 }: {
   items: LibraryEntry[];
+  titleOf: (e: LibraryEntry) => string;
   hasMore: boolean;
   loadMore: () => void;
   restoreKey: string;
@@ -187,7 +188,7 @@ function Grid({
         >
           {items.slice(row.index * columns, row.index * columns + columns).map((e) => (
             <div role="listitem" key={e.id}>
-              <Card entry={e} />
+              <Card entry={e} title={titleOf(e)} />
             </div>
           ))}
         </div>
@@ -234,6 +235,13 @@ export function LibraryPage() {
   const f = readFilters(params);
   const instances = useInstances();
   const facets = useLibraryFacets();
+  const titleOf = (e: LibraryEntry) => {
+    const kind = instances.data?.find((i) => i.id === e.instance_id)?.kind;
+    return appOf(kind ?? (e.media === "movie" ? "radarr" : "sonarr")).title;
+  };
+  const holders =
+    wordsOf(instances.data?.map((i) => i.kind).filter((k) => !isMovies(k)) ?? [], "titles") ||
+    "series";
   const list = useLibrary(f);
   // A sync between two pages can shift a title into the next one; show it once (two cards with
   // one key would also share a virtual row).
@@ -313,8 +321,8 @@ export function LibraryPage() {
         title="Library"
         description={
           fc
-            ? `${plural(fc.movies, "movie")} and ${formatCount(fc.series)} series across ${plural(fc.instances.length, "instance")}, as Radarr and Sonarr last reported them.`
-            : "Every movie and series of your Radarr and Sonarr instances."
+            ? `${plural(fc.movies, "movie")} and ${formatCount(fc.series)} ${holders} across ${plural(fc.instances.length, "instance")}, as last reported.`
+            : "Everything in the libraries of your instances."
         }
       />
       <FormatsCard />
@@ -349,7 +357,7 @@ export function LibraryPage() {
               options={[
                 ["", "Any type"],
                 ["movie", `Movies${fc ? ` (${formatCount(fc.movies)})` : ""}`],
-                ["series", `Series${fc ? ` (${formatCount(fc.series)})` : ""}`],
+                ["series", `${capital(holders)}${fc ? ` (${formatCount(fc.series)})` : ""}`],
               ]}
             />
             {instanceOptions.length > 2 && (
@@ -430,16 +438,17 @@ export function LibraryPage() {
               </Link>
             }
           >
-            Connect a Radarr or Sonarr to see its library.
+            Connect Radarr, Sonarr or another app to see its library.
           </EmptyState>
         ) : (
           <EmptyState title="The library is empty">
-            It fills on the next sync of a Radarr or Sonarr instance.
+            It fills on the next sync of an instance.
           </EmptyState>
         )
       ) : (
         <Grid
           items={items}
+          titleOf={titleOf}
           hasMore={list.hasNextPage && !list.isFetchNextPageError}
           loadMore={loadNext}
           restoreKey={restoreKey}

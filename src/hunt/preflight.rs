@@ -205,7 +205,7 @@ impl Preflight {
     /// Sonarr subtitles come from folder listings, so its extra-file import
     /// setting doesn't matter; only Radarr reads imported extra files.
     pub fn for_kind(mut self, kind: &str) -> Self {
-        if kind == "sonarr" {
+        if crate::arr::ArrKind::parse(kind).is_some_and(|k| !k.movies()) {
             self.extras_ok = true;
         }
         self

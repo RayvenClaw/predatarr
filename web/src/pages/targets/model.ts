@@ -215,8 +215,9 @@ export function validate(m: TargetModel): Problems {
   else if (/\p{Cc}/u.test(name)) p.name = "Use no tabs or line breaks.";
   if (m.minCfScore.trim() && cfScore(m.minCfScore) === null)
     p.cfScore = `A whole number from -${MAX_CF_SCORE} to ${MAX_CF_SCORE}.`;
-  if (m.alternatives.length < 1 || m.alternatives.length > MAX_ALTERNATIVES) {
-    p.form = `A target needs 1–${MAX_ALTERNATIVES} alternatives.`;
+  // None at all: every language passes.
+  if (m.alternatives.length > MAX_ALTERNATIVES) {
+    p.form = `A target takes at most ${MAX_ALTERNATIVES} alternatives.`;
   }
   p.alts = m.alternatives.map((a): AltProblem | undefined => {
     if (!a.audio.enabled && !a.subtitles.enabled)

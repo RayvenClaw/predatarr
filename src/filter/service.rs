@@ -19,7 +19,7 @@ use super::judge::{self, FileFacts, Rule, Subject, Verdict};
 use super::language::{self, Lang, MediaFacts};
 use super::limits::{Bounds, Length, Limits, Named, Runtimes, SizeDoubt, SizeRange, WordsAnswer};
 use super::quality;
-use crate::arr::ArrKind;
+use crate::arr::MainKind;
 use crate::arr::models::{ArrIndexer, ArrLimits, CustomFormat, QualityProfile};
 use crate::db::library as lib_db;
 use crate::indexers::params::{Kind, Query};
@@ -175,7 +175,7 @@ pub struct Feed<'a> {
 /// What one instance filters with.
 #[derive(Clone)]
 pub struct Inst {
-    pub kind: ArrKind,
+    pub kind: MainKind,
     /// The *arr's version at its last sync.
     version: Option<super::Version>,
     pub mode: FilterMode,
@@ -387,7 +387,7 @@ fn proxied(base_url: &str, instance_id: i64) -> Option<Proxied> {
 
 /// The multi-language setting of each of the instance's proxied *arr entries. `None` (unknown)
 /// for a target with two entries that disagree, or with a language id predatarr does not know.
-fn multi_languages(kind: ArrKind, instance_id: i64, indexers_json: &str) -> HashMap<Proxied, Option<Vec<Lang>>> {
+fn multi_languages(kind: MainKind, instance_id: i64, indexers_json: &str) -> HashMap<Proxied, Option<Vec<Lang>>> {
     let list: Vec<ArrIndexer> = serde_json::from_str(indexers_json).unwrap_or_default();
     let mut out: HashMap<Proxied, Option<Vec<Lang>>> = HashMap::new();
     for e in list {
@@ -423,7 +423,7 @@ fn facts(file_json: Option<&str>, prefers_revisions: Option<bool>) -> Option<Fil
 
 impl Inst {
     fn build(
-        kind: ArrKind,
+        kind: MainKind,
         s: &InstanceSettings,
         profiles: Vec<QualityProfile>,
         custom_formats: Vec<CustomFormat>,
@@ -507,7 +507,7 @@ impl Inst {
         for it in items {
             let runtime = it.runtime.and_then(|m| u32::try_from(m).ok());
             match (kind, it.kind.as_str()) {
-                (ArrKind::Radarr, "movie") => {
+                (MainKind::Radarr, "movie") => {
                     self.movie_at.insert(it.arr_id, self.movies.len());
                     let media = media_facts(&it);
                     self.movies.push(Movie {
@@ -518,7 +518,7 @@ impl Inst {
                         tags: tags(&it),
                     });
                 }
-                (ArrKind::Sonarr, "episode") => {
+                (MainKind::Sonarr, "episode") => {
                     let Some(series) = it.series_arr_id else { continue };
                     let at = *self.series_at.entry(series).or_insert_with(|| {
                         self.series.push(Series {
@@ -617,7 +617,7 @@ impl Inst {
 
     /// The episodes whose minutes the size of `release` is measured by.
     fn sized(&self, item: Option<Item<'_>>, release: &Release<'_>) -> Option<super::facts::Episodes> {
-        let wanted = self.kind == ArrKind::Sonarr
+        let wanted = self.kind == MainKind::Sonarr
             && item.is_some()
             && self.limits.sized()
             && !super::limits::names_a_special(release.title);
@@ -725,8 +725,8 @@ impl Inst {
             Needs { languages: true, ..Needs::default() },
         );
         let named = match self.kind {
-            ArrKind::Radarr => None,
-            ArrKind::Sonarr => super::facts::episodes_since(title, self.version),
+            MainKind::Radarr => None,
+            MainKind::Sonarr => super::facts::episodes_since(title, self.version),
         };
         let season = named.as_ref().and_then(|e| e.named_season()).map(i64::from);
         // Beside a season Sonarr leaves in the name stands an absolute number.
@@ -763,11 +763,11 @@ impl Inst {
         let (title, size) = release;
         let &at = self.by_media.get(&media_id)?;
         let (profile, file, item) = match self.kind {
-            ArrKind::Radarr => {
+            MainKind::Radarr => {
                 let m = self.movies.get(at)?;
                 (m.profile?, m.file.as_ref(), Item::from(m))
             }
-            ArrKind::Sonarr => {
+            MainKind::Sonarr => {
                 let s = self.series.get(at)?;
                 (s.profile?, None, Item::from(s))
             }
@@ -786,8 +786,8 @@ impl Inst {
 
     fn own_seasons(&self, media_id: i64, season: i64, episodes: &[u32]) -> BTreeMap<u32, bool> {
         let series = match self.kind {
-            ArrKind::Radarr => None,
-            ArrKind::Sonarr => self.by_media.get(&media_id).and_then(|&at| self.series.get(at)),
+            MainKind::Radarr => None,
+            MainKind::Sonarr => self.by_media.get(&media_id).and_then(|&at| self.series.get(at)),
         };
         series.zip(u32::try_from(season).ok()).map(|(s, n)| s.seasons(n, episodes)).unwrap_or_default()
     }
@@ -816,8 +816,8 @@ impl Inst {
     fn item_by_media(&self, media_id: i64) -> Option<Item<'_>> {
         let &at = self.by_media.get(&media_id)?;
         Some(match self.kind {
-            ArrKind::Radarr => Item::from(&self.movies[at]),
-            ArrKind::Sonarr => Item::from(&self.series[at]),
+            MainKind::Radarr => Item::from(&self.movies[at]),
+            MainKind::Sonarr => Item::from(&self.series[at]),
         })
     }
 
@@ -836,12 +836,12 @@ impl Inst {
                 .all(|id| id == 0 || ids.get(&id) == Some(&at))
         };
         let (profile, file, same) = match self.kind {
-            ArrKind::Radarr => {
+            MainKind::Radarr => {
                 let movie = self.movies.get(at)?;
                 let same = agrees(&["tmdbid", "tmdb"], &self.by_tmdb) && agrees(&["imdbid", "imdb"], &self.by_imdb);
                 (movie.profile?, movie.file.as_ref().filter(|_| self.upgrades), same)
             }
-            ArrKind::Sonarr => (self.series.get(at)?.profile?, None, agrees(&["tvdbid"], &self.by_tvdb)),
+            MainKind::Sonarr => (self.series.get(at)?.profile?, None, agrees(&["tvdbid"], &self.by_tvdb)),
         };
         if !same {
             return None;
@@ -868,7 +868,7 @@ impl Inst {
             |file: Option<&FileFacts>| if file.is_some() { Scope::ItemWithFile } else { Scope::ItemWithoutFile };
         let unknown = if text { Scope::TextSearch } else { Scope::IdNotInLibrary };
         match self.kind {
-            ArrKind::Radarr => {
+            MainKind::Radarr => {
                 let at = num(&q.tmdbid)
                     .and_then(|t| self.by_tmdb.get(&t))
                     .or_else(|| num(&q.imdbid).and_then(|i| self.by_imdb.get(&i)))
@@ -878,7 +878,7 @@ impl Inst {
                 let file = movie.file.as_ref().filter(|_| self.upgrades);
                 (Subject { kind: self.kind, profiles, file }, Some(Item::from(movie)), with_file(file))
             }
-            ArrKind::Sonarr => {
+            MainKind::Sonarr => {
                 let at = num(&q.tvdbid).and_then(|t| self.by_tvdb.get(&t)).or(named);
                 let Some(series) = at.and_then(|&i| self.series.get(i)) else { return whole(unknown) };
                 let Some(profiles) = one(series.profile) else { return whole(Scope::ItemWithoutProfile) };
@@ -963,7 +963,7 @@ impl Filter {
     /// What `row` filters with, read from scratch; none when its filter is off.
     async fn build_one(&self, row: lib_db::InstanceRow) -> Result<Option<Inst>, sqlx::Error> {
         let s = InstanceSettings::from_db(&row.settings_json);
-        let Some(kind) = ArrKind::parse(&row.kind) else { return Ok(None) };
+        let Some(kind) = MainKind::parse(&row.kind) else { return Ok(None) };
         if !row.enabled || s.filter_mode == FilterMode::Off {
             return Ok(None);
         }
@@ -1439,7 +1439,7 @@ mod tests {
             .collect();
         let s = InstanceSettings { filter_mode: FilterMode::On, ..InstanceSettings::default() };
         let build = |items, media| {
-            Inst::build(ArrKind::Sonarr, &s, profiles.clone(), Vec::new(), items, media, Setup::default())
+            Inst::build(MainKind::Sonarr, &s, profiles.clone(), Vec::new(), items, media, Setup::default())
         };
         let old = build(
             vec![episode(10, 1, 1), episode(10, 2, 1), episode(11, 1, 2)],
@@ -1477,7 +1477,7 @@ mod tests {
             .collect();
         let s = InstanceSettings { filter_mode: FilterMode::On, ..InstanceSettings::default() };
         let inst = Inst::build(
-            ArrKind::Sonarr,
+            MainKind::Sonarr,
             &s,
             profiles,
             Vec::new(),
@@ -1527,7 +1527,7 @@ mod tests {
             numbered(8, (4, 1), Some("[[-1,1]]")),
         ];
         let inst =
-            Inst::build(ArrKind::Sonarr, &s, Vec::new(), Vec::new(), items, vec![series_media(10)], Setup::default());
+            Inst::build(MainKind::Sonarr, &s, Vec::new(), Vec::new(), items, vec![series_media(10)], Setup::default());
         let found = |season, ep| inst.series[0].searched((season, ep));
         assert_eq!(found(1, 1), Some((1, 1)));
         assert_eq!(found(2, 1), Some((1, 3)), "not TVDB's 2x1");
@@ -1555,7 +1555,7 @@ mod tests {
         with_file.file_json = Some(serde_json::to_string(&file).unwrap());
         // Series 11's profile is not among the instance's.
         let inst = Inst::build(
-            ArrKind::Sonarr,
+            MainKind::Sonarr,
             &s,
             vec![profile],
             Vec::new(),
@@ -1599,7 +1599,7 @@ mod tests {
             { "base_url": "https://p:9797/torznab/7/usenet", "multi_languages": [4] },
         ])
         .to_string();
-        let m = multi_languages(ArrKind::Sonarr, 7, &json);
+        let m = multi_languages(MainKind::Sonarr, 7, &json);
         assert_eq!(m.get(&Indexer(1)), Some(&Some(vec!["German", "French"])));
         assert_eq!(m.get(&Indexer(2)), Some(&Some(vec![])));
         assert_eq!(m.get(&Indexer(3)), Some(&None));

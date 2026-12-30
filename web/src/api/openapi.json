@@ -7044,7 +7044,7 @@
         "tags": [
           "items"
         ],
-        "summary": "Hunt a whole season, or every season, of a series with season searches: one search unit per\nseason, however many of its episodes need a fix. Sonarr only.",
+        "summary": "Hunt a whole season, or every season, of a series with season searches: one search unit per\nseason, however many of its episodes need a fix. Sonarr and Whisparr 2 only.",
         "operationId": "group_hunt",
         "requestBody": {
           "content": {
@@ -17103,7 +17103,12 @@
         "type": "string",
         "enum": [
           "radarr",
-          "sonarr"
+          "sonarr",
+          "lidarr",
+          "readarr",
+          "chaptarr",
+          "whisparr",
+          "whisparr_v3"
         ]
       },
       "ArrRequestOut": {
@@ -32244,7 +32249,7 @@
         "properties": {
           "source": {
             "type": "string",
-            "description": "`imdb`, `tmdb`, `metacritic`, `rottenTomatoes`, `trakt`, or `sonarr`."
+            "description": "`imdb`, `tmdb`, `metacritic`, `rottenTomatoes`, `trakt`, or the app that names no source:\n`sonarr`, `lidarr`, `readarr`, `chaptarr`."
           },
           "value": {
             "type": "number",

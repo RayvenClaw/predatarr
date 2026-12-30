@@ -119,8 +119,10 @@ async fn load_ctx(deps: &Deps, instance_id: i64) -> Result<Ctx, SyncError> {
 
 pub(crate) async fn fetch_queue(client: &ArrClient) -> Result<Vec<QueueRecord>, ArrError> {
     let unknown = match client.kind {
-        ArrKind::Radarr => "includeUnknownMovieItems",
-        ArrKind::Sonarr => "includeUnknownSeriesItems",
+        ArrKind::Radarr | ArrKind::WhisparrV3 => "includeUnknownMovieItems",
+        ArrKind::Sonarr | ArrKind::Whisparr => "includeUnknownSeriesItems",
+        ArrKind::Lidarr => "includeUnknownArtistItems",
+        ArrKind::Readarr | ArrKind::Chaptarr => "includeUnknownAuthorItems",
     };
     // One page holding the whole queue: one snapshot. Read 200 at a time, the queue changed between
     // the pages (downloads finish and start all the time) and entries moved across the boundary:
@@ -383,11 +385,14 @@ fn combine(verdicts: Vec<Verdict>) -> Verdict {
 /// itself named: the file must match the queue entries, never just a parse.
 fn identity(kind: ArrKind, f: &ManualImportFile, g: &Group) -> Option<(&'static str, Vec<i64>, Option<i64>)> {
     match kind {
-        ArrKind::Radarr => {
+        // A listed album or book is many files; the app sorts them in itself, and what it cannot is
+        // left to a person there.
+        ArrKind::Lidarr | ArrKind::Readarr | ArrKind::Chaptarr => None,
+        ArrKind::Radarr | ArrKind::WhisparrV3 => {
             let id = f.movie.as_ref()?.id;
             (id > 0 && g.records.iter().any(|r| r.movie_id == Some(id))).then(|| ("movie", vec![id], None))
         }
-        ArrKind::Sonarr => {
+        ArrKind::Sonarr | ArrKind::Whisparr => {
             let series = f.series.as_ref()?.id;
             let grabbed: HashSet<i64> = g.records.iter().filter_map(|r| r.episode_id).collect();
             let episodes: Vec<i64> = f.episodes.iter().map(|e| e.id).collect();
@@ -628,11 +633,7 @@ enum Precheck {
 async fn precheck(deps: &Deps, inst: &InstanceRow, ctx: &Ctx, kind: ArrKind, g: &Group) -> Result<Precheck, SyncError> {
     let mut lines = Vec::new();
     for rec in &g.records {
-        let (item_kind, arr_id) = match kind {
-            ArrKind::Radarr => ("movie", rec.movie_id),
-            ArrKind::Sonarr => ("episode", rec.episode_id),
-        };
-        let Some(arr_id) = arr_id.filter(|id| *id > 0) else { return Ok(Precheck::Unknown) };
+        let Some((item_kind, arr_id)) = rec.item(kind) else { return Ok(Precheck::Unknown) };
         let Some(mut evidence) = rec.evidence() else { return Ok(Precheck::Unknown) };
         let labelled = rec.title.as_deref().is_some_and(|t| names_languages(kind, t, evidence.release_langs.len()));
         if !labelled {
@@ -1275,7 +1276,8 @@ fn names_languages(kind: ArrKind, title: &str, listed: usize) -> bool {
     if language::has_multi(title) {
         return listed > 1;
     }
-    language::title_names_language(kind, title) == Some(true)
+    // Music and books are not judged by their language.
+    kind.works() || language::title_names_language(kind.reads_like(), title) == Some(true)
 }
 
 /// Is the *arr's "not an upgrade" for this download to be acted on as it stands?
@@ -1532,16 +1534,13 @@ fn import_body(kind: ArrKind, plan: &[&FileEval], download: &str) -> Value {
             if let Some(flags) = &f.file.indexer_flags {
                 obj.insert("indexerFlags".into(), flags.clone());
             }
-            match kind {
-                ArrKind::Radarr => {
-                    obj.insert("movieId".into(), json!(f.items[0].arr_id));
-                }
-                ArrKind::Sonarr => {
-                    obj.insert("seriesId".into(), json!(f.series_arr_id));
-                    obj.insert("episodeIds".into(), json!(f.items.iter().map(|i| i.arr_id).collect::<Vec<_>>()));
-                    if let Some(t) = &f.file.release_type {
-                        obj.insert("releaseType".into(), t.clone());
-                    }
+            if kind.movies() {
+                obj.insert("movieId".into(), json!(f.items[0].arr_id));
+            } else {
+                obj.insert("seriesId".into(), json!(f.series_arr_id));
+                obj.insert("episodeIds".into(), json!(f.items.iter().map(|i| i.arr_id).collect::<Vec<_>>()));
+                if let Some(t) = &f.file.release_type {
+                    obj.insert("releaseType".into(), t.clone());
                 }
             }
             v
@@ -1572,9 +1571,10 @@ fn touched(kind: ArrKind, eval: &ImportEval) -> (HashSet<i64>, HashSet<i64>) {
     let mut movies = HashSet::new();
     let mut series = HashSet::new();
     for f in eval.plan() {
-        match kind {
-            ArrKind::Radarr => movies.extend(f.items.iter().map(|i| i.arr_id)),
-            ArrKind::Sonarr => series.extend(f.series_arr_id),
+        if kind.movies() {
+            movies.extend(f.items.iter().map(|i| i.arr_id));
+        } else {
+            series.extend(f.series_arr_id);
         }
     }
     (movies, series)

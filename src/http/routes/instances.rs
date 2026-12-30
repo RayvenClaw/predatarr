@@ -25,7 +25,7 @@ use crate::hunt::sync::{Meta, SyncReport, check_status};
 use crate::hunt::{Control, Event, Resolver, RunState, SeriesType};
 use crate::lang::Lang;
 use crate::secrets::SecretString;
-use crate::settings::{InstanceSettings, SubtitleFix};
+use crate::settings::{ArrWriteMode, FilterMode, InstanceSettings, SubtitleFix};
 
 const NAME_MAX: usize = 64;
 const KEY_MAX: usize = 128;
@@ -346,6 +346,7 @@ pub async fn create_instance(
         Some(patch) => InstanceSettings::default().patched(patch).map_err(ApiError::invalid)?,
         None => InstanceSettings::default(),
     };
+    settings_fit(req.kind, &settings)?;
     require_bazarr(&st.db, None, &settings).await?;
     let settings_json = serde_json::to_string(&settings).map_err(ApiError::internal)?;
     let new = NewInstance {
@@ -449,6 +450,7 @@ pub async fn update_instance(
         let prev = InstanceSettings::from_db(&row.settings_json);
         let next = prev.patched(patch).map_err(ApiError::invalid)?;
         policy_changed = (prev.monitored_only, prev.skip_unreleased) != (next.monitored_only, next.skip_unreleased);
+        settings_fit(ArrKind::parse(&row.kind).ok_or(ApiError::INTERNAL)?, &next)?;
         require_bazarr(&mut *tx, Some(row.id), &next).await?;
         row.settings_json = serde_json::to_string(&next).map_err(ApiError::internal)?;
         changed.push("settings");
@@ -882,6 +884,34 @@ pub(crate) async fn audit(
 }
 
 /// Choosing Bazarr for subtitles needs the instance's Bazarr connection.
+/// Bazarr, language formats and delay profiles are for Radarr and Sonarr
+/// (docs/specs/more-apps.md §6).
+pub(super) fn only_main_apps(inst: &InstanceRow) -> Result<(), ApiError> {
+    match ArrKind::parse(&inst.kind).and_then(ArrKind::main) {
+        Some(_) => Ok(()),
+        None => Err(ApiError::new(StatusCode::CONFLICT, "not_applicable", "This is for Radarr and Sonarr only.")),
+    }
+}
+
+/// Settings that do nothing for an app other than Radarr and Sonarr stay off there, so nobody
+/// waits for what never comes.
+fn settings_fit(kind: ArrKind, s: &InstanceSettings) -> Result<(), ApiError> {
+    let on = s.titles_enabled
+        || s.filter_mode != FilterMode::Off
+        || s.refuse_no_upgrade_grabs
+        || s.check_grab_audio
+        || s.formats_mode != ArrWriteMode::Off
+        || s.delay_mode != ArrWriteMode::Off
+        || s.subtitle_fix == SubtitleFix::Bazarr;
+    if on && kind.main().is_none() {
+        return Err(ApiError::invalid(
+            "Language titles, the release filter, checks before a grab, language formats, delay profiles and Bazarr work \
+             with Radarr and Sonarr only.",
+        ));
+    }
+    Ok(())
+}
+
 async fn require_bazarr(
     db: impl sqlx::SqliteExecutor<'_>,
     instance_id: Option<i64>,

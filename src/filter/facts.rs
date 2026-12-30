@@ -13,7 +13,7 @@ use fancy_regex::Regex;
 
 use super::language::{self, Lang, MediaFacts};
 use super::{Version, title};
-use crate::arr::ArrKind;
+use crate::arr::MainKind;
 
 /// The facts of one release. Part of the custom-format memo key.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -88,7 +88,7 @@ impl EpisodeTitles {
         }
         let any = self.any.get_or_init(|| {
             let mut naming: Vec<String> =
-                self.titles.values().filter(|t| language::names_one(ArrKind::Sonarr, t)).cloned().collect();
+                self.titles.values().filter(|t| language::names_one(MainKind::Sonarr, t)).cloned().collect();
             naming.sort_unstable();
             naming.dedup();
             AnyEpisode { count: self.titles.keys().filter(|(s, _)| *s > 0).count(), naming_a_language: naming }
@@ -101,7 +101,7 @@ impl EpisodeTitles {
 
 /// Where the facts come from.
 pub struct Source<'a> {
-    pub kind: ArrKind,
+    pub kind: MainKind,
     pub version: Option<Version>,
     /// The title the *arr receives (after a rename).
     pub title: &'a str,
@@ -140,7 +140,7 @@ pub fn episode_titles(s: &Source<'_>, episodes: Option<&Episodes>) -> Option<Vec
 
 /// The facts `needs` asks for.
 pub fn gather(s: &Source<'_>, needs: Needs) -> Facts {
-    let wants_episodes = s.kind == ArrKind::Sonarr && (needs.release_type || needs.languages);
+    let wants_episodes = s.kind == MainKind::Sonarr && (needs.release_type || needs.languages);
     let episodes = wants_episodes.then(|| episodes_since(s.title, s.version)).flatten();
     let langs = needs.languages.then(|| languages(s, episodes.as_ref()));
     Facts {
@@ -149,8 +149,8 @@ pub fn gather(s: &Source<'_>, needs: Needs) -> Facts {
         original: s.media.and_then(|m| m.original),
         flags: Some(flags(s.kind, s.torrent, s.attrs)),
         release_type: episodes.as_ref().filter(|_| needs.release_type).map(Episodes::release_type),
-        edition: (needs.edition && s.kind == ArrKind::Radarr).then(|| edition(s.title, s.version)).flatten(),
-        year: (needs.year && s.kind == ArrKind::Radarr).then(|| year(s.title, s.media)).flatten(),
+        edition: (needs.edition && s.kind == MainKind::Radarr).then(|| edition(s.title, s.version)).flatten(),
+        year: (needs.year && s.kind == MainKind::Radarr).then(|| year(s.title, s.media)).flatten(),
     }
 }
 
@@ -174,7 +174,7 @@ fn languages(s: &Source<'_>, episodes: Option<&Episodes>) -> Result<Vec<Lang>, l
 
 /// `TorznabRssParser.GetFlags` on the attributes the proxy passes on. Newznab feeds give the *arr
 /// no flags (spec §13 P8).
-pub fn flags(kind: ArrKind, torrent: bool, attrs: &[(String, String)]) -> u32 {
+pub fn flags(kind: MainKind, torrent: bool, attrs: &[(String, String)]) -> u32 {
     if !torrent {
         return 0;
     }
@@ -183,8 +183,8 @@ pub fn flags(kind: ArrKind, torrent: bool, attrs: &[(String, String)]) -> u32 {
     let tag = |t: &str| attrs.iter().any(|(k, v)| k.eq_ignore_ascii_case("tag") && v.eq_ignore_ascii_case(t));
     // (freeleech, halfleech, double upload, internal, scene, freeleech75, freeleech25)
     let bits: [u32; 7] = match kind {
-        ArrKind::Radarr => [1, 2, 4, 32, 128, 256, 512],
-        ArrKind::Sonarr => [1, 2, 4, 8, 16, 32, 64],
+        MainKind::Radarr => [1, 2, 4, 32, 128, 256, 512],
+        MainKind::Sonarr => [1, 2, 4, 8, 16, 32, 64],
     };
     let (down, up) = (factor("downloadvolumefactor"), factor("uploadvolumefactor"));
     let mut f = 0;
@@ -325,7 +325,7 @@ pub fn episodes(title: &str) -> Option<Episodes> {
 
 /// [`episodes`] as `version` of Sonarr and every later one read them.
 pub fn episodes_since(title: &str, version: Option<Version>) -> Option<Episodes> {
-    let title = title::without_website(title::without_extension(title, ArrKind::Sonarr));
+    let title = title::without_website(title::without_extension(title, MainKind::Sonarr));
     // Names Sonarr rewrites first, and H.266, whose number it takes for an episode.
     static ODD: LazyLock<Regex> = LazyLock::new(|| re(r"[【】]|(?:^|\D)266(?:\D|$)"));
     if title::unreadable(title).is_some() || is_match(&ODD, title) {
@@ -483,12 +483,12 @@ mod tests {
 
     #[test]
     fn flags_like_the_probe() {
-        assert_eq!(flags(ArrKind::Radarr, true, &attrs(&[("downloadvolumefactor", "0")])), 1);
-        assert_eq!(flags(ArrKind::Radarr, true, &attrs(&[("downloadvolumefactor", "0.25")])), 256);
-        assert_eq!(flags(ArrKind::Sonarr, true, &attrs(&[("downloadvolumefactor", "0.75")])), 64);
-        assert_eq!(flags(ArrKind::Sonarr, true, &attrs(&[("uploadvolumefactor", "2"), ("tag", "Internal")])), 4 | 8);
-        assert_eq!(flags(ArrKind::Radarr, false, &attrs(&[("downloadvolumefactor", "0")])), 0);
-        assert_eq!(flags(ArrKind::Radarr, true, &attrs(&[("downloadvolumefactor", "x")])), 0);
+        assert_eq!(flags(MainKind::Radarr, true, &attrs(&[("downloadvolumefactor", "0")])), 1);
+        assert_eq!(flags(MainKind::Radarr, true, &attrs(&[("downloadvolumefactor", "0.25")])), 256);
+        assert_eq!(flags(MainKind::Sonarr, true, &attrs(&[("downloadvolumefactor", "0.75")])), 64);
+        assert_eq!(flags(MainKind::Sonarr, true, &attrs(&[("uploadvolumefactor", "2"), ("tag", "Internal")])), 4 | 8);
+        assert_eq!(flags(MainKind::Radarr, false, &attrs(&[("downloadvolumefactor", "0")])), 0);
+        assert_eq!(flags(MainKind::Radarr, true, &attrs(&[("downloadvolumefactor", "x")])), 0);
     }
 
     /// What Sonarr 4.0.0 to 4.0.20 answered: season, numbers, and release type (1 one episode, 2 more,
@@ -581,7 +581,7 @@ mod tests {
         let langs = |title: &str, titles: &EpisodeTitles| {
             let media = MediaFacts { title: "Show".into(), year: None, original: Some("Japanese") };
             let s = Source {
-                kind: ArrKind::Sonarr,
+                kind: MainKind::Sonarr,
                 version: None,
                 title,
                 attrs: &[],

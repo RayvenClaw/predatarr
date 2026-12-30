@@ -39,7 +39,14 @@ const CLOCK_SKEW: i64 = 120;
 pub enum Spec {
     MoviesSearch(Vec<i64>),
     EpisodeSearch(Vec<i64>),
-    SeasonSearch { series: i64, season: i64 },
+    SeasonSearch {
+        series: i64,
+        season: i64,
+    },
+    /// Lidarr: one search per album.
+    AlbumSearch(Vec<i64>),
+    /// Readarr and Chaptarr: one search per book.
+    BookSearch(Vec<i64>),
     RescanMovie(i64),
     RescanSeries(i64),
 }
@@ -50,6 +57,8 @@ impl Spec {
             Self::MoviesSearch(_) => "MoviesSearch",
             Self::EpisodeSearch(_) => "EpisodeSearch",
             Self::SeasonSearch { .. } => "SeasonSearch",
+            Self::AlbumSearch(_) => "AlbumSearch",
+            Self::BookSearch(_) => "BookSearch",
             Self::RescanMovie(_) => "RescanMovie",
             Self::RescanSeries(_) => "RescanSeries",
         }
@@ -62,6 +71,8 @@ impl Spec {
             Self::SeasonSearch { series, season } => {
                 json!({ "name": "SeasonSearch", "seriesId": series, "seasonNumber": season })
             }
+            Self::AlbumSearch(ids) => json!({ "name": "AlbumSearch", "albumIds": ids }),
+            Self::BookSearch(ids) => json!({ "name": "BookSearch", "bookIds": ids }),
             Self::RescanMovie(id) => json!({ "name": "RescanMovie", "movieId": id }),
             Self::RescanSeries(id) => json!({ "name": "RescanSeries", "seriesId": id }),
         }
@@ -70,7 +81,9 @@ impl Spec {
     /// SPEC §2 "search unit".
     pub fn units(&self) -> i64 {
         match self {
-            Self::MoviesSearch(ids) | Self::EpisodeSearch(ids) => ids.len() as i64,
+            Self::MoviesSearch(ids) | Self::EpisodeSearch(ids) | Self::AlbumSearch(ids) | Self::BookSearch(ids) => {
+                ids.len() as i64
+            }
             Self::SeasonSearch { .. } => 1,
             Self::RescanMovie(_) | Self::RescanSeries(_) => 0,
         }
@@ -104,12 +117,15 @@ impl Spec {
             v
         };
         let num = |key: &str| cmd.body.get(key).and_then(Value::as_i64);
+        let same = |key: &str, want: &[i64]| {
+            let mut want = want.to_vec();
+            want.sort_unstable();
+            ids(key) == want
+        };
         match self {
-            Self::MoviesSearch(want) => {
-                let mut want = want.clone();
-                want.sort_unstable();
-                ids("movieIds") == want
-            }
+            Self::MoviesSearch(want) => same("movieIds", want),
+            Self::AlbumSearch(want) => same("albumIds", want),
+            Self::BookSearch(want) => same("bookIds", want),
             // The hunt's items may be more than the command's episodes: some ride along on a
             // search made for another episode of their file.
             Self::EpisodeSearch(want) => {
@@ -124,11 +140,23 @@ impl Spec {
         }
     }
 
+    /// The search for single items of this app.
+    fn singles(kind: ArrKind, ids: Vec<i64>) -> Self {
+        match kind {
+            ArrKind::Radarr | ArrKind::WhisparrV3 => Self::MoviesSearch(ids),
+            ArrKind::Sonarr | ArrKind::Whisparr => Self::EpisodeSearch(ids),
+            ArrKind::Lidarr => Self::AlbumSearch(ids),
+            ArrKind::Readarr | ArrKind::Chaptarr => Self::BookSearch(ids),
+        }
+    }
+
     /// Rebuild the spec of a stored hunt (crash recovery).
     fn from_hunt(h: &hdb::HuntRow, arr_ids: &[i64]) -> Option<Self> {
         Some(match h.command.as_str() {
             "MoviesSearch" => Self::MoviesSearch(arr_ids.to_vec()),
             "EpisodeSearch" => Self::EpisodeSearch(arr_ids.to_vec()),
+            "AlbumSearch" => Self::AlbumSearch(arr_ids.to_vec()),
+            "BookSearch" => Self::BookSearch(arr_ids.to_vec()),
             "SeasonSearch" => Self::SeasonSearch { series: h.series_arr_id?, season: h.season? },
             "RescanMovie" => Self::RescanMovie(*arr_ids.first()?),
             "RescanSeries" => Self::RescanSeries(h.series_arr_id?),
@@ -285,11 +313,11 @@ pub async fn track(
         }
         // An event without an id is refetched every time it is read.
         if ev.touches_file() && ev.id.is_none_or(|id| !refetched.contains(&id)) {
-            match (inst.kind.as_str(), ev.movie_id, ev.series_id) {
-                ("radarr", Some(m), _) => {
+            match (client.kind.movies(), ev.movie_id, ev.series_id) {
+                (true, Some(m), _) => {
                     touched_movies.insert(m);
                 }
-                ("sonarr", _, Some(s)) if s > 0 => {
+                (false, _, Some(s)) if s > 0 => {
                     touched_series.insert(s);
                 }
                 _ => {}
@@ -660,8 +688,9 @@ async fn refetch_with(
         crate::filter::items_changed(inst.id, movies.iter().copied(), []);
     }
     for &sid in series {
-        let s: Series = match client.get(&format!("/api/v3/series/{sid}"), &[]).await {
-            Ok(s) => s,
+        let one = format!("{}/{sid}", sync::titles_path(client.kind));
+        let s: Option<Series> = match client.get::<Value>(&one, &[]).await {
+            Ok(raw) => sync::parse_title(client.kind, raw),
             Err(ArrError::Status(404)) => {
                 db::delete_series_except(&deps.db, inst.id, sid, &[]).await?;
                 forget_title(deps, inst.id, "series", sid).await;
@@ -670,15 +699,13 @@ async fn refetch_with(
             }
             Err(e) => return Err(e.into()),
         };
-        if !s.valid() {
-            continue;
-        }
+        let Some(s) = s else { continue };
         let want = sync::wants_extras(&resolver, &s.tags, SeriesType::of(s.info.series_type.as_deref()));
         let (_, res) = fetch_series(&deps.db, inst.id, client, s, want).await;
         let (s, episodes, files, extras) = res?;
         let (title, shelved) = crate::media::series(&s, &episodes, &files, now);
         shelve_title(deps, inst.id, &title, &shelved, now).await;
-        let records = series_records(&s, episodes, &files, &extras, now);
+        let records = series_records(client.kind, &s, episodes, &files, &extras, now);
         let keep: Vec<i64> = records.iter().map(|r| r.arr_id).collect();
         n += records.len();
         db::upsert_items(&deps.db, inst.id, &records, now).await?;
@@ -840,14 +867,19 @@ fn season_packs(cands: Vec<Candidate>, sizes: &HashMap<(i64, i64), i64>, thresho
     out
 }
 
+/// Its episodes come in seasons that one search can ask for.
+pub fn has_seasons(kind: ArrKind) -> bool {
+    matches!(kind, ArrKind::Sonarr | ArrKind::Whisparr)
+}
+
 /// A person's requests as picks: items asked for as a season (Findings group hunt, Sonarr) become
 /// one `SeasonSearch` per season, however many of its episodes were asked for; the rest are singles.
 fn queued_picks(kind: ArrKind, queued: Vec<Candidate>) -> Vec<Pick> {
     let mut seasons: BTreeMap<(i64, i64), Vec<i64>> = BTreeMap::new();
     let mut picks = Vec::new();
     for c in queued {
-        match (kind, c.queued_scope.as_deref(), c.series_arr_id, c.season) {
-            (ArrKind::Sonarr, Some("season"), Some(series), Some(season)) => {
+        match (has_seasons(kind), c.queued_scope.as_deref(), c.series_arr_id, c.season) {
+            (true, Some("season"), Some(series), Some(season)) => {
                 seasons.entry((series, season)).or_default().push(c.item_id);
             }
             _ => picks.push(Pick::One(c)),
@@ -879,7 +911,7 @@ fn commands(kind: ArrKind, picks: Vec<Pick>, trigger: &'static str, long: &HashS
     for p in picks {
         match p {
             Pick::One(c) => {
-                if kind == ArrKind::Radarr || shared_file(&c).is_none_or(|f| files.insert(f)) {
+                if !has_seasons(kind) || shared_file(&c).is_none_or(|f| files.insert(f)) {
                     singles_items.push(c.item_id);
                     singles_arr.push(c.arr_id);
                 } else {
@@ -901,10 +933,7 @@ fn commands(kind: ArrKind, picks: Vec<Pick>, trigger: &'static str, long: &HashS
     let long_shots = far(&singles_items);
     singles_items.extend(riders);
     if !singles_items.is_empty() {
-        let spec = match kind {
-            ArrKind::Radarr => Spec::MoviesSearch(singles_arr),
-            ArrKind::Sonarr => Spec::EpisodeSearch(singles_arr),
-        };
+        let spec = Spec::singles(kind, singles_arr);
         out.insert(0, Planned { spec, items: singles_items, trigger, upgrades: singles_upgrades, long_shots });
     }
     out
@@ -982,7 +1011,10 @@ pub async fn plan(
         if (!open || analysis_off) && !r.requested {
             continue;
         }
-        let series = r.series_arr_id.filter(|_| kind == ArrKind::Sonarr);
+        if kind.works() {
+            continue;
+        }
+        let series = r.series_arr_id.filter(|_| has_seasons(kind));
         if let Some(&at) = series.and_then(|s| of_series.get(&s)) {
             rescans[at].items.push(r.item_id);
             continue;
@@ -990,13 +1022,13 @@ pub async fn plan(
         if rescans.len() >= RESCANS_PER_CYCLE {
             continue;
         }
-        let spec = match (kind, series) {
-            (ArrKind::Radarr, _) => Spec::RescanMovie(r.arr_id),
-            (ArrKind::Sonarr, Some(s)) => {
+        let spec = match (kind.movies(), series) {
+            (true, _) => Spec::RescanMovie(r.arr_id),
+            (false, Some(s)) => {
                 of_series.insert(s, rescans.len());
                 Spec::RescanSeries(s)
             }
-            (ArrKind::Sonarr, None) => continue,
+            (false, None) => continue,
         };
         // What a person asked for comes first in the list, so it also names the series' command.
         let trigger = if r.requested { "manual" } else { "auto" };
@@ -1029,7 +1061,7 @@ pub async fn plan(
     // packs. A Sonarr episode with a futile verdict therefore stays in the running for a season
     // search (it counts toward the pack and rides along), and is only left out as a single.
     let futile = |c: &Candidate| checks.get(&c.item_id).is_some_and(|v| v.futile());
-    if kind == ArrKind::Radarr {
+    if !has_seasons(kind) {
         cands.retain(|c| !futile(c));
     }
     order(&mut cands, settings.order);
@@ -1042,7 +1074,7 @@ pub async fn plan(
     let meta = Meta::from_cache(db::get_cache(&deps.db, inst.id).await?.as_ref());
     let profiles: HashMap<i64, QualityProfile> = meta.profiles.into_iter().map(|p| (p.id, p)).collect();
     let progress: HashMap<i64, (i64, i64)> =
-        if kind == ArrKind::Sonarr && settings.series_stragglers_first && !upgrade.is_empty() {
+        if !kind.movies() && settings.series_stragglers_first && !upgrade.is_empty() {
             hdb::series_progress(&deps.db, inst.id).await?.into_iter().map(|(s, ok, n)| (s, (ok, n))).collect()
         } else {
             HashMap::new()
@@ -1075,9 +1107,10 @@ pub async fn plan(
         [(missing, settings.batch_missing, i64::MAX, i64::MAX), (upgrade, settings.batch_upgrade, cap, upgrade_room)];
     for (group, batch, most, item_room) in groups {
         let upgrades = group.first().is_some_and(|c| c.kinds as u8 & kinds::MISSING == 0);
-        let mut grouped = match kind {
-            ArrKind::Sonarr => season_packs(group, &sizes, settings.season_pack_threshold, most),
-            ArrKind::Radarr => group.into_iter().map(Pick::One).collect(),
+        let mut grouped = if has_seasons(kind) {
+            season_packs(group, &sizes, settings.season_pack_threshold, most)
+        } else {
+            group.into_iter().map(Pick::One).collect()
         };
         // What a futile release check leaves out takes no place a long shot could have.
         grouped.retain(|p| !matches!(p, Pick::One(c) if futile(c)));
@@ -1088,8 +1121,8 @@ pub async fn plan(
         let mut files: HashSet<(i64, i64)> = HashSet::new();
         for p in grouped {
             // Another episode of a file already picked rides along on that search for free.
-            let rides = kind == ArrKind::Sonarr
-                && matches!(&p, Pick::One(c) if shared_file(c).is_some_and(|f| files.contains(&f)));
+            let rides =
+                has_seasons(kind) && matches!(&p, Pick::One(c) if shared_file(c).is_some_and(|f| files.contains(&f)));
             if used >= batch && !rides {
                 continue;
             }
@@ -1102,7 +1135,7 @@ pub async fn plan(
             if !rides {
                 used += pick_units(&p);
             }
-            if kind == ArrKind::Sonarr
+            if has_seasons(kind)
                 && let Pick::One(c) = &p
                 && let Some(f) = shared_file(c)
             {
@@ -1123,10 +1156,7 @@ pub fn downloading(records: &[crate::arr::models::QueueRecord], kind: ArrKind) -
             r.status != "failed"
                 && !matches!(r.tracked_download_state.as_deref(), Some("failed" | "failedPending" | "ignored"))
         })
-        .filter_map(|r| match kind {
-            ArrKind::Radarr => r.movie_id.filter(|&m| m > 0).map(|m| ("movie", m)),
-            ArrKind::Sonarr => r.episode_id.filter(|&e| e > 0).map(|e| ("episode", e)),
-        })
+        .filter_map(|r| r.item(kind))
         .collect()
 }
 
@@ -1357,6 +1387,8 @@ fn keep_only(p: &mut Planned, wanted: &HashMap<i64, i64>) -> bool {
     let ids = p.items.iter().map(|i| wanted[i]).collect();
     p.spec = match p.spec {
         Spec::MoviesSearch(_) => Spec::MoviesSearch(ids),
+        Spec::AlbumSearch(_) => Spec::AlbumSearch(ids),
+        Spec::BookSearch(_) => Spec::BookSearch(ids),
         _ => Spec::EpisodeSearch(ids),
     };
     !p.items.is_empty()
@@ -1384,7 +1416,9 @@ async fn series_of_items(db: &sqlx::SqlitePool, item_ids: &[i64]) -> Vec<i64> {
 fn trim(p: &mut Planned, left: i64) -> bool {
     let left = left as usize;
     match &mut p.spec {
-        Spec::MoviesSearch(ids) | Spec::EpisodeSearch(ids) if left > 0 => {
+        Spec::MoviesSearch(ids) | Spec::EpisodeSearch(ids) | Spec::AlbumSearch(ids) | Spec::BookSearch(ids)
+            if left > 0 =>
+        {
             ids.truncate(left);
             p.items.truncate(left);
             let kept = &p.items;

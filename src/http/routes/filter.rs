@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use super::valid_id;
-use crate::arr::ArrKind;
+use crate::arr::MainKind;
 use crate::db::indexers as idx_db;
 use crate::db::library as lib_db;
 use crate::filter::diag;
@@ -328,7 +328,7 @@ pub async fn filter_explain(
         }
         None => (0, true),
     };
-    let rss = if f.kind == ArrKind::Radarr { "t=movie" } else { "t=tvsearch" };
+    let rss = if f.kind == MainKind::Radarr { "t=movie" } else { "t=tvsearch" };
     let raw = if raw.trim().is_empty() { rss } else { raw };
     let pairs: Vec<(String, String)> = url::form_urlencoded::parse(raw.as_bytes()).into_owned().collect();
     let query =

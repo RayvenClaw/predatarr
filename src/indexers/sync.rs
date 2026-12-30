@@ -302,14 +302,23 @@ pub fn plan(
     plan
 }
 
-/// Categories an entry should list when the link names none: the movie or TV range of the
-/// indexer's own categories (Sonarr: the anime family split off).
+/// Newznab's category of audiobooks.
+const AUDIOBOOKS: u32 = 3030;
+
+/// Categories an entry should list when the link names none: the app's own range of the
+/// indexer's categories (Sonarr: the anime family split off).
 pub fn default_categories(kind: ArrKind, caps: Option<&Caps>) -> (Vec<u32>, Vec<u32>) {
     let Some(caps) = caps else { return (Vec::new(), Vec::new()) };
     let ids: BTreeSet<u32> =
         caps.categories.iter().flat_map(|c| std::iter::once(c.id).chain(c.subs.iter().map(|s| s.id))).collect();
+    let of = |own: fn(u32) -> bool| (ids.iter().copied().filter(|&i| own(i)).collect(), Vec::new());
     match kind {
-        ArrKind::Radarr => (ids.into_iter().filter(|i| (2000..3000).contains(i)).collect(), Vec::new()),
+        ArrKind::Radarr => of(|i| (2000..3000).contains(&i)),
+        // Audiobooks have a place of their own among the audio categories.
+        ArrKind::Lidarr => of(|i| (3000..4000).contains(&i) && i != AUDIOBOOKS),
+        // Some indexers file ebooks under "other" (8010), as Readarr assumes too.
+        ArrKind::Readarr | ArrKind::Chaptarr => of(|i| (7000..8000).contains(&i) || i == AUDIOBOOKS || i == 8010),
+        ArrKind::Whisparr | ArrKind::WhisparrV3 => of(|i| (6000..7000).contains(&i)),
         ArrKind::Sonarr => {
             let tv = ids.iter().copied().filter(|i| (5000..6000).contains(i));
             let (anime, plain): (Vec<u32>, Vec<u32>) = tv.partition(|i| (5070..5080).contains(i));
@@ -335,6 +344,17 @@ pub fn link_categories(kind: ArrKind, ix: &IndexerRow, link: &LinkRow) -> (Vec<u
     } else {
         (c, Vec::new())
     }
+}
+
+/// Whether the indexer has anything for the app. "Link to every instance" also links a movie
+/// indexer to Lidarr: an entry without a category of its own would only fail the app's test. A
+/// category chosen by hand, and an indexer whose categories are not known yet, count.
+pub fn serves(kind: ArrKind, ix: &IndexerRow, link: &LinkRow) -> bool {
+    if kind.main().is_some() {
+        return true;
+    }
+    let known = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<Caps>(j).ok());
+    known.is_none_or(|c| c.categories.is_empty()) || !link_categories(kind, ix, link).0.is_empty()
 }
 
 /// The one entry for every enabled link of a protocol (`pairs`, all of that protocol), or `None`
@@ -762,5 +782,34 @@ mod tests {
         let s = scrub(m);
         assert!(!s.contains("SECRET123") && s.contains("apikey=…"), "{s}");
         assert!(scrub(&"a".repeat(1000)).len() <= 300);
+    }
+
+    #[test]
+    fn each_app_gets_its_own_range_of_categories() {
+        let sub = |id: u32| crate::indexers::xml::Sub { id, name: String::new() };
+        let cat = |id: u32, subs: &[u32]| crate::indexers::xml::Category {
+            id,
+            name: String::new(),
+            subs: subs.iter().map(|i| sub(*i)).collect(),
+        };
+        let caps = Caps {
+            categories: vec![
+                cat(2000, &[2040]),
+                cat(3000, &[3010, 3030, 3040]),
+                cat(5000, &[5040, 5070]),
+                cat(6000, &[6040]),
+                cat(7000, &[7020]),
+                cat(8000, &[8010]),
+            ],
+            ..Caps::default()
+        };
+        let of = |kind| default_categories(kind, Some(&caps));
+        assert_eq!(of(ArrKind::Radarr), (vec![2000, 2040], vec![]));
+        assert_eq!(of(ArrKind::Sonarr), (vec![5000, 5040], vec![5070]));
+        assert_eq!(of(ArrKind::Lidarr), (vec![3000, 3010, 3040], vec![]));
+        assert_eq!(of(ArrKind::Readarr), (vec![3030, 7000, 7020, 8010], vec![]));
+        assert_eq!(of(ArrKind::Chaptarr), of(ArrKind::Readarr));
+        assert_eq!(of(ArrKind::Whisparr), (vec![6000, 6040], vec![]));
+        assert_eq!(of(ArrKind::WhisparrV3), of(ArrKind::Whisparr));
     }
 }

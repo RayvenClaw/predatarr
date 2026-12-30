@@ -72,7 +72,7 @@ export const NAV_SECTIONS: NavSection[] = [
       {
         to: "/",
         label: "Dashboard",
-        hint: "What needs you, and how each Radarr and Sonarr is doing.",
+        hint: "What needs you, and how each of your apps is doing.",
         icon: ICON.dashboard,
         end: true,
       },
@@ -86,7 +86,7 @@ export const NAV_SECTIONS: NavSection[] = [
       {
         to: "/library",
         label: "Library",
-        hint: "Every movie and series of every Radarr and Sonarr: covers, episodes and files.",
+        hint: "Every movie, series, artist and author of your apps: covers, episodes, albums and files.",
         icon: ICON.library,
         end: false,
       },
@@ -221,7 +221,7 @@ export const NAV_SECTIONS: NavSection[] = [
       {
         to: "/indexers",
         label: "Indexers",
-        hint: "Your Newznab and Torznab indexers, which predatarr caches for Radarr and Sonarr.",
+        hint: "Your Newznab and Torznab indexers, which predatarr caches for your apps.",
         icon: ICON.indexers,
         end: true,
         // The Prowlarr import, the client keys and the request log are reached from the indexer list.
@@ -242,7 +242,7 @@ export const NAV_SECTIONS: NavSection[] = [
       {
         to: "/indexers/sync",
         label: "Index sync",
-        hint: "Put your indexers into Radarr and Sonarr, pointing at predatarr.",
+        hint: "Put your indexers into Radarr, Sonarr and your other apps, pointing at predatarr.",
         icon: ICON.sync,
         end: false,
       },
@@ -298,7 +298,7 @@ export const NAV_SECTIONS: NavSection[] = [
       {
         to: "/instances",
         label: "Instances",
-        hint: "Connect Radarr and Sonarr, and choose what each one hunts for.",
+        hint: "Connect Radarr, Sonarr, Lidarr, Readarr, Chaptarr and Whisparr, and choose what each one hunts for.",
         icon: ICON.server,
         end: false,
       },

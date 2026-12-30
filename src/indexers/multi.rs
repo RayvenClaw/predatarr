@@ -4,7 +4,7 @@
 //! per release: as `language` attributes, which both *arr believe before the name.
 
 use super::xml::Release;
-use crate::arr::ArrKind;
+use crate::arr::MainKind;
 use crate::filter::language::{self, Lang};
 use crate::rules::LangRef;
 
@@ -23,7 +23,7 @@ pub fn valid(langs: &[LangRef]) -> bool {
 
 /// Whether the release is one the setting may speak for: a MULTi name the feed gives no language the *arr
 /// know. A feed that names languages knows the release better.
-pub fn applies(kind: ArrKind, torrent: bool, r: &Release) -> bool {
+pub fn applies(kind: MainKind, torrent: bool, r: &Release) -> bool {
     language::has_multi(&r.title)
         && language::from_attrs(kind, torrent, r.attrs.iter().filter(|(k, _)| k == "language").map(|(_, v)| v.as_str()))
             .is_empty()
@@ -34,7 +34,7 @@ pub fn applies(kind: ArrKind, torrent: bool, r: &Release) -> bool {
 ///   it). The *arr take no "Original" from a feed, and the rest alone would deny the original track;
 /// - the name itself names a language outside the setting (`MULTi.GERMAN` on a French indexer);
 /// - this *arr knows none of the languages set.
-pub fn languages(kind: ArrKind, setting: &[LangRef], title: &str, original: Option<&str>) -> Option<Vec<Lang>> {
+pub fn languages(kind: MainKind, setting: &[LangRef], title: &str, original: Option<&str>) -> Option<Vec<Lang>> {
     let mut out: Vec<Lang> = Vec::new();
     let mut real = false;
     for l in setting {
@@ -67,9 +67,9 @@ mod tests {
     #[test]
     fn a_multi_release_gets_the_languages_set() {
         let fr = setting(&["$original", "fra"]);
-        for kind in [ArrKind::Radarr, ArrKind::Sonarr] {
+        for kind in [MainKind::Radarr, MainKind::Sonarr] {
             let of = |title: &str, original| languages(kind, &fr, title, original);
-            let title = if kind == ArrKind::Radarr { "A.Film.2020" } else { "A.Show.S01E01" };
+            let title = if kind == MainKind::Radarr { "A.Film.2020" } else { "A.Show.S01E01" };
             let plain = format!("{title}.MULTi.1080p.WEB.H264-GRP");
             assert_eq!(of(&plain, Some("Japanese")), Some(vec!["Japanese", "French"]));
             assert_eq!(of(&plain, Some("French")), Some(vec!["French"]));
@@ -88,8 +88,8 @@ mod tests {
         // Radarr knows Bengali, Sonarr does not: alone it says nothing there.
         let ben = setting(&["$original", "ben"]);
         let of = |kind| languages(kind, &ben, "A.Name.S01E01.2020.MULTi.1080p-GRP", Some("English"));
-        assert_eq!(of(ArrKind::Radarr), Some(vec!["English", "Bengali"]));
-        assert_eq!(of(ArrKind::Sonarr), None);
+        assert_eq!(of(MainKind::Radarr), Some(vec!["English", "Bengali"]));
+        assert_eq!(of(MainKind::Sonarr), None);
     }
 
     #[test]
@@ -99,7 +99,7 @@ mod tests {
             attrs: langs.iter().map(|l| ("language".into(), (*l).into())).collect(),
             ..Release::default()
         };
-        let on = |r: &Release| applies(ArrKind::Radarr, true, r);
+        let on = |r: &Release| applies(MainKind::Radarr, true, r);
         assert!(on(&r("A.Film.2020.MULTi.1080p-GRP", &[])));
         assert!(!on(&r("A.Film.2020.1080p-GRP", &[])));
         assert!(!on(&r("Multiplicity.1996.1080p-GRP", &[])));

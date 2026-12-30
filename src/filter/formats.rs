@@ -7,7 +7,7 @@ use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::arr::ArrKind;
+use crate::arr::MainKind;
 use crate::arr::models::{CustomFormat, QualityProfile, Specification};
 use crate::rules::Tri;
 
@@ -124,7 +124,7 @@ fn agreed(mut answers: impl Iterator<Item = Tri>) -> Tri {
 
 /// The custom formats of one instance, compiled.
 pub struct Formats {
-    kind: ArrKind,
+    kind: MainKind,
     formats: Vec<Format>,
     /// Specifications that are always unknown, by implementation (for the report).
     pub unsupported: Vec<(String, usize)>,
@@ -164,7 +164,7 @@ fn field<'a>(s: &'a Specification, name: &str) -> Option<&'a serde_json::Value> 
 }
 
 impl Formats {
-    pub fn build(kind: ArrKind, formats: &[CustomFormat]) -> Self {
+    pub fn build(kind: MainKind, formats: &[CustomFormat]) -> Self {
         let mut out = Self {
             kind,
             formats: Vec::new(),
@@ -193,7 +193,7 @@ impl Formats {
                             .and_then(serde_json::Value::as_f64)
                             .zip(field(s, hi).and_then(serde_json::Value::as_f64))
                     };
-                    let radarr = kind == ArrKind::Radarr;
+                    let radarr = kind == MainKind::Radarr;
                     let compiled = match s.implementation.as_str() {
                         "ReleaseTitleSpecification" => pattern().map(Check::Title),
                         "ReleaseGroupSpecification" => pattern().map(Check::Group),
@@ -291,8 +291,8 @@ impl Formats {
     fn seen<'a>(&self, r: &Release<'a>) -> Seen<'a> {
         Seen {
             titles: match self.kind {
-                ArrKind::Radarr => title::simple_title(r.title).map(|t| vec![Cow::Owned(t)]),
-                ArrKind::Sonarr => title::sonarr_titles(r.title),
+                MainKind::Radarr => title::simple_title(r.title).map(|t| vec![Cow::Owned(t)]),
+                MainKind::Sonarr => title::sonarr_titles(r.title),
             },
             groups: r.parsed.group.is_none().then(|| title::possible_groups(r.title, self.kind)).flatten(),
         }
@@ -353,7 +353,7 @@ impl Formats {
 
     fn name(&self, title: &str, version: Option<super::Version>) -> Arc<Name> {
         self.names.get(title.to_owned(), || {
-            let episodes = (self.kind == ArrKind::Sonarr).then(|| facts::episodes_since(title, version)).flatten();
+            let episodes = (self.kind == MainKind::Sonarr).then(|| facts::episodes_since(title, version)).flatten();
             Arc::new(Name { parsed: quality::parse_since(title, self.kind, version), episodes })
         })
     }
@@ -534,11 +534,11 @@ mod tests {
                             "fields": [{ "name": "value", "value": value }] })
     }
 
-    fn eval(kind: ArrKind, formats: &[CustomFormat], title: &str, size: u64) -> Vec<Tri> {
+    fn eval(kind: MainKind, formats: &[CustomFormat], title: &str, size: u64) -> Vec<Tri> {
         eval_with(kind, formats, title, size, &Facts::default())
     }
 
-    fn eval_with(kind: ArrKind, formats: &[CustomFormat], title: &str, size: u64, facts: &Facts) -> Vec<Tri> {
+    fn eval_with(kind: MainKind, formats: &[CustomFormat], title: &str, size: u64, facts: &Facts) -> Vec<Tri> {
         let f = Formats::build(kind, formats);
         let parsed = quality::parse(title, kind);
         f.evaluate(&Release { title, size, parsed: &parsed, facts }).iter().map(|(_, t)| *t).collect()
@@ -571,9 +571,9 @@ mod tests {
             ),
             cf(4, serde_json::json!([spec("LanguageSpecification", 4.into(), false, false)])),
         ];
-        let f = Formats::build(ArrKind::Sonarr, &formats);
+        let f = Formats::build(MainKind::Sonarr, &formats);
         let title = "Show.S01E01.WEB.HEVC.XviD";
-        let parsed = quality::parse(title, ArrKind::Sonarr);
+        let parsed = quality::parse(title, MainKind::Sonarr);
         let facts = Facts { languages_unknown: Some(crate::filter::language::Unsure::NoItem), ..Facts::default() };
         let r = Release { title, size: 0, parsed: &parsed, facts: &facts };
         let got: Vec<(i64, Vec<(String, String)>)> = f
@@ -592,7 +592,7 @@ mod tests {
         );
         // A bracket is read in more ways: the group stays unknown.
         let bracketed = "[Group][Second] Show S01E01 XviD";
-        let parsed = quality::parse(bracketed, ArrKind::Sonarr);
+        let parsed = quality::parse(bracketed, MainKind::Sonarr);
         let r = Release { title: bracketed, size: 0, parsed: &parsed, facts: &facts };
         let got: Vec<_> =
             f.doubts(&r).iter().map(|(id, d)| (*id, d.iter().map(|s| s.why.clone()).collect::<Vec<_>>())).collect();
@@ -634,7 +634,7 @@ mod tests {
             // no specifications matches everything, as in the *arr
             cf(5, serde_json::json!([])),
         ];
-        let got = eval(ArrKind::Sonarr, &formats, "Show.S01E01.1080p.BluRay.DTS.x264-GRP", 0);
+        let got = eval(MainKind::Sonarr, &formats, "Show.S01E01.1080p.BluRay.DTS.x264-GRP", 0);
         assert_eq!(got, vec![Tri::Pass, Tri::Fail, Tri::Pass, Tri::Pass, Tri::Pass]);
     }
 
@@ -669,10 +669,10 @@ mod tests {
             cf(6, serde_json::json!([spec("ReleaseGroupSpecification", "^GRP$".into(), false, false)])),
         ];
         // SDTV to the first Sonarr 4, WEBDL-480p to the others: quality unknown
-        let got = eval(ArrKind::Sonarr, &formats, "Show.S01E01.WEB.HEVC.x264-", 0);
+        let got = eval(MainKind::Sonarr, &formats, "Show.S01E01.WEB.HEVC.x264-", 0);
         assert_eq!(got, vec![Tri::Unknown, Tri::Unknown, Tri::Pass, Tri::Unknown, Tri::Unknown, Tri::Fail]);
         // (no word of the title is `GRP`, so the group cannot be it, whatever the *arr read)
-        let f = Formats::build(ArrKind::Sonarr, &formats);
+        let f = Formats::build(MainKind::Sonarr, &formats);
         assert_eq!(f.broken, vec!["cf3", "cf4", "cf5"]);
         assert!(f.unsupported.iter().any(|(n, c)| n == "FutureSpecification" && *c == 1));
     }
@@ -689,7 +689,7 @@ mod tests {
             anchored(4, "^(MSubs|KCRT)$", false),
             anchored(5, "^(GRP|KCRT)$", false),
         ];
-        let sonarr = |t| eval(ArrKind::Sonarr, &formats, t, 0);
+        let sonarr = |t| eval(MainKind::Sonarr, &formats, t, 0);
         use Tri::{Fail, Pass, Unknown};
         // `KCRT` is the group since Sonarr 4.0.15, `GRP` before.
         let title = "Show.S01E05.720p.WEB.H264-GRP.KCRT";
@@ -705,9 +705,9 @@ mod tests {
         assert_eq!(sonarr("Show.-.05.1080p.WEB.x264-GRP-Raws"), [Fail, Pass, Pass, Fail, Fail]);
         assert_eq!(sonarr("Show.-.05.1080p.WEB-DL"), [Fail, Fail, Pass, Fail, Fail]);
         // The diagnostics name why the answer is open.
-        let f = Formats::build(ArrKind::Sonarr, &formats[3..4]);
+        let f = Formats::build(MainKind::Sonarr, &formats[3..4]);
         let why = |title: &str| {
-            let parsed = quality::parse(title, ArrKind::Sonarr);
+            let parsed = quality::parse(title, MainKind::Sonarr);
             let facts = Facts::default();
             let doubts = f.doubts(&Release { title, size: 0, parsed: &parsed, facts: &facts });
             doubts.iter().flat_map(|(_, specs)| specs.iter().map(|s| s.why.clone())).collect::<Vec<_>>()
@@ -723,8 +723,8 @@ mod tests {
             .zip(1..)
             .map(|(p, id)| cf(id, serde_json::json!([spec("ReleaseTitleSpecification", (*p).into(), false, false)])))
             .collect::<Vec<_>>();
-        let radarr = |t: &str| eval(ArrKind::Radarr, &formats, t, 0);
-        let sonarr = |t: &str| eval(ArrKind::Sonarr, &formats, t, 0);
+        let radarr = |t: &str| eval(MainKind::Radarr, &formats, t, 0);
+        let sonarr = |t: &str| eval(MainKind::Sonarr, &formats, t, 0);
         use Tri::{Fail, Pass, Unknown};
         // Radarr replaces the movie's name first, so no word of it matches.
         assert_eq!(radarr("The.Matrix.1999.1080p.BluRay.x264-GRP"), [Fail, Pass, Fail]);
@@ -747,8 +747,8 @@ mod tests {
             cf(1, serde_json::json!([spec(title, r"\b1080p\b".into(), false, false)])),
             cf(2, serde_json::json!([spec(title, r"\[05\]".into(), false, false)])),
         ];
-        assert_eq!(eval(ArrKind::Sonarr, &formats, "[Group] Show [05][1080p]", 0), [Tri::Pass, Tri::Unknown]);
-        assert_eq!(eval(ArrKind::Sonarr, &formats, "[Group] Show - 05 [1080p]", 0), [Tri::Pass, Tri::Fail]);
+        assert_eq!(eval(MainKind::Sonarr, &formats, "[Group] Show [05][1080p]", 0), [Tri::Pass, Tri::Unknown]);
+        assert_eq!(eval(MainKind::Sonarr, &formats, "[Group] Show - 05 [1080p]", 0), [Tri::Pass, Tri::Fail]);
     }
 
     #[test]
@@ -760,10 +760,10 @@ mod tests {
         )];
         let t = "Show.S01E01.1080p.BluRay.x264-GRP";
         let g = 1024u64 * 1024 * 1024;
-        assert_eq!(eval(ArrKind::Sonarr, &formats, t, 5 * g), vec![Tri::Pass]);
-        assert_eq!(eval(ArrKind::Sonarr, &formats, t, 11 * g), vec![Tri::Fail]);
-        assert_eq!(eval(ArrKind::Sonarr, &formats, t, 10 * g), vec![Tri::Unknown]);
-        assert_eq!(eval(ArrKind::Sonarr, &formats, t, 0), vec![Tri::Unknown]);
+        assert_eq!(eval(MainKind::Sonarr, &formats, t, 5 * g), vec![Tri::Pass]);
+        assert_eq!(eval(MainKind::Sonarr, &formats, t, 11 * g), vec![Tri::Fail]);
+        assert_eq!(eval(MainKind::Sonarr, &formats, t, 10 * g), vec![Tri::Unknown]);
+        assert_eq!(eval(MainKind::Sonarr, &formats, t, 0), vec![Tri::Unknown]);
     }
 
     #[test]
@@ -798,28 +798,28 @@ mod tests {
             year: Some(1999),
         };
         use Tri::{Fail, Pass, Unknown};
-        let got = eval_with(ArrKind::Radarr, &formats, t, 0, &sure);
+        let got = eval_with(MainKind::Radarr, &formats, t, 0, &sure);
         // ReleaseType is Sonarr's: unknown in Radarr; id 999 is unknown too
         assert_eq!(got, vec![Pass, Pass, Pass, Fail, Pass, Pass, Pass, Unknown, Unknown]);
         let english = Facts { languages: Some(vec!["English"]), original: Some("Japanese"), ..sure.clone() };
-        let got = eval_with(ArrKind::Radarr, &formats, t, 0, &english);
+        let got = eval_with(MainKind::Radarr, &formats, t, 0, &english);
         assert_eq!(&got[..4], &[Fail, Fail, Fail, Pass]);
         // nothing known: every new condition is unknown
-        let got = eval_with(ArrKind::Radarr, &formats, t, 0, &Facts::default());
+        let got = eval_with(MainKind::Radarr, &formats, t, 0, &Facts::default());
         assert_eq!(got, vec![Unknown; 9]);
-        let f = Formats::build(ArrKind::Radarr, &formats);
+        let f = Formats::build(MainKind::Radarr, &formats);
         assert!(f.broken.is_empty(), "{:?}", f.broken);
         let season = Facts { release_type: Some(3), ..Facts::default() };
-        assert_eq!(eval_with(ArrKind::Sonarr, &formats[7..8], "Show.S01.1080p", 0, &season), vec![Pass]);
+        assert_eq!(eval_with(MainKind::Sonarr, &formats[7..8], "Show.S01.1080p", 0, &season), vec![Pass]);
     }
 
     #[test]
     fn a_runaway_pattern_is_disabled() {
         let formats =
             [cf(1, serde_json::json!([spec("ReleaseTitleSpecification", "(\\w+)*\\1b".into(), false, false)]))];
-        let f = Formats::build(ArrKind::Sonarr, &formats);
+        let f = Formats::build(MainKind::Sonarr, &formats);
         let title = format!("{}c", "a".repeat(400));
-        let parsed = quality::parse(&title, ArrKind::Sonarr);
+        let parsed = quality::parse(&title, MainKind::Sonarr);
         let facts = Facts::default();
         let r = Release { title: &title, size: 0, parsed: &parsed, facts: &facts };
         assert_eq!(f.evaluate(&r)[0].1, Tri::Unknown);
@@ -833,7 +833,7 @@ mod tests {
     #[test]
     fn what_is_remembered_belongs_to_the_release_asked_about() {
         let f = Formats::build(
-            ArrKind::Sonarr,
+            MainKind::Sonarr,
             &[cf(1, serde_json::json!([spec("LanguageSpecification", 4.into(), false, false)]))],
         );
         let korean = MediaFacts { title: "Show".into(), year: None, original: Some("Korean") };
@@ -852,7 +852,7 @@ mod tests {
                     for attrs in [&[][..], &feed] {
                         for named in &episodes {
                             let s = Source {
-                                kind: ArrKind::Sonarr,
+                                kind: MainKind::Sonarr,
                                 version: None,
                                 title,
                                 attrs,
@@ -861,7 +861,7 @@ mod tests {
                                 episode_titles: Some(named),
                                 multi: None,
                             };
-                            let fresh = (quality::parse(title, ArrKind::Sonarr), facts::gather(&s, f.needs));
+                            let fresh = (quality::parse(title, MainKind::Sonarr), facts::gather(&s, f.needs));
                             assert_eq!(f.read(&s), fresh, "{title} {attrs:?} {named:?}");
                         }
                     }
@@ -875,9 +875,9 @@ mod tests {
         let group = |id: i64, name: &str| {
             cf(id, serde_json::json!([spec("ReleaseGroupSpecification", name.into(), false, false)]))
         };
-        let f = Formats::build(ArrKind::Radarr, &[group(9, "^GRP$"), group(2, "^NOPE$"), group(5, "GR")]);
+        let f = Formats::build(MainKind::Radarr, &[group(9, "^GRP$"), group(2, "^NOPE$"), group(5, "GR")]);
         let title = "Movie.2020.1080p.BluRay.x264-GRP";
-        let parsed = quality::parse(title, ArrKind::Radarr);
+        let parsed = quality::parse(title, MainKind::Radarr);
         let matches = f.evaluate(&Release { title, size: 0, parsed: &parsed, facts: &Facts::default() });
         assert_eq!(*matches, [(2, Tri::Fail), (5, Tri::Pass), (9, Tri::Pass)]);
         let profile: QualityProfile = serde_json::from_value(serde_json::json!({

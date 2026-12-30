@@ -200,7 +200,9 @@ function Editor({ target }: { target?: Target }) {
         title={target ? target.name : "New target"}
         description={
           <>
-            A file meets the target if any alternative passes.
+            {model.alternatives.length === 0
+              ? "Files in any language meet the target; only the quality is judged."
+              : "A file meets the target if any alternative passes."}
             {target && target.used_by.length > 0 && (
               <>
                 {" "}
@@ -452,6 +454,12 @@ function Editor({ target }: { target?: Target }) {
               </div>
             ))}
           </div>
+
+          {model.alternatives.length === 0 && (
+            <p className={ui.muted}>
+              Any language passes. Add an alternative to ask for audio or subtitles in a language.
+            </p>
+          )}
 
           <div className={s.altFooter}>
             <div className={s.addAlt}>

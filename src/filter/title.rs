@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 use fancy_regex::Regex;
 
 use super::quality::{self, Unparsed};
-use crate::arr::ArrKind;
+use crate::arr::MainKind;
 
 fn re(src: &str) -> Regex {
     Regex::new(src).expect("title pattern compiles")
@@ -49,7 +49,7 @@ pub fn unreadable(title: &str) -> Option<Unparsed> {
 
 /// `RemoveFileExtension`. A scene name often ends in what both *arr take for the extension of a
 /// video file: `.XviD`, `.AVC`, `.DV`.
-pub fn without_extension(title: &str, kind: ArrKind) -> &str {
+pub fn without_extension(title: &str, kind: MainKind) -> &str {
     let Some((name, extension)) = title.rsplit_once('.') else { return title };
     let known = quality::by_extension(title, kind).is_some()
         || ["webm", "par2", "nzb"].iter().any(|e| extension.eq_ignore_ascii_case(e));
@@ -80,7 +80,7 @@ pub fn sonarr_titles(title: &str) -> Option<Vec<Cow<'_, str>>> {
     static NUMBERED: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^\[([^\]]+)\]\[?([^\]]+?)\]?(?:\[\d{4}\])?\[([0-9]{1,4}(?:-[0-9]{1,4})?)(?: ?END| ?Fin)?\]")
     });
-    let name = without_extension(title, ArrKind::Sonarr);
+    let name = without_extension(title, MainKind::Sonarr);
     if name.contains(['【', '】']) || unreadable(title).is_some() {
         return None;
     }
@@ -133,7 +133,7 @@ fn movie(title: &str) -> Option<Movie<'_>> {
     if unreadable(title).is_some() {
         return None;
     }
-    let release = without_extension(title, ArrKind::Radarr).trim_matches(['-', '_']);
+    let release = without_extension(title, MainKind::Radarr).trim_matches(['-', '_']);
     // A group, website or bracket in front takes other patterns; the marks go before anything is read.
     if release.starts_with(['[', '(']) || release.starts_with(char::is_whitespace) {
         return None;
@@ -336,7 +336,7 @@ pub fn without_poster_word(name: &str) -> &str {
 }
 
 /// The release group as the *arr reads it: "" when it reads none, `None` when that is not sure.
-pub fn group(title: &str, kind: ArrKind) -> Option<String> {
+pub fn group(title: &str, kind: MainKind) -> Option<String> {
     let mut groups = groups(title, kind)?;
     if groups.len() == 1 { groups.pop() } else { None }
 }
@@ -348,7 +348,7 @@ const POSSIBLE_GROUPS_MAX: usize = 120;
 /// where the name takes a way it does not follow, any word, any two joined by one dash and the groups
 /// known by name. `None` for such a name with a bracket (an anime group is read in more ways) or a
 /// character outside ASCII, and for one with more words than are worth trying.
-pub fn possible_groups(title: &str, kind: ArrKind) -> Option<Vec<String>> {
+pub fn possible_groups(title: &str, kind: MainKind) -> Option<Vec<String>> {
     if let Some(read) = groups(title, kind) {
         return Some(read);
     }
@@ -381,19 +381,19 @@ pub fn possible_groups(title: &str, kind: ArrKind) -> Option<Vec<String>> {
 }
 
 /// Every group one of the supported versions reads in the title, "" for none. `None` when they are not known.
-pub fn groups(title: &str, kind: ArrKind) -> Option<Vec<String>> {
+pub fn groups(title: &str, kind: MainKind) -> Option<Vec<String>> {
     // Sonarr trims the title, Radarr does not.
     if title.starts_with(char::is_whitespace) || title.contains(['【', '】']) || unreadable(title).is_some() {
         return None;
     }
     let name = match kind {
-        ArrKind::Sonarr => without_extension(title, kind).trim(),
-        ArrKind::Radarr => without_extension(title, kind).trim_matches(['-', '_']).trim(),
+        MainKind::Sonarr => without_extension(title, kind).trim(),
+        MainKind::Radarr => without_extension(title, kind).trim_matches(['-', '_']).trim(),
     };
     if name.starts_with('[') {
         return bracket_group(name, kind).map(|g| vec![g]);
     }
-    if kind == ArrKind::Radarr {
+    if kind == MainKind::Radarr {
         if let Some(simple) = simple_title(title) {
             return Some(dash_groups(clean(simple.trim(), kind)?, kind));
         }
@@ -433,7 +433,7 @@ pub fn groups(title: &str, kind: ArrKind) -> Option<Vec<String>> {
 
 /// The name without the tags and words the *arr take off its end before they look for a group.
 /// `None` when a website may be cut off its front.
-fn clean(name: &str, kind: ArrKind) -> Option<&str> {
+fn clean(name: &str, kind: MainKind) -> Option<&str> {
     let mut name = without_extension(name, kind);
     if is_match(&WEBSITE, name) {
         return None;
@@ -449,7 +449,7 @@ fn clean(name: &str, kind: ArrKind) -> Option<&str> {
     }
     loop {
         let shorter = match name.rsplit_once('-') {
-            Some((head, word)) if kind == ArrKind::Radarr && word.eq_ignore_ascii_case("obfuscation") => head,
+            Some((head, word)) if kind == MainKind::Radarr && word.eq_ignore_ascii_case("obfuscation") => head,
             _ => without_poster_word(name),
         };
         if shorter.len() == name.len() {
@@ -492,8 +492,8 @@ static ALWAYS: [LazyLock<Regex>; 2] = [
 
 /// The groups known by name in `name`: those some version may find, and those every version finds.
 /// `YTS.MX_` is `YTS` where a word has to end.
-fn known_groups(name: &str, kind: ArrKind) -> (Vec<&str>, Vec<&str>) {
-    let of = usize::from(kind == ArrKind::Sonarr);
+fn known_groups(name: &str, kind: MainKind) -> (Vec<&str>, Vec<&str>) {
+    let of = usize::from(kind == MainKind::Sonarr);
     let some = EXCEPTIONS[of].captures_iter(name).flatten().filter_map(|c| c.get(1).or_else(|| c.get(2)));
     let every = ALWAYS[of].find_iter(name).flatten();
     (some.map(|m| m.as_str()).collect(), every.map(|m| m.as_str()).collect())
@@ -501,7 +501,7 @@ fn known_groups(name: &str, kind: ArrKind) -> (Vec<&str>, Vec<&str>) {
 
 /// The groups the versions of the *arr read in a cleaned name: one of the [`EXCEPTIONS`], which goes
 /// before anything else where a version has it, or the last `-GROUP`.
-fn dash_groups(name: &str, kind: ArrKind) -> Vec<String> {
+fn dash_groups(name: &str, kind: MainKind) -> Vec<String> {
     let (some, every) = known_groups(name, kind);
     if let Some(last) = every.last()
         && every == some
@@ -520,7 +520,7 @@ fn dash_groups(name: &str, kind: ArrKind) -> Vec<String> {
     };
     // Radarr refuses a few language words since 5.28.
     let mut out = vec![behind_a_dash(true)];
-    if kind == ArrKind::Radarr {
+    if kind == MainKind::Radarr {
         out.push(behind_a_dash(false));
     }
     out.extend(some.into_iter().chain(every));
@@ -532,7 +532,7 @@ fn dash_groups(name: &str, kind: ArrKind) -> Vec<String> {
 /// The last match of the *arr's `ReleaseGroupRegex`: a word behind a dash, or two joined by one, that
 /// is no tail of a known tag (`WEB-DL`, `DTS-HD`) and has no resolution behind it; or a `[word]` at the
 /// end. `words`: refuse the language words of Radarr's later versions.
-fn last_dash_group(name: &str, kind: ArrKind, words: bool) -> Option<Range<usize>> {
+fn last_dash_group(name: &str, kind: MainKind, words: bool) -> Option<Range<usize>> {
     let lower = name.to_ascii_lowercase();
     let b = lower.as_bytes();
     let word_end = |from: usize| from + b[from..].iter().take_while(|c| c.is_ascii_alphanumeric()).count();
@@ -548,7 +548,7 @@ fn last_dash_group(name: &str, kind: ArrKind, words: bool) -> Option<Range<usize
         TAGS.iter().any(|t| s.ends_with(t))
             // `-05`, and with it `2024-05`
             || (n == 2 && s[..end - 2].ends_with('-'))
-            || (kind == ArrKind::Radarr
+            || (kind == MainKind::Radarr
                 && (s.ends_with("web-rip")
                     || s.ends_with("-hdrip")
                     || s.strip_suffix("-bit").is_some_and(|s| digits(s) > 0)
@@ -652,7 +652,7 @@ fn is_technical(word: &str) -> bool {
 /// A `[Group]` in front of the name (anime): the *arr's first group rule. Only the plain shape,
 /// one bracket without a dot (a website prefix is dropped first), none behind it, a name that is
 /// no quality word; the corpus shows both *arr agree there.
-fn bracket_group(title: &str, kind: ArrKind) -> Option<String> {
+fn bracket_group(title: &str, kind: MainKind) -> Option<String> {
     let rest = title.strip_prefix('[')?;
     let (name, after) = rest.split_once(']')?;
     let plain = !name.is_empty()
@@ -666,11 +666,11 @@ fn bracket_group(title: &str, kind: ArrKind) -> Option<String> {
     // `[Group][Second]` and `[Group] [Second]`: Sonarr takes both as the group, Radarr the first.
     let next = after.trim_start_matches([' ', '_', '-', '.']);
     // `[Group] 1917…`: without a name in front of the year Radarr takes the bracket for the name.
-    let year_first = kind == ArrKind::Radarr
+    let year_first = kind == MainKind::Radarr
         && next.trim_start_matches('(').as_bytes().first_chunk::<4>().is_some_and(|y| y.iter().all(u8::is_ascii_digit));
     // `[Group] Name S01-S02 […]`: some versions of Sonarr take all of it up to the last bracket.
     static SEASONS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)S\d+\W?-\W?S?\d"));
-    let seasons = kind == ArrKind::Sonarr && is_match(&SEASONS, after);
+    let seasons = kind == MainKind::Sonarr && is_match(&SEASONS, after);
     (plain && !next.is_empty() && !next.starts_with('[') && !year_first && !seasons).then(|| name.to_owned())
 }
 
@@ -678,7 +678,7 @@ fn bracket_group(title: &str, kind: ArrKind) -> Option<String> {
 mod tests {
     use super::*;
 
-    use ArrKind::{Radarr, Sonarr};
+    use MainKind::{Radarr, Sonarr};
 
     /// What Radarr 5.0.3 to 7.1.2 and Sonarr 4.0.0 to 4.0.20 answered; `None` where they differ.
     #[test]

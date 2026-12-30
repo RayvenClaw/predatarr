@@ -7,7 +7,7 @@
 use sqlx::SqlitePool;
 
 use super::verify::{self, Decision, Subject};
-use crate::arr::ArrKind;
+use crate::arr::MainKind;
 use crate::arr::models::QualityProfile;
 use crate::db::library as lib;
 use crate::db::queue as qdb;
@@ -75,7 +75,7 @@ pub async fn load(
     db: &SqlitePool,
     index: &TitleIndex,
     instance_id: i64,
-    kind: ArrKind,
+    kind: MainKind,
     title: &str,
 ) -> Result<Option<Gate>, sqlx::Error> {
     let TitleVerdict::Own { item } =
@@ -102,8 +102,8 @@ pub async fn load(
     };
     let mut pack = false;
     let items: Vec<(&'static str, i64)> = match (kind, data.kind) {
-        (ArrKind::Radarr, MediaKind::Movie) => vec![("movie", arr_id)],
-        (ArrKind::Sonarr, MediaKind::Series) => {
+        (MainKind::Radarr, MediaKind::Movie) => vec![("movie", arr_id)],
+        (MainKind::Sonarr, MediaKind::Series) => {
             let Some(ep) = facts::episodes(title) else { return Ok(None) };
             let Some(season) = ep.season else { return Ok(None) };
             let ids: Vec<i64> = if ep.full_season || ep.numbers.is_empty() {

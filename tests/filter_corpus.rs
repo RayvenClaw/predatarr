@@ -5,7 +5,7 @@
 //!
 //! predatarr may answer "unknown" anywhere; wherever it answers for sure, it must agree.
 
-use predatarr::arr::ArrKind;
+use predatarr::arr::MainKind;
 use predatarr::arr::models::CustomFormat;
 use predatarr::filter::facts::{self, EpisodeTitles, Facts, Source};
 use predatarr::filter::formats::{Formats, Release};
@@ -36,7 +36,7 @@ struct Tally {
     languages_known: usize,
 }
 
-fn media(kind: ArrKind, entry: &Value) -> Option<MediaFacts> {
+fn media(kind: MainKind, entry: &Value) -> Option<MediaFacts> {
     let m = entry.get("media").filter(|m| !m.is_null())?;
     let original = m["original_language"]
         .as_str()
@@ -68,7 +68,13 @@ struct Feed<'a> {
 const PARSE: Feed<'static> = Feed { attrs: &[], torrent: true, multi: &[], version: None };
 
 /// The facts of a corpus entry, as the proxy would gather them with the *arr's library item.
-fn gather(kind: ArrKind, title: &str, feed: &Feed<'_>, media: Option<&MediaFacts>, episode_titles: &[String]) -> Facts {
+fn gather(
+    kind: MainKind,
+    title: &str,
+    feed: &Feed<'_>,
+    media: Option<&MediaFacts>,
+    episode_titles: &[String],
+) -> Facts {
     // The probe recorded the matched episodes' titles in the order of their numbers.
     let mut titles = EpisodeTitles::default();
     if let Some(e) = facts::episodes_since(title, feed.version) {
@@ -113,7 +119,7 @@ fn compare_formats(
     }
 }
 
-fn check(app: &str, kind: ArrKind, data: &Value) -> (Vec<String>, Tally) {
+fn check(app: &str, kind: MainKind, data: &Value) -> (Vec<String>, Tally) {
     let formats: Vec<CustomFormat> = serde_json::from_value(data["custom_formats"].clone()).unwrap();
     let engine = Formats::build(kind, &formats);
     assert!(engine.broken.is_empty(), "{app}: formats that did not compile: {:?}", engine.broken);
@@ -155,7 +161,7 @@ fn check(app: &str, kind: ArrKind, data: &Value) -> (Vec<String>, Tally) {
             }
         }
         // Radarr parses languages and editions from its simple title: ours must be the same.
-        if kind == ArrKind::Radarr
+        if kind == MainKind::Radarr
             && let Some(ours) = title::simple_title(title)
             && Some(ours.as_str()) != entry["simple"].as_str()
         {
@@ -205,7 +211,7 @@ fn check(app: &str, kind: ArrKind, data: &Value) -> (Vec<String>, Tally) {
 }
 
 /// The interactive-search releases of the attribute probe: languages and flags from the feed.
-fn check_attributes(app: &str, kind: ArrKind, c: &Value) -> Vec<String> {
+fn check_attributes(app: &str, kind: MainKind, c: &Value) -> Vec<String> {
     let data = &c[app];
     let formats: Vec<CustomFormat> = serde_json::from_value(data["custom_formats"].clone()).unwrap();
     let engine = Formats::build(kind, &formats);
@@ -279,7 +285,7 @@ fn agrees_with_the_arr_wherever_it_is_sure() {
     let c = corpus();
     let mut wrong = Vec::new();
     let mut tallies = Vec::new();
-    for (app, kind) in [("radarr", ArrKind::Radarr), ("sonarr", ArrKind::Sonarr)] {
+    for (app, kind) in [("radarr", MainKind::Radarr), ("sonarr", MainKind::Sonarr)] {
         let (w, t) = check(app, kind, &c[app]);
         wrong.extend(w);
         wrong.extend(check_attributes(app, kind, &c));
@@ -314,7 +320,7 @@ fn agrees_with_the_arr_wherever_it_is_sure() {
 fn agrees_with_every_version_from_the_instances_on() {
     let c = fixture("filter-versions.json");
     let mut wrong = Vec::new();
-    for (app, kind) in [("radarr", ArrKind::Radarr), ("sonarr", ArrKind::Sonarr)] {
+    for (app, kind) in [("radarr", MainKind::Radarr), ("sonarr", MainKind::Sonarr)] {
         let versions = |v: &Value| -> Vec<Version> {
             v["versions"].as_array().unwrap().iter().filter_map(|v| version(v.as_str()?)).collect()
         };
@@ -336,7 +342,7 @@ fn agrees_with_every_version_from_the_instances_on() {
                     break;
                 }
                 let (facts, original) = facts_of(kind, since, title);
-                let episodes = facts::episodes_since(title, since).filter(|_| kind == ArrKind::Sonarr);
+                let episodes = facts::episodes_since(title, since).filter(|_| kind == MainKind::Sonarr);
                 let mut asked = 0;
                 let mut qualities = Vec::new();
                 for (versions, a) in &answers {
@@ -366,7 +372,7 @@ fn agrees_with_every_version_from_the_instances_on() {
                     if let Some(e) = &facts.edition {
                         say("edition", e.clone(), text("edition"));
                     }
-                    if kind == ArrKind::Radarr {
+                    if kind == MainKind::Radarr {
                         if let Some(ours) = title::simple_title(title) {
                             say("simple title", ours, text("simple"));
                         }
@@ -423,7 +429,7 @@ fn agrees_with_every_version_from_the_instances_on() {
 fn a_group_format_is_judged_by_what_every_version_reads() {
     let c = fixture("filter-versions.json");
     let mut wrong = Vec::new();
-    for (app, kind) in [("radarr", ArrKind::Radarr), ("sonarr", ArrKind::Sonarr)] {
+    for (app, kind) in [("radarr", MainKind::Radarr), ("sonarr", MainKind::Sonarr)] {
         let mut sure = 0;
         for entry in c[app]["titles"].as_array().unwrap() {
             let title = entry["title"].as_str().unwrap();
@@ -456,12 +462,12 @@ fn a_group_format_is_judged_by_what_every_version_reads() {
 }
 
 /// The quality of an answer: name, resolution, and the values of the source and modifier conditions.
-fn quality_of(kind: ArrKind, answer: &Value) -> (&str, i64, i64, i64) {
+fn quality_of(kind: MainKind, answer: &Value) -> (&str, i64, i64, i64) {
     let sources: &[&str] = match kind {
-        ArrKind::Radarr => {
+        MainKind::Radarr => {
             &["unknown", "cam", "telesync", "telecine", "workprint", "dvd", "tv", "webdl", "webrip", "bluray"]
         }
-        ArrKind::Sonarr => &["unknown", "television", "televisionRaw", "web", "webRip", "dvd", "bluray", "blurayRaw"],
+        MainKind::Sonarr => &["unknown", "television", "televisionRaw", "web", "webRip", "dvd", "bluray", "blurayRaw"],
     };
     let modifiers = ["none", "regional", "screener", "rawhd", "brdisk", "remux"];
     let value = |list: &[&str], key: &str, default: &str| {
@@ -471,8 +477,8 @@ fn quality_of(kind: ArrKind, answer: &Value) -> (&str, i64, i64, i64) {
     let name = answer["quality"].as_str().unwrap_or("?");
     // Sonarr has no modifiers; ours only serve Radarr's condition.
     let modifier = match kind {
-        ArrKind::Radarr => value(&modifiers, "modifier", "none"),
-        ArrKind::Sonarr => predatarr_modifier(name),
+        MainKind::Radarr => value(&modifiers, "modifier", "none"),
+        MainKind::Sonarr => predatarr_modifier(name),
     };
     (name, answer["resolution"].as_i64().unwrap_or_default(), value(sources, "source", "unknown"), modifier)
 }
@@ -486,7 +492,7 @@ fn predatarr_modifier(name: &str) -> i64 {
 }
 
 /// The facts of a title with a library item in Korean and episode titles that name no language.
-fn facts_of(kind: ArrKind, version: Option<Version>, title: &str) -> (Facts, Lang) {
+fn facts_of(kind: MainKind, version: Option<Version>, title: &str) -> (Facts, Lang) {
     let original = "Korean";
     let media = MediaFacts { title: "Zzz".to_owned(), year: None, original: Some(original) };
     let mut titles = EpisodeTitles::default();
@@ -512,7 +518,7 @@ fn facts_of(kind: ArrKind, version: Option<Version>, title: &str) -> (Facts, Lan
 #[test]
 fn quality_names_exist_in_the_arr() {
     let c = corpus();
-    for (app, kind) in [("radarr", ArrKind::Radarr), ("sonarr", ArrKind::Sonarr)] {
+    for (app, kind) in [("radarr", MainKind::Radarr), ("sonarr", MainKind::Sonarr)] {
         let defs: Vec<(String, i64)> = c[app]["qualities"]
             .as_array()
             .unwrap()
@@ -536,7 +542,7 @@ fn quality_names_exist_in_the_arr() {
 #[test]
 fn language_ids_match_the_arr() {
     let c = corpus();
-    for (app, kind) in [("radarr", ArrKind::Radarr), ("sonarr", ArrKind::Sonarr)] {
+    for (app, kind) in [("radarr", MainKind::Radarr), ("sonarr", MainKind::Sonarr)] {
         for (name, id) in c[app]["enums"]["LanguageSpecification"].as_object().unwrap() {
             let ours = language::by_id(kind, id.as_i64().unwrap()).map(str::to_lowercase);
             assert_eq!(ours.as_deref(), Some(name.as_str()), "{app}: language id {id}");
@@ -550,7 +556,7 @@ fn language_ids_match_the_arr() {
 #[test]
 fn no_title_can_crash_the_parser() {
     let c = corpus();
-    for (app, kind) in [("radarr", ArrKind::Radarr), ("sonarr", ArrKind::Sonarr)] {
+    for (app, kind) in [("radarr", MainKind::Radarr), ("sonarr", MainKind::Sonarr)] {
         let formats: Vec<CustomFormat> = serde_json::from_value(c[app]["custom_formats"].clone()).unwrap();
         let engine = Formats::build(kind, &formats);
         let base: Vec<&str> =

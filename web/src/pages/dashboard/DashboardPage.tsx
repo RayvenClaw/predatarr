@@ -33,6 +33,7 @@ import { GettingStarted, useGuideHidden, WaitingForYou } from "./GettingStarted"
 import { ProblemsCard } from "./ProblemsCard";
 import { SavedViewsCard } from "./SavedViews";
 import { CARD_MIN_REM, instanceCard } from "./layout";
+import { appName } from "../../lib/apps";
 
 /**
  * The statuses the kind tiles count (and Blocked counts violations only): their links filter the
@@ -89,7 +90,7 @@ function InstanceCard({
               <Link to={`/instances/${inst.id}`}>{inst.name}</Link>
             </h2>
             <span className={ui.hint}>
-              {inst.kind === "radarr" ? "Radarr" : "Sonarr"}
+              {appName(inst.kind)}
               {inst.version && ` ${inst.version}`} · {plural(inst.items, "item")}
             </span>
           </div>
@@ -220,7 +221,7 @@ export function DashboardPage() {
     <>
       <PageHeader
         title="Dashboard"
-        description="What needs you, and how each Radarr and Sonarr is doing."
+        description="What needs you, and how each of your apps is doing."
         actions={
           hasCards &&
           (editing ? (
@@ -277,7 +278,7 @@ export function DashboardPage() {
               </Link>
             }
           >
-            Connect a Radarr or Sonarr to start finding files that miss your targets.
+            Connect Radarr, Sonarr or another app to start finding files that miss your targets.
           </EmptyState>
         </Card>
       )}

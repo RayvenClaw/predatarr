@@ -18,6 +18,7 @@ import {
 } from "../../components/ui";
 import { arrErrorText, formatCount } from "../../lib/format";
 import s from "./Instances.module.css";
+import { appOf } from "../../lib/apps";
 
 const URL_MAX = 512;
 
@@ -158,10 +159,9 @@ export function WebhookCard({ inst }: { inst: Instance }) {
       <h2 className={ui.cardTitle}>Webhook</h2>
       <div className={s.stack}>
         <p className={ui.hint}>
-          The {inst.kind === "radarr" ? "Radarr" : "Sonarr"} connection “Webhook (predatarr)” tells
-          predatarr about grabs, imports and new {inst.kind === "radarr" ? "movies" : "series"} as
-          they happen, instead of at the next check. predatarr still reads every change from the
-          *arr itself.
+          The {appOf(inst.kind).name} connection “Webhook (predatarr)” tells predatarr about grabs,
+          imports and new {appOf(inst.kind).titles} as they happen, instead of at the next check.
+          predatarr still reads every change from the *arr itself.
         </p>
         {hook.isPending && <Loading />}
         {data && (

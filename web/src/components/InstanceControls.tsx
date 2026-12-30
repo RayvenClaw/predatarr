@@ -6,6 +6,7 @@ import { api, unwrap } from "../api/client";
 import { keys, type Instance } from "../api/queries";
 import { formatCount, label, PHASE_LABEL, plural, syncErrorText } from "../lib/format";
 import { Alert, Button, Chip, ErrorText, Progress, RelTime, ui } from "./ui";
+import { appName } from "../lib/apps";
 
 /** A one-word state with icon + text. */
 export function InstanceState({ inst }: { inst: Instance }) {
@@ -72,7 +73,7 @@ function HeldAlert({
       ),
     onSuccess: () => void qc.invalidateQueries({ queryKey: keys.instances }),
   });
-  const app = inst.kind === "radarr" ? "Radarr" : "Sonarr";
+  const app = appName(inst.kind);
   return (
     <Alert tone="warn" icon="!">
       <strong>The library was not updated</strong>
@@ -147,8 +148,7 @@ export function InstanceAlerts({ inst, linkToEdit }: { inst: Instance; linkToEdi
       {inst.health.errors + inst.health.warnings > 0 && (
         <Alert tone={inst.health.errors > 0 ? "danger" : "warn"} icon="⚠">
           <strong>
-            {inst.kind === "radarr" ? "Radarr" : "Sonarr"} reports{" "}
-            {countText(inst.health.errors, "error")}
+            {appName(inst.kind)} reports {countText(inst.health.errors, "error")}
             {inst.health.errors > 0 && inst.health.warnings > 0 ? ", " : ""}
             {countText(inst.health.warnings, "warning")}
           </strong>

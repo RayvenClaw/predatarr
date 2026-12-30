@@ -95,9 +95,9 @@ export const HELP: Record<string, { id: string; content: ReactNode }> = {
     content: (
       <>
         <p>
-          An instance is one Radarr or Sonarr server. predatarr reads its library, checks every file
-          against a target, and asks it to search when a file falls short. It never deletes movies,
-          series or files.
+          An instance is one server of Radarr, Sonarr, Lidarr, Readarr, Chaptarr or Whisparr.
+          predatarr reads its library, checks every file against a target, and asks it to search
+          when a file falls short. It never deletes movies, series or files.
         </p>
         <ol>
           <li>Add it with its address and API key (in the *arr under Settings → General).</li>

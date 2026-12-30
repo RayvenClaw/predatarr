@@ -2,15 +2,17 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, unwrap } from "../../api/client";
-import { keys, type ItemDetail } from "../../api/queries";
+import { keys, useAppKind, type ItemDetail } from "../../api/queries";
 import { Button, ErrorText, RelTime, ui } from "../../components/ui";
 import { inSentence } from "../../lib/format";
 import { IgnoreDialog } from "./IgnoreDialog";
 import { oneLine, refreshItemViews, type IgnoreOptions } from "./actions";
+import { appOf, capital } from "../../lib/apps";
 
 export function SeriesIgnore({ item, detail }: { item: ItemDetail["item"]; detail: ItemDetail }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
+  const app = appOf(useAppKind(item.instance_id));
   const current = detail.series_ignore;
   const path = { id: item.instance_id, series: item.series_arr_id ?? 0 };
   const refresh = () => {
@@ -42,7 +44,7 @@ export function SeriesIgnore({ item, detail }: { item: ItemDetail["item"]; detai
       {current ? (
         <>
           <span className={ui.muted}>
-            Series ignored
+            {capital(app.title)} ignored
             {current.until ? (
               <>
                 {" "}
@@ -51,7 +53,7 @@ export function SeriesIgnore({ item, detail }: { item: ItemDetail["item"]; detai
             ) : (
               ""
             )}
-            {current.reason ? `: ${inSentence(current.reason)}` : ""}. Later episodes are ignored
+            {current.reason ? `: ${inSentence(current.reason)}` : ""}. Later {app.items} are ignored
             too.
           </span>
           <Button
@@ -60,12 +62,12 @@ export function SeriesIgnore({ item, detail }: { item: ItemDetail["item"]; detai
             disabled={undo.isPending}
             onClick={() => undo.mutate()}
           >
-            Unignore series
+            Unignore {app.title}
           </Button>
         </>
       ) : (
         <Button size="sm" onClick={() => setOpen(true)}>
-          Ignore series…
+          Ignore {app.title}…
         </Button>
       )}
       {/* Mounted only while open, like the drawer's and the bulk bar's: each opening starts
@@ -73,7 +75,7 @@ export function SeriesIgnore({ item, detail }: { item: ItemDetail["item"]; detai
       {open && (
         <IgnoreDialog
           count={1}
-          series
+          series={app}
           open
           onOpenChange={(o) => {
             setOpen(o);

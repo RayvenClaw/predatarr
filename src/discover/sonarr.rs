@@ -217,7 +217,7 @@ pub async fn add_body(
     opts: &Options,
 ) -> Result<Value, ActError> {
     let shared = Dest {
-        kind: crate::arr::ArrKind::Sonarr,
+        kind: crate::arr::MainKind::Sonarr,
         instance_id: dest.instance_id,
         root_folder: &dest.root_folder,
         quality_profile_id: dest.quality_profile_id,

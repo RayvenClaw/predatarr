@@ -1972,7 +1972,7 @@ export interface paths {
         put?: never;
         /**
          * Hunt a whole season, or every season, of a series with season searches: one search unit per
-         *     season, however many of its episodes need a fix. Sonarr only.
+         *     season, however many of its episodes need a fix. Sonarr and Whisparr 2 only.
          */
         post: operations["group_hunt"];
         delete?: never;
@@ -5080,7 +5080,7 @@ export interface components {
             scope: string;
         };
         /** @enum {string} */
-        ArrKind: "radarr" | "sonarr";
+        ArrKind: "radarr" | "sonarr" | "lidarr" | "readarr" | "chaptarr" | "whisparr" | "whisparr_v3";
         /** @description What one *arr request got (spec §8.6). */
         ArrRequestOut: {
             /** @description What each indexer asked answered (the request log rows). */
@@ -11038,7 +11038,10 @@ export interface components {
         };
         /** @description One rating of a title. */
         RatingInfo: {
-            /** @description `imdb`, `tmdb`, `metacritic`, `rottenTomatoes`, `trakt`, or `sonarr`. */
+            /**
+             * @description `imdb`, `tmdb`, `metacritic`, `rottenTomatoes`, `trakt`, or the app that names no source:
+             *     `sonarr`, `lidarr`, `readarr`, `chaptarr`.
+             */
             source: string;
             /**
              * Format: double

@@ -9,6 +9,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use utoipa::ToSchema;
 
+use crate::arr::ArrKind;
 use crate::lang::{ExternalSub, Lang, Track};
 
 pub const MAX_ALTERNATIVES: usize = 8;
@@ -292,8 +293,9 @@ impl TargetDef {
         if self.name.is_empty() || self.name.chars().count() > NAME_MAX || self.name.chars().any(char::is_control) {
             return Err("Name must be 1–64 characters without control characters.");
         }
-        if self.accept.is_empty() || self.accept.len() > MAX_ALTERNATIVES {
-            return Err("A target needs 1–8 alternatives.");
+        // None: any language will do, and only the quality is judged.
+        if self.accept.len() > MAX_ALTERNATIVES {
+            return Err("A target has at most 8 alternatives.");
         }
         for alt in &self.accept {
             if alt.audio.is_none() && alt.subtitles.is_none() {
@@ -326,6 +328,22 @@ impl TargetDef {
         Ok(())
     }
 
+    /// The target as it holds for the files of this app: music and books have no audio or subtitle
+    /// languages the app tells, and no resolution, so only their quality is judged. Readarr and
+    /// Chaptarr list no custom-format score with a file either.
+    pub fn for_kind(mut self, kind: Option<ArrKind>) -> Self {
+        let Some(kind) = kind.filter(|k| k.works()) else { return self };
+        self.accept.clear();
+        self.upgrade_until = None;
+        self.quality.min_resolution = None;
+        self.quality.reject_low_sources = None;
+        if kind != ArrKind::Lidarr {
+            self.quality.min_cf_score = None;
+            self.quality.meets_cutoff_score = false;
+        }
+        self
+    }
+
     /// The subtitle policy in force: `unknown` when the target predates the setting.
     pub fn subtitle_policy(&self) -> UndeterminedSubtitles {
         self.undetermined_subtitles.unwrap_or_default()
@@ -354,13 +372,14 @@ impl TargetDef {
             Some(l) => matches!(r, LangRef::Original) || possible(l),
             None => true,
         };
-        self.preferred().iter().any(|alt| {
-            let Some(rule) = &alt.audio else { return true };
-            match lang_set(&rule.any_of, &rule.all_of) {
-                (Mode::Any, langs) => langs.iter().any(can),
-                (Mode::All, langs) => langs.iter().all(can),
-            }
-        })
+        self.accept.is_empty()
+            || self.preferred().iter().any(|alt| {
+                let Some(rule) = &alt.audio else { return true };
+                match lang_set(&rule.any_of, &rule.all_of) {
+                    (Mode::Any, langs) => langs.iter().any(can),
+                    (Mode::All, langs) => langs.iter().all(can),
+                }
+            })
     }
 
     /// Audio languages any alternative asks for, `$original` resolved.
@@ -777,14 +796,16 @@ fn judge(target: &TargetDef, facts: &Facts<'_>, policy: Policy, unclear: Unclear
     };
 
     let mut alternatives = Vec::with_capacity(target.accept.len());
-    let mut accept = Tri::Fail;
+    // Without an alternative every language is right.
+    let none = if target.accept.is_empty() { Tri::Pass } else { Tri::Fail };
+    let mut accept = none;
     let mut inferred = false;
     let mut audio_ok_subs_missing = false;
     let mut unclear_used = false;
     // Only the preferred alternatives decide the status; later ones still
     // show in the trace and let a download count as better (queue::verify).
     let until = target.preferred().len();
-    let mut preferred = Tri::Fail;
+    let mut preferred = none;
     for (i, alt) in target.accept.iter().enumerate() {
         let mut clauses = Vec::new();
         let mut result = Tri::Pass;
@@ -842,7 +863,7 @@ fn judge(target: &TargetDef, facts: &Facts<'_>, policy: Policy, unclear: Unclear
             upgrade_until: target.upgrade_until,
             preferred: target.upgrade_until.map(|_| preferred),
             quality: Some(quality),
-            media_info_missing: file.audio.is_none(),
+            media_info_missing: file.audio.is_none() && !target.accept.is_empty(),
             subtitles_unclear: false,
         },
     };
@@ -1446,7 +1467,8 @@ mod tests {
         };
         assert!(ok(serde_json::json!({ "name": " x ", "accept": [{ "audio": { "any_of": ["de"] } }] })).is_ok());
         assert!(ok(serde_json::json!({ "name": "", "accept": [{ "audio": { "any_of": ["de"] } }] })).is_err());
-        assert!(ok(serde_json::json!({ "name": "x", "accept": [] })).is_err());
+        assert!(ok(serde_json::json!({ "name": "x", "accept": [] })).is_ok(), "any language");
+        assert!(ok(serde_json::json!({ "name": "x", "accept": [], "upgrade_until": 1 })).is_err());
         assert!(ok(serde_json::json!({ "name": "x", "accept": [{}] })).is_err());
         assert!(ok(serde_json::json!({ "name": "x", "accept": [{ "audio": {} }] })).is_err());
         assert!(ok(serde_json::json!({ "name": "x", "accept": [{ "audio": { "any_of": [] } }] })).is_err());

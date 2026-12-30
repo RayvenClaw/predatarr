@@ -50,6 +50,8 @@ import { GroupHuntButton } from "../findings/GroupHunt";
 import { skippedText, useItemAction } from "../findings/actions";
 import { libraryKeys, refreshTitle, useLibraryTitle } from "./queries";
 import s from "./Library.module.css";
+import { seasonTitle } from "../../lib/format";
+import { appName, appOf, capital, hasSeasons, isMain, isWorks } from "../../lib/apps";
 
 /** What a page shows is read again from the *arr once it is older than this. */
 const STALE_AFTER = 600;
@@ -141,18 +143,21 @@ function EpisodeRow({
   file,
   differs,
   now,
+  numbered,
 }: {
   e: LibraryEpisode;
   file: LibraryFile | undefined;
   differs: Difference[] | undefined;
   now: number;
+  /** Episodes have a number and air; scenes, albums and books come out. */
+  numbered: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const aired = e.air_date != null && e.air_date <= now;
   const state = file ? (
     <span className={s.quality}>{file.quality}</span>
   ) : !aired ? (
-    <span className={s.muted}>{e.air_date ? "Not aired" : "TBA"}</span>
+    <span className={s.muted}>{e.air_date ? (numbered ? "Not aired" : "Not out yet") : "TBA"}</span>
   ) : e.monitored ? (
     <span className={s.missingText}>Missing</span>
   ) : (
@@ -161,7 +166,7 @@ function EpisodeRow({
   return (
     <>
       <tr className={cx(!e.monitored && s.unmonitoredRow)}>
-        <td className={s.num}>{e.episode}</td>
+        {numbered && <td className={s.num}>{e.episode}</td>}
         <td>
           {file ? (
             <button
@@ -186,7 +191,7 @@ function EpisodeRow({
       </tr>
       {differs && (
         <tr className={s.differsRow}>
-          <td />
+          {numbered && <td />}
           <td colSpan={5}>
             <div className={s.differs}>Differs from the season: {differenceText(differs)}</div>
           </td>
@@ -194,7 +199,7 @@ function EpisodeRow({
       )}
       {open && file && (
         <tr className={s.fileRow}>
-          <td />
+          {numbered && <td />}
           <td colSpan={5}>
             <FileFacts f={file} />
           </td>
@@ -237,6 +242,7 @@ const needsFix = (status: string | null | undefined) =>
 function HuntTitle({ d }: { d: LibraryDetail }) {
   const action = useItemAction();
   const [note, setNote] = useState("");
+  // An album and a book are searched one by one, seasons with one search each.
   if (d.media === "series")
     return d.episodes.some((e) => needsFix(e.status)) ? (
       <GroupHuntButton
@@ -282,25 +288,39 @@ function HuntTitle({ d }: { d: LibraryDetail }) {
 function searchLink(d: LibraryDetail): string {
   const movie = d.media === "movie";
   const q = movie && d.year ? `${d.title} ${d.year}` : d.title;
-  return `/indexers/search?${new URLSearchParams({ q, kind: movie ? "movie" : "tv" }).toString()}`;
+  // The search's own kinds are movies and series: anything else is searched everywhere.
+  const kind = !isMain(d.instance_kind) ? "any" : movie ? "movie" : "tv";
+  return `/indexers/search?${new URLSearchParams({ q, kind }).toString()}`;
 }
 
 function Seasons({ d }: { d: LibraryDetail }) {
   const now = useClock() / 1000;
   const files = new Map(d.files.map((f) => [f.id, f]));
   const seasons = new Map(d.seasons.map((x) => [x.number, x]));
-  const groups = bySeason(d.episodes);
+  const app = appOf(d.instance_kind);
+  const works = isWorks(d.instance_kind);
+  // Without numbers to go by, the newest stand first.
+  const numbered = d.instance_kind === "sonarr";
+  const groups = bySeason(
+    numbered
+      ? d.episodes
+      : [...d.episodes].sort(
+          (a, b) => b.season - a.season || (b.air_date ?? Infinity) - (a.air_date ?? Infinity),
+        ),
+  );
   if (groups.length === 0) {
     return (
-      <Panel title="Episodes">
-        <p className={s.muted}>Sonarr has listed no episodes for this series yet.</p>
+      <Panel title={capital(app.items)}>
+        <p className={s.muted}>
+          {app.name} has listed no {app.items} for this {app.title} yet.
+        </p>
       </Panel>
     );
   }
   // The newest regular season starts open; specials and older seasons are a click away.
   const openSeason = groups.find(([n]) => n > 0)?.[0] ?? groups[0]?.[0];
   return (
-    <section className={s.seasons} aria-label="Seasons">
+    <section className={s.seasons} aria-label={works ? capital(app.items) : "Seasons"}>
       {groups.map(([number, episodes]) => {
         const info = seasons.get(number);
         const have = episodes.filter((e) => e.file_id != null).length;
@@ -308,9 +328,9 @@ function Seasons({ d }: { d: LibraryDetail }) {
           (sum, e) => sum + (e.file_id != null ? (files.get(e.file_id)?.size ?? 0) : 0),
           0,
         );
-        const title = number === 0 ? "Specials" : `Season ${number}`;
+        const title = works ? capital(app.items) : seasonTitle(number);
         // Specials come from anywhere: nothing is usual among them.
-        const differences = number === 0 ? null : seasonDifferences(episodes, files);
+        const differences = number === 0 || works ? null : seasonDifferences(episodes, files);
         const odd = episodes.filter((e) => e.file_id != null && differences?.has(e.file_id)).length;
         const wanted =
           info?.episode_count ??
@@ -336,7 +356,7 @@ function Seasons({ d }: { d: LibraryDetail }) {
                     <>
                       {" "}
                       <Chip tone="warn" icon="!">
-                        {plural(odd, "episode differs", "episodes differ")}
+                        {plural(odd, `${app.item} differs`, `${app.items} differ`)}
                       </Chip>
                     </>
                   )}
@@ -349,7 +369,7 @@ function Seasons({ d }: { d: LibraryDetail }) {
           >
             {() => (
               <>
-                {episodes.some((e) => needsFix(e.status)) && (
+                {hasSeasons(d.instance_kind) && episodes.some((e) => needsFix(e.status)) && (
                   <div className={cx(ui.actions, s.seasonActions)}>
                     <GroupHuntButton
                       instanceId={d.instance_id}
@@ -363,9 +383,9 @@ function Seasons({ d }: { d: LibraryDetail }) {
                   <table className={cx(ui.table, s.episodes)} aria-label={title}>
                     <thead>
                       <tr>
-                        <th scope="col">#</th>
+                        {numbered && <th scope="col">#</th>}
                         <th scope="col">Title</th>
-                        <th scope="col">Air date</th>
+                        <th scope="col">{numbered ? "Air date" : "Released"}</th>
                         <th scope="col">File</th>
                         <th scope="col">Size</th>
                         <th scope="col">Finding</th>
@@ -379,6 +399,7 @@ function Seasons({ d }: { d: LibraryDetail }) {
                           file={e.file_id != null ? files.get(e.file_id) : undefined}
                           differs={e.file_id != null ? differences?.get(e.file_id) : undefined}
                           now={now}
+                          numbered={numbered}
                         />
                       ))}
                     </tbody>
@@ -405,8 +426,8 @@ function MovieFile({ d }: { d: LibraryDetail }) {
       ) : (
         <p className={s.muted}>
           {d.monitored
-            ? "Radarr has no file for this movie yet."
-            : "No file, and Radarr does not look for one (unmonitored)."}
+            ? `${appName(d.instance_kind)} has no file for this movie yet.`
+            : `No file, and ${appName(d.instance_kind)} does not look for one (unmonitored).`}
         </p>
       )}
     </Panel>
@@ -498,7 +519,7 @@ function Hero({ d }: { d: LibraryDetail }) {
 const INSTANTS = new Set(["Last aired", "Next airing"]);
 
 function Facts({ d }: { d: LibraryDetail }) {
-  const app = d.instance_kind === "radarr" ? "Radarr" : "Sonarr";
+  const app = appName(d.instance_kind);
   const dates: [string, number | null | undefined][] =
     d.media === "movie"
       ? [
@@ -718,7 +739,7 @@ function Title({ id }: { id: number }) {
       </>
     );
   }
-  const app = d.instance_kind === "radarr" ? "Radarr" : "Sonarr";
+  const app = appName(d.instance_kind);
   return (
     <>
       <PageHeader
@@ -756,7 +777,7 @@ function Title({ id }: { id: number }) {
       <div className={s.detailGrid}>
         <div className={s.detailMain}>
           {d.media === "movie" ? <MovieFile d={d} /> : <Seasons d={d} />}
-          <DubsPanel id={id} />
+          {isMain(d.instance_kind) && <DubsPanel id={id} />}
         </div>
         <Facts d={d} />
       </div>

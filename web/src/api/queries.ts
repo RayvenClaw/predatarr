@@ -71,6 +71,11 @@ export function useInstances({ poll = false }: { poll?: boolean } = {}) {
   });
 }
 
+/** Which app the instance is; `undefined` until the instances are known. */
+export function useAppKind(instance: number): Schemas["ArrKind"] | undefined {
+  return useInstances().data?.find((i) => i.id === instance)?.kind;
+}
+
 export function useTargets() {
   return useQuery({
     queryKey: keys.targets,

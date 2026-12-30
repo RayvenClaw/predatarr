@@ -17,6 +17,7 @@ import {
 } from "../../components/ui";
 import { testErrorText } from "../../lib/format";
 import s from "./Instances.module.css";
+import { APP_KINDS, APPS } from "../../lib/apps";
 
 type Kind = Schemas["ArrKind"];
 
@@ -241,8 +242,11 @@ export function InstanceForm({
               disabled={!!instance}
               onChange={(e) => set("kind", e.target.value as Kind)}
             >
-              <option value="radarr">Radarr (movies)</option>
-              <option value="sonarr">Sonarr (series)</option>
+              {APP_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {APPS[k].choice}
+                </option>
+              ))}
             </Select>
           )}
         </Field>
@@ -254,7 +258,7 @@ export function InstanceForm({
               className={ui.input}
               value={draft.name}
               maxLength={NAME_MAX}
-              placeholder={draft.kind === "radarr" ? "Radarr" : "Sonarr"}
+              placeholder={APPS[draft.kind].name}
               onChange={(e) => set("name", e.target.value)}
             />
           )}

@@ -182,9 +182,10 @@ export interface SettingsElsewhere {
 export const SETTINGS_ELSEWHERE: readonly SettingsElsewhere[] = [
   {
     to: "/instances",
-    title: "Radarr and Sonarr instances",
+    title: "Instances",
     description: "Connect an instance, and set what each one hunts for, how often and how hard.",
-    keywords: "radarr sonarr arr api key url hunt search limits cooldown interval connect",
+    keywords:
+      "radarr sonarr lidarr readarr chaptarr whisparr arr api key url hunt search limits cooldown interval connect",
   },
   {
     to: "/targets",
@@ -202,7 +203,7 @@ export const SETTINGS_ELSEWHERE: readonly SettingsElsewhere[] = [
   {
     to: "/indexers/sync",
     title: "Index sync",
-    description: "Put your indexers into Radarr and Sonarr, pointing at predatarr.",
+    description: "Put your indexers into your apps, pointing at predatarr.",
     keywords: "indexer sync radarr sonarr torznab",
   },
   {

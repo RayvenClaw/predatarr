@@ -41,6 +41,7 @@ import {
 } from "./queries";
 import s from "./Indexers.module.css";
 import { HELP } from "../../app/help";
+import { appName } from "../../lib/apps";
 
 type Level = SyncSettings["level"];
 
@@ -553,7 +554,7 @@ function InstanceSync({
       <div className={s.stack}>
         <h2 className={cx(ui.cardTitle, ui.flush)}>
           <Link to={`/instances/${inst.id}`}>{inst.name}</Link>{" "}
-          <Chip tone="outline">{inst.kind === "radarr" ? "Radarr" : "Sonarr"}</Chip>
+          <Chip tone="outline">{appName(inst.kind)}</Chip>
         </h2>
         {settings.isPending && <Loading />}
         {settings.isError && (
@@ -734,7 +735,7 @@ export function SyncPage() {
         crumbs={[{ label: "Indexers", to: "/indexers" }]}
         title="Index sync"
         help={HELP.sync}
-        description="Puts the linked indexers into Radarr and Sonarr as entries that point at predatarr. predatarr only changes the entries it made."
+        description="Puts the linked indexers into your apps as entries that point at predatarr. predatarr only changes the entries it made."
       />
       {instances.isPending && <Loading />}
       {instances.isError && (
@@ -746,7 +747,7 @@ export function SyncPage() {
       )}
       {instances.data?.length === 0 && (
         <Card>
-          <EmptyState title="No instances yet">Add a Radarr or Sonarr instance first.</EmptyState>
+          <EmptyState title="No instances yet">Add an instance first.</EmptyState>
         </Card>
       )}
       <div className={s.stack}>

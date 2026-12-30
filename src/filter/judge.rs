@@ -4,7 +4,7 @@
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use crate::arr::ArrKind;
+use crate::arr::MainKind;
 use crate::arr::models::{ProfileItem, QualityProfile};
 use crate::rules::{FileEvidence, Tri};
 
@@ -99,7 +99,7 @@ impl FileFacts {
 
 /// Whom a release is judged for (spec §3.1).
 pub struct Subject<'a> {
-    pub kind: ArrKind,
+    pub kind: MainKind,
     /// The profiles that judge; with several, all of them must reject.
     pub profiles: Vec<&'a QualityProfile>,
     /// The item's file, when the upgrade rule applies to this request.
@@ -259,7 +259,7 @@ pub enum Placement {
 }
 
 /// How a profile treats `parsed`'s quality.
-pub fn placement(kind: ArrKind, profile: &QualityProfile, parsed: &Parsed) -> Placement {
+pub fn placement(kind: MainKind, profile: &QualityProfile, parsed: &Parsed) -> Placement {
     match parsed.quality.map(|q| rank(profile, q.name(kind))) {
         None => Placement::Unknown,
         Some(None) => Placement::NotListed,
@@ -350,7 +350,7 @@ mod tests {
               "fields": [ { "name": "value", "value": "^LQ$" } ] } ] },
         ]))
         .unwrap();
-        Formats::build(ArrKind::Radarr, &cfs)
+        Formats::build(MainKind::Radarr, &cfs)
     }
 
     fn evidence(quality: &str, score: i64, cutoff_not_met: bool) -> FileEvidence {
@@ -368,8 +368,8 @@ mod tests {
     }
 
     fn verdict(profiles: &[&QualityProfile], file: Option<&FileFacts>, title: &str) -> Verdict {
-        let subject = Subject { kind: ArrKind::Radarr, profiles: profiles.to_vec(), file };
-        let parsed = quality::parse(title, ArrKind::Radarr);
+        let subject = Subject { kind: MainKind::Radarr, profiles: profiles.to_vec(), file };
+        let parsed = quality::parse(title, MainKind::Radarr);
         judge(
             &subject,
             &formats(),
@@ -403,9 +403,9 @@ mod tests {
     #[test]
     fn a_size_or_a_word_refuses_for_every_profile() {
         let (a, b) = (profile(1), profile(2));
-        let subject = Subject { kind: ArrKind::Radarr, profiles: vec![&a, &b], file: None };
+        let subject = Subject { kind: MainKind::Radarr, profiles: vec![&a, &b], file: None };
         let title = "Movie.2020.1080p.BluRay.x264-GRP";
-        let parsed = quality::parse(title, ArrKind::Radarr);
+        let parsed = quality::parse(title, MainKind::Radarr);
         let release = Release { title, size: 0, parsed: &parsed, facts: &Facts::default() };
         let ask = |size, words| judge(&subject, &formats(), &release, Bounds { size, words });
         assert_eq!(ask(Ok(true), Ok(false)), Verdict::Remove { rule: Rule::SizeLimit, profile: 1 });
@@ -522,8 +522,8 @@ mod tests {
     fn doubts_say_which_rule_could_not_decide() {
         let p = profile(1);
         let answer = |file: Option<&FileFacts>, title: &str| {
-            let subject = Subject { kind: ArrKind::Radarr, profiles: vec![&p], file };
-            let parsed = quality::parse(title, ArrKind::Radarr);
+            let subject = Subject { kind: MainKind::Radarr, profiles: vec![&p], file };
+            let parsed = quality::parse(title, MainKind::Radarr);
             let r = Release { title, size: 0, parsed: &parsed, facts: &Facts::default() };
             each(&subject, &formats().evaluate(&r), &parsed, Bounds::default()).remove(0).2
         };

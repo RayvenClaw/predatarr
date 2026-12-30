@@ -10,18 +10,10 @@ use crate::indexers::xml::Caps;
 /// Most characters of a title sent to an indexer.
 const MAX_QUERY_CHARS: usize = 120;
 
-fn caps_mode(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Movie => "movie-search",
-        Mode::TvSearch => "tv-search",
-        _ => "search",
-    }
-}
-
 fn takes_q(caps: Option<&Caps>, mode: Mode) -> bool {
     match caps {
         None => true,
-        Some(c) => c.mode(caps_mode(mode)).is_some_and(|m| m.params.iter().any(|p| p == "q")),
+        Some(c) => c.mode(mode.caps_name()).is_some_and(|m| m.params.iter().any(|p| p == "q")),
     }
 }
 

@@ -6,6 +6,7 @@ import type { Instance } from "../../api/queries";
 import { Card, Chip, ErrorText, ui } from "../../components/ui";
 import { formatCount, plural } from "../../lib/format";
 import s from "./Instances.module.css";
+import { appName } from "../../lib/apps";
 
 const LEVEL_TEXT = { off: "Off", add_remove: "Add and remove", full: "Full" } as const;
 
@@ -39,8 +40,7 @@ export function IndexersCard({ inst }: { inst: Instance }) {
       <p className={ui.hint}>
         {links.data ? (
           <>
-            {plural(linked, "indexer")} linked, {formatCount(synced)} in{" "}
-            {inst.kind === "radarr" ? "Radarr" : "Sonarr"}
+            {plural(linked, "indexer")} linked, {formatCount(synced)} in {appName(inst.kind)}
             {sync.data ? (
               <>
                 {" "}

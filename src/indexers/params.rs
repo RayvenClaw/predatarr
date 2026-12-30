@@ -18,6 +18,10 @@ pub enum Mode {
     Search,
     TvSearch,
     Movie,
+    /// Lidarr's search by artist and album.
+    Music,
+    /// Readarr's search by author and title.
+    Book,
 }
 
 impl Mode {
@@ -27,6 +31,19 @@ impl Mode {
             Self::Search => "search",
             Self::TvSearch => "tvsearch",
             Self::Movie => "movie",
+            Self::Music => "music",
+            Self::Book => "book",
+        }
+    }
+
+    /// What an indexer's caps call the function.
+    pub fn caps_name(self) -> &'static str {
+        match self {
+            Self::Movie => "movie-search",
+            Self::TvSearch => "tv-search",
+            Self::Music => "audio-search",
+            Self::Book => "book-search",
+            Self::Caps | Self::Search => "search",
         }
     }
 }
@@ -95,6 +112,11 @@ pub struct Query {
     pub tvdbid: Option<String>,
     pub tvmazeid: Option<String>,
     pub rid: Option<String>,
+    /// What a music search names, and what a book search does.
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub author: Option<String>,
+    pub title: Option<String>,
     pub year: Option<String>,
     pub genre: Option<String>,
     pub maxage: Option<String>,
@@ -129,6 +151,8 @@ impl Query {
             Some("search") => Mode::Search,
             Some("tvsearch") => Mode::TvSearch,
             Some("movie") => Mode::Movie,
+            Some("music") => Mode::Music,
+            Some("book") => Mode::Book,
             Some(_) => return Err(ParamError::NoSuchFunction),
         };
         let mut cat = Vec::new();
@@ -159,6 +183,9 @@ impl Query {
         let opt_digits = |name: &str, max: usize| -> Result<Option<String>, ParamError> {
             get(name).filter(|v| !v.is_empty()).map(|v| digits(v, max)).transpose()
         };
+        let opt_text = |name: &str, max: usize| -> Result<Option<String>, ParamError> {
+            Ok(get(name).map(|v| text(v, max)).transpose()?.flatten())
+        };
         let imdbid = match get("imdbid").filter(|v| !v.is_empty()) {
             None => None,
             Some(v) => {
@@ -176,7 +203,7 @@ impl Query {
         };
         Ok(Self {
             mode,
-            q: get("q").map(|v| text(v, MAX_Q)).transpose()?.flatten(),
+            q: opt_text("q", MAX_Q)?,
             cat,
             limit,
             offset,
@@ -188,8 +215,12 @@ impl Query {
             tvdbid: opt_digits("tvdbid", 12)?,
             tvmazeid: opt_digits("tvmazeid", 12)?,
             rid: opt_digits("rid", 12)?,
+            artist: opt_text("artist", MAX_Q)?,
+            album: opt_text("album", MAX_Q)?,
+            author: opt_text("author", MAX_Q)?,
+            title: opt_text("title", MAX_Q)?,
             year: opt_digits("year", 4)?,
-            genre: get("genre").map(|v| text(v, 64)).transpose()?.flatten(),
+            genre: opt_text("genre", 64)?,
             maxage: opt_digits("maxage", 5)?,
             owner: None,
         })
@@ -205,11 +236,20 @@ impl Query {
             && self.tvdbid.is_none()
             && self.tvmazeid.is_none()
             && self.rid.is_none()
+            && self.work().is_empty()
             && self.season.is_none()
             && self.ep.is_none()
             && self.year.is_none()
             && self.genre.is_none();
         if bare { Kind::Rss } else { Kind::Search }
+    }
+
+    /// The artist and album, or author and title, that the search names, by parameter.
+    pub fn work(&self) -> Vec<(&'static str, &str)> {
+        [("artist", &self.artist), ("author", &self.author), ("album", &self.album), ("title", &self.title)]
+            .into_iter()
+            .filter_map(|(k, v)| Some((k, v.as_deref()?)))
+            .collect()
     }
 
     /// How releases name what a TV search asks for by number, for a text search in its place:
@@ -264,6 +304,9 @@ impl Query {
         add("tvdbid", self.tvdbid.clone());
         add("tvmazeid", self.tvmazeid.clone());
         add("rid", self.rid.clone());
+        for (k, v) in self.work() {
+            add(k, Some(v.to_lowercase()));
+        }
         add("year", self.year.clone());
         add("genre", self.genre.as_ref().map(|g| g.to_lowercase()));
         add("maxage", self.maxage.clone());
@@ -337,6 +380,10 @@ impl Query {
             ("tvdbid", &self.tvdbid),
             ("tvmazeid", &self.tvmazeid),
             ("rid", &self.rid),
+            ("artist", &self.artist),
+            ("album", &self.album),
+            ("author", &self.author),
+            ("title", &self.title),
             ("year", &self.year),
             ("genre", &self.genre),
             ("maxage", &self.maxage),
@@ -423,7 +470,7 @@ mod tests {
     #[test]
     fn invalid_input_is_refused() {
         assert_eq!(parse(""), Err(ParamError::Missing));
-        assert_eq!(parse("t=music"), Err(ParamError::NoSuchFunction));
+        assert_eq!(parse("t=details"), Err(ParamError::NoSuchFunction));
         assert_eq!(parse("t=get"), Err(ParamError::NoSuchFunction));
         for bad in [
             "t=search&limit=abc",
@@ -489,5 +536,21 @@ mod tests {
         ] {
             assert_eq!(parse(query).unwrap().episode_text().as_deref(), text, "{query}");
         }
+    }
+
+    #[test]
+    fn music_and_book_searches_name_a_work() {
+        let feed = parse("t=music&cat=3000&extended=1&q=").unwrap();
+        assert_eq!((feed.mode, feed.kind()), (Mode::Music, Kind::Rss));
+        let album = parse("t=music&q=&artist=Ada%20Quill&album=Blue%20Hours&cat=3010,3040").unwrap();
+        assert_eq!(album.kind(), Kind::Search);
+        assert_eq!(album.canonical(), "t=music&cat=3010,3040&artist=ada quill&album=blue hours");
+        let sent = album.upstream_pairs();
+        assert!(
+            sent.contains(&("artist", "Ada Quill".to_owned())) && sent.contains(&("album", "Blue Hours".to_owned()))
+        );
+        let book = parse("t=book&author=Ida%20Quill&title=The%20Long%20Way").unwrap();
+        assert_eq!(book.work(), [("author", "Ida Quill"), ("title", "The Long Way")]);
+        assert_ne!(book.cache_key(1), parse("t=book&author=Ida%20Quill&title=Another").unwrap().cache_key(1));
     }
 }
