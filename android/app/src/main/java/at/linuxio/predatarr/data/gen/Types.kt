@@ -1459,8 +1459,8 @@ data class PreviewChange(
 
 @Serializable
 data class PreviewFlip(
-    val after: String = "", val audio: List<String> = emptyList(), val before: String = "", val episode: Long? = null, val itemId: Long = 0,
-    val kinds: List<String> = emptyList(), val season: Long? = null, val title: String = "",
+    val after: String = "", val audio: List<String> = emptyList(), val before: String = "", val episode: Long? = null,
+    val episodeTitle: String? = null, val itemId: Long = 0, val kinds: List<String> = emptyList(), val season: Long? = null, val title: String = "",
 )
 
 @Serializable
@@ -1476,7 +1476,7 @@ data class PreviewRequest(
 
 @Serializable
 data class PreviewSample(
-    val audio: List<String> = emptyList(), val episode: Long? = null, val instanceId: Long = 0, val itemId: Long = 0,
+    val audio: List<String> = emptyList(), val episode: Long? = null, val episodeTitle: String? = null, val instanceId: Long = 0, val itemId: Long = 0,
     val kinds: List<String> = emptyList(), val season: Long? = null, val status: String = "", val subtitles: List<String> = emptyList(),
     val title: String = "",
 )

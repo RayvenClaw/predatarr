@@ -683,9 +683,9 @@ pub(crate) fn series_records(
                 kind: "episode",
                 arr_id: ep.id,
                 series_arr_id: Some(s.id),
-                season: Some(ep.season_number).filter(|_| !kind.works()),
+                season: (!kind.works()).then_some(ep.season_number),
                 // Whisparr's scenes have a season, their year, but no number in it.
-                episode: Some(ep.episode_number).filter(|_| kind == ArrKind::Sonarr),
+                episode: (kind == ArrKind::Sonarr).then_some(ep.episode_number),
                 absolute_episode: ep.absolute_episode_number.filter(|n| (1..=100_000).contains(n)),
                 search_numbers,
                 title: s.title.clone(),

@@ -75,6 +75,17 @@ impl ArrKind {
         }
     }
 
+    /// The part of the app's own address under which a title has its page.
+    pub fn title_page(self) -> &'static str {
+        match self {
+            Self::Radarr | Self::WhisparrV3 => "movie",
+            Self::Sonarr => "series",
+            Self::Lidarr => "artist",
+            Self::Readarr | Self::Chaptarr => "author",
+            Self::Whisparr => "site",
+        }
+    }
+
     pub fn app_name(self) -> &'static str {
         match self {
             Self::Radarr => "Radarr",

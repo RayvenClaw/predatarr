@@ -253,7 +253,8 @@ fn detail(
         series_type: text(info.series_type.as_deref(), 32),
         path: text(info.path.as_deref(), PATH_MAX),
         title_slug: text(info.title_slug.as_deref(), 256)
-            .filter(|s| s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')),
+            // Whisparr 3 has a `tmdb:9002`.
+            .filter(|s| s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b':')),
         imdb_id: ids.0.filter(|i| i.len() <= 16 && i.starts_with("tt")),
         tmdb_id: ids.1.filter(|&i| i > 0),
         tvdb_id: ids.2.filter(|&i| i > 0),

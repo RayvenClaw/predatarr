@@ -15,6 +15,7 @@ import {
   Table,
 } from "../../components/ui";
 import { BLOCKED_LABEL, formatCount, label, plural, WARNING_LABEL } from "../../lib/format";
+import { isMain } from "../../lib/apps";
 import { DelayPanel } from "./DelayPanel";
 import { ExtraFilesFix } from "./ExtraFilesFix";
 import { PropersFix } from "./PropersFix";
@@ -48,12 +49,16 @@ export function PreflightTab({ inst }: { inst: Instance }) {
   // read as part of them.
   return (
     <div className={s.stack}>
-      <Card>
-        <FormatsPanel inst={inst} />
-      </Card>
-      <Card>
-        <DelayPanel inst={inst} />
-      </Card>
+      {isMain(inst.kind) && (
+        <>
+          <Card>
+            <FormatsPanel inst={inst} />
+          </Card>
+          <Card>
+            <DelayPanel inst={inst} />
+          </Card>
+        </>
+      )}
       <Card className={s.stack} aria-labelledby="preflight-check">
         <h2 id="preflight-check" className={cx(ui.cardTitle, ui.flush)}>
           Profile check

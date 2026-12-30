@@ -630,6 +630,7 @@ pub struct PreviewRow {
     pub target_id: Option<i64>,
     pub series_arr_id: Option<i64>,
     pub title: String,
+    pub episode_title: Option<String>,
     pub season: Option<i64>,
     pub episode: Option<i64>,
     pub monitored: bool,
@@ -651,7 +652,7 @@ pub fn preview_rows(
     instance: Option<i64>,
 ) -> impl futures_util::Stream<Item = Result<PreviewRow, sqlx::Error>> + Send + '_ {
     sqlx::query_as(
-        "SELECT i.id, i.instance_id, i.quality_profile_id, i.kind, f.target_id, i.series_arr_id, i.title, i.season, i.episode, i.monitored, i.available, \
+        "SELECT i.id, i.instance_id, i.quality_profile_id, i.kind, f.target_id, i.series_arr_id, i.title, i.episode_title, i.season, i.episode, i.monitored, i.available, \
          i.original_lang, i.file_json, i.audio_langs, i.sub_langs, COALESCE(w.kinds, 0) AS waiver_kinds, \
          w.file_key AS waiver_file_key, COALESCE(w.file_kinds, 0) AS waiver_file_kinds \
          FROM item i LEFT JOIN item_waiver w ON w.item_id = i.id LEFT JOIN finding f ON f.item_id = i.id \

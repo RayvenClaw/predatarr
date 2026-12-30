@@ -577,18 +577,20 @@ function Facts({ d }: { d: LibraryDetail }) {
             <dd>{d.series_type}</dd>
           </div>
         )}
-        <div>
-          <dt>Original language</dt>
-          <dd>
-            {d.original_language ?? "unknown"}
-            {d.original_override && d.original_language ? " (reported)" : ""}{" "}
-            <OriginalLanguage
-              target={{ title: d.id }}
-              override={d.original_override}
-              series={d.media === "series"}
-            />
-          </dd>
-        </div>
+        {!isWorks(d.instance_kind) && (
+          <div>
+            <dt>Original language</dt>
+            <dd>
+              {d.original_language ?? "unknown"}
+              {d.original_override && d.original_language ? " (reported)" : ""}{" "}
+              <OriginalLanguage
+                target={{ title: d.id }}
+                override={d.original_override}
+                series={d.media === "series"}
+              />
+            </dd>
+          </div>
+        )}
         {d.original_title && d.original_title !== d.title && (
           <div>
             <dt>Original title</dt>

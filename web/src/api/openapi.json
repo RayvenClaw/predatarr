@@ -30850,6 +30850,13 @@
             ],
             "format": "int64"
           },
+          "episode_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the episode, album, book or scene."
+          },
           "item_id": {
             "type": "integer",
             "format": "int64"
@@ -30976,6 +30983,13 @@
               "null"
             ],
             "format": "int64"
+          },
+          "episode_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the episode, album, book or scene."
           },
           "instance_id": {
             "type": "integer",

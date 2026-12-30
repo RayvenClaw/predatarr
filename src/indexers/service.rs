@@ -689,10 +689,10 @@ impl Indexers {
         query: &Query,
         reserve: bool,
     ) -> Result<(Page, Origin), ProxyError> {
-        if let Some(caps) = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<Caps>(j).ok()) {
-            if !caps.supports(query.mode.caps_name()) {
-                return Err(ProxyError::NotSupported);
-            }
+        if let Some(caps) = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<Caps>(j).ok())
+            && !caps.supports(query.mode.caps_name())
+        {
+            return Err(ProxyError::NotSupported);
         }
         let (stored, origin) = self.cached_in(ix, query.clone(), query.kind(), reserve).await?;
         match &*stored {

@@ -223,6 +223,11 @@ async fn lidarr_albums_are_judged_and_searched() {
     };
     let all = hunt(Value::Null).await;
     assert_eq!((&all.body["items"], &all.body["searches"]), (&json!(3), &json!(3)), "{}", all.raw);
+    let shelf = run.app.send(common::get("/api/v1/library").cookie(&cookie)).await;
+    let url = format!("/api/v1/library/{}", shelf.body["items"][0]["id"]);
+    let title = run.app.send(common::get(&url).cookie(&cookie)).await;
+    let link = title.body["arr_url"].as_str().unwrap();
+    assert!(link.ends_with("/artist/11111111-2222-3333-4444-555555555555"), "{link}");
     // What works by languages or release names is for Radarr and Sonarr.
     for path in ["formats", "delay"] {
         let url = format!("/api/v1/instances/{}/{path}/apply", run.id);

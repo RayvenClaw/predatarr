@@ -10499,6 +10499,8 @@ export interface components {
             before: components["schemas"]["Status"];
             /** Format: int64 */
             episode?: number | null;
+            /** @description The name of the episode, album, book or scene. */
+            episode_title?: string | null;
             /** Format: int64 */
             item_id: number;
             /** @description What needs fixing: with the new definition for a new finding, with the old for a cleared one. */
@@ -10535,6 +10537,8 @@ export interface components {
             audio: string[];
             /** Format: int64 */
             episode?: number | null;
+            /** @description The name of the episode, album, book or scene. */
+            episode_title?: string | null;
             /** Format: int64 */
             instance_id: number;
             /** Format: int64 */

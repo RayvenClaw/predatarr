@@ -241,7 +241,7 @@ private fun TitleCards(title: TitleDetail) {
         if (title.sizeOnDisk > 0) Fact("Size on disk", size(title.sizeOnDisk))
         FactIf("Read", title.freshAt?.let { ago(it, now) })
     }
-    Card(title = "Original language") { OriginalLanguage("library/${title.id}", title.originalLanguage, title.originalOverride, !movie) }
+    if (!isWorks(title.instanceKind)) Card(title = "Original language") { OriginalLanguage("library/${title.id}", title.originalLanguage, title.originalOverride, !movie) }
     val links = listOfNotNull(
         title.imdbId?.let { "IMDb" to "https://www.imdb.com/title/$it/" }, title.tmdbId?.let { "TMDb" to "https://www.themoviedb.org/${if (movie) "movie" else "tv"}/$it" },
         title.tvdbId?.let { "TheTVDB" to "https://thetvdb.com/?tab=series&id=$it" }, title.youtubeTrailerId?.let { "Trailer" to "https://www.youtube.com/watch?v=$it" }, title.website?.takeIf { it.startsWith("http") }?.let { "Website" to it },

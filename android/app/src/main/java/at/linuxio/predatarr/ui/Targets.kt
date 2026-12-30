@@ -260,16 +260,17 @@ private fun Preview(def: TargetDef, valid: Boolean, target: Long?) {
                     if (c.changed > 0) MoodTag("${number(c.changed)} for another reason", Mood.QUIET)
                 }
                 if (c.searchesAdded > 0 || c.searchesSaved > 0) Muted("One round of searches: ${listOfNotNull(if (c.searchesAdded > 0) "up to ${number(c.searchesAdded)} more" else null, if (c.searchesSaved > 0) "up to ${number(c.searchesSaved)} fewer" else null).joinToString(", ")}. Your limits still apply.")
-                for (x in c.samples.take(if (all) 100 else 3)) Fact(naming(x.title, x.season, x.episode), "${STATUS.of(x.before)}, then ${STATUS.of(x.after).lowercase()}") { shell.go(Page.OneItem(x.itemId)) }
+                for (x in c.samples.take(if (all) 100 else 3)) Fact(naming(x.title, x.season, x.episode, x.episodeTitle), "${STATUS.of(x.before)}, then ${STATUS.of(x.after).lowercase()}") { shell.go(Page.OneItem(x.itemId)) }
             }
         }
         Text("${count(p.total, "item")} judged", style = Type.row)
         Chips { for (one in p.statuses) MoodTag("${STATUS.of(one.key)} ${number(one.count)}", mood(one.key)); for (one in p.kinds) Tag("${KIND.of(one.key)} ${number(one.count)}") }
         if (p.subsUnclear > 0) Muted("${count(p.subsUnclear, "item")} decided only by unclear subtitle data.")
-        for (x in p.samples.take(if (all) 200 else 5)) Fact(naming(x.title, x.season, x.episode), parts(STATUS.of(x.status), x.audio.joinToString(", ", transform = ::language), if (x.subtitles.isEmpty()) null else "subtitles ${x.subtitles.joinToString(", ", transform = ::language)}")) { shell.go(Page.OneItem(x.itemId)) }
+        for (x in p.samples.take(if (all) 200 else 5)) Fact(naming(x.title, x.season, x.episode, x.episodeTitle), parts(STATUS.of(x.status), x.audio.joinToString(", ", transform = ::language), if (x.subtitles.isEmpty()) null else "subtitles ${x.subtitles.joinToString(", ", transform = ::language)}")) { shell.go(Page.OneItem(x.itemId)) }
         if (p.samples.size > 5) TextButton(if (all) "Fewer" else "All ${p.samples.size} examples") { all = !all }
         if (p.total == 0L) Muted("There is nothing to judge yet. Sync an instance first.")
     }
 }
 
-internal fun naming(title: String, season: Long?, episode: Long?) = if (season == null) title else "$title ${episode(season.toInt(), episode?.toInt())}"
+/** An album or a book has neither season nor number, and a scene no number: their own name tells them apart. */
+internal fun naming(title: String, season: Long?, episode: Long?, own: String? = null) = if (episode == null && own != null) parts(title, season?.toString(), own) else if (season == null) title else "$title ${episode(season.toInt(), episode?.toInt())}"
