@@ -160,6 +160,15 @@ pub struct InstanceSettings {
     /// The longest a growing wait gets, in seconds (1 d – 365 d). At or below `item_cooldown` the
     /// wait does not grow.
     pub cooldown_max: u32,
+    /// Time searches by release dates (SPEC §5.4.1): an episode's air date, a movie's digital and
+    /// physical release. A wait from before the date ends with it.
+    pub release_timing: bool,
+    /// Seconds after its release a missing item is first searched (0 – 7 d).
+    pub release_wait: u32,
+    /// Seconds between searches of an item that is still missing after that (1 h – 24 h).
+    pub release_retry: u32,
+    /// Seconds after the first search in which they go on (0 – 14 d; 0: only the one search).
+    pub release_retry_for: u32,
     pub max_attempts: u32,
     /// Seconds before an exhausted item is retried (0 = never).
     pub exhausted_retry_after: u32,
@@ -375,6 +384,10 @@ impl Default for InstanceSettings {
             item_cooldown: 7 * DAY,
             cooldown_growth: true,
             cooldown_max: 60 * DAY,
+            release_timing: true,
+            release_wait: 6 * HOUR,
+            release_retry: 2 * HOUR,
+            release_retry_for: DAY,
             max_attempts: 3,
             exhausted_retry_after: 30 * DAY,
             loop_imports: 3,
@@ -480,6 +493,9 @@ impl InstanceSettings {
         range(self.max_queue_gb, 0, 100_000, "max_queue_gb must be 0 – 100 000.")?;
         range(self.item_cooldown, HOUR, 365 * DAY, "item_cooldown must be 1 h – 365 d.")?;
         range(self.cooldown_max, DAY, 365 * DAY, "cooldown_max must be 1 – 365 d.")?;
+        range(self.release_wait, 0, 7 * DAY, "release_wait must be 0 – 7 d.")?;
+        range(self.release_retry, HOUR, DAY, "release_retry must be 1 h – 24 h.")?;
+        range(self.release_retry_for, 0, 14 * DAY, "release_retry_for must be 0 – 14 d.")?;
         range(self.long_shot_share, 0, 100, "long_shot_share must be 0 – 100 percent.")?;
         range(self.max_attempts, 1, 20, "max_attempts must be 1 – 20.")?;
         range(self.exhausted_retry_after, 0, 365 * DAY, "exhausted_retry_after must be 0 – 365 d.")?;
@@ -708,6 +724,10 @@ mod tests {
             json!({ "cooldown_max": 86_399 }),
             json!({ "cooldown_max": 365 * 86_400 + 1 }),
             json!({ "cooldown_growth": 1 }),
+            json!({ "release_wait": 7 * 86_400 + 1 }),
+            json!({ "release_retry": 3599 }),
+            json!({ "release_retry": 86_401 }),
+            json!({ "release_retry_for": 14 * 86_400 + 1 }),
             json!({ "max_attempts": 0 }),
             json!({ "max_attempts": 21 }),
             json!({ "exhausted_retry_after": 365 * 86_400 + 1 }),

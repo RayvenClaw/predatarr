@@ -485,6 +485,8 @@ count goes back to 0 on evidence that something changed:
 The item detail (and the AI API's `/items/{id}`) shows `hunt.empty_searches` and `hunt.next_wait_secs`,
 the wait after the next search if that brings nothing too, so it is clear why an item waits.
 
+The searches of §5.4.1 are not counted either.
+
 **Imports that cannot be judged.** A file the *arr imported but has not analysed (no mediaInfo) or
 whose audio stays undetermined leaves the finding `unknown`. That is no fix: the grab is closed as
 `unverified`, no attempt is counted, the outcome stays open and the item cools down as after a search.
@@ -536,6 +538,31 @@ after a change re-arms them by itself; otherwise the instance page shows "Re-arm
 Either way an audit entry (`instance_setup_changed`, counts only, no names) records it, and release checks made
 before the change are out of date.
 
+### 5.4.1 Release dates
+
+Releases turn up in the hours after a date, when the waits of §5.4 are at their worst: a movie searched in vain
+the day before its digital release waited a week or more. With `release_timing` (`src/hunt/release.rs`):
+
+- **The date** is an episode's air date, or a movie's digital or physical release, the newest that has passed. The
+  cinema date is none: what turns up then is filmed off a screen. A movie's dates come from its library browser
+  row. Dates older than 30 days change nothing.
+- **First search** `release_wait` after the date. Until then a missing item that was not searched since the date is held
+  back, as a `cooldown` until that time. An upgrade is not held back.
+- **Older waits end.** From then on, a wait left by a search from before that time ends and `empty_searches`
+  goes to 0, for missing items and upgrades alike. Exhausted and looping items stay given up.
+- **Quick searches.** A search of a missing item that brings nothing waits `release_retry` (never longer than
+  `item_cooldown`) as long as the next one falls within `release_retry_for` of the first, and is not counted as empty. The
+  search after that is counted, and the waits of §5.4 begin. A search the *arr did not finish is repeated the same way.
+- **Order.** These items go before other missing ones, in at most half of `batch_missing` (at least one) while
+  others wait. All limits, gates and the schedule apply.
+- **Release checks** (§6.4) that found nothing do not hold an item back when they are from before the first search was
+  due, or while quick searches last.
+- Every cycle looks for what came out since the last full sync, whatever the setting: an episode whose air date passed
+  becomes available and is judged again. Radarr decides for movies, so an unavailable one with a date (the
+  cinema's included) since the last cycle is read again.
+
+`GET /items/{id}` tells the times of a missing item as `hunt.release`.
+
 ### 5.5 Settings per instance
 
 | Setting | Default | Range |
@@ -550,6 +577,10 @@ before the change are out of date.
 | `item_cooldown` | 7 d | 1 h – 365 d |
 | `cooldown_growth` | on | bool; each search in a row without a grab doubles the next wait (§5.4) |
 | `cooldown_max` | 60 d | 1 d – 365 d, the longest a growing wait gets |
+| `release_timing` | on | bool; time searches by release dates (§5.4.1) |
+| `release_wait` | 6 h | 0 – 7 d from the release to the first search |
+| `release_retry` | 2 h | 1 h – 24 h between searches while the item is still missing |
+| `release_retry_for` | 1 d | 0 (one search only) – 14 d after the first search |
 | `max_attempts` | 3 | 1 – 20 |
 | `exhausted_retry_after` | 30 d | 0 (never) – 365 d |
 | `loop_imports` | 3 | 0 (never stop) – 20 imports without a fix (§5.4) |

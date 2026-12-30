@@ -562,13 +562,15 @@ pub struct Tracked {
     pub attempts: i64,
     /// Searches in a row that brought nothing before this one.
     pub empty_searches: i64,
+    /// There is no file yet.
+    pub missing: bool,
 }
 
 pub async fn tracked(db: &SqlitePool, instance_id: i64) -> Result<Vec<Tracked>, sqlx::Error> {
     sqlx::query_as(
         "SELECT h.item_id, i.kind, i.arr_id, i.series_arr_id, h.state, h.hunt_id, h.dispatched_at, h.grabbed_at,
-                h.attempts, h.empty_searches
-         FROM item_hunt h JOIN item i ON i.id = h.item_id
+                h.attempts, h.empty_searches, COALESCE(f.status = 'missing', 0) AS missing
+         FROM item_hunt h JOIN item i ON i.id = h.item_id LEFT JOIN finding f ON f.item_id = i.id
          WHERE i.instance_id = ? AND h.state IN ('dispatched', 'searched', 'grabbed')",
     )
     .bind(instance_id)

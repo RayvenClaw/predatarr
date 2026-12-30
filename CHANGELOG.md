@@ -6,8 +6,17 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Searches follow release dates. When an episode airs or a movie gets its digital or physical release, the wait of an
+  earlier search ends: the item is searched 6 hours later and, while it is missing, every 2 hours for a day. Until now an
+  empty search shortly before could keep it waiting for weeks. On by default, under Settings, Hunting, Retries
+  ([docs](docs/hunting.md#when-something-comes-out)).
+
 ### Fixed
 
+- An episode that aired counted as unreleased until the next full sync, up to a day later. It is missing, and searched, from
+  the next hunt cycle on. A movie whose release date passes is read again at once.
 - A decision that Radarr or Sonarr cannot take at the moment, because it is busy, restarting or not answering, is tried
   again instead of failing: imports and removals from *Downloads* and titles approved under *Upcoming*, up to ten times
   within about three hours. The next one waits until the *arr answers again, an import that takes long is followed until it is

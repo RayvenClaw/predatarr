@@ -4,6 +4,7 @@ package at.linuxio.predatarr.data
 
 import at.linuxio.predatarr.data.gen.AudioLanguageState
 import at.linuxio.predatarr.data.gen.ChanceOut
+import at.linuxio.predatarr.data.gen.ReleaseTimingOut
 import at.linuxio.predatarr.data.gen.ClientNote
 import at.linuxio.predatarr.data.gen.SeriesIgnoreOut
 import at.linuxio.predatarr.data.gen.UpgradeLoop
@@ -82,6 +83,7 @@ data class FileFacts(
 data class HuntFacts(
     val state: String = "", val attempts: Int = 0, val lastSearchedAt: Long? = null, val cooldownUntil: Long? = null, val note: String? = null,
     val ignoreReason: String? = null, val ignoredUntil: Long? = null, val chance: ChanceOut? = null, val emptySearches: Int = 0, val nextWaitSecs: Long = 0,
+    val release: ReleaseTimingOut? = null,
 )
 
 @Serializable

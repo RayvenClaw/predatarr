@@ -339,6 +339,133 @@ async fn a_search_the_arr_did_not_finish_is_no_empty_search() {
     assert_eq!(empty_searches(&h, "French").await, 2);
 }
 
+/// The digital release of a movie, as its library browser row holds it.
+async fn out_on_digital(h: &Hunt, title: &str, at: i64) {
+    sqlx::query(
+        "UPDATE library_title SET detail_json = json_set(detail_json, '$.digital_release', ?)
+         WHERE kind = 'movie' AND title = ?",
+    )
+    .bind(at)
+    .bind(title)
+    .execute(&h.app.state.db)
+    .await
+    .unwrap();
+}
+
+async fn finish_search(h: &mut Hunt) {
+    h.arr.set(|s| s.status = "completed");
+    h.tick(false).await;
+    h.arr.set(|s| s.status = "started");
+}
+
+#[tokio::test]
+async fn a_release_date_times_the_searches_of_a_missing_movie() {
+    const HOUR: i64 = 3600;
+    let mut h = Hunt::new(json!({})).await;
+    let now = predatarr::now();
+    // Searched in vain before its release, and a check found nothing either: it waits for weeks.
+    let missing = h.item("Missing").await;
+    sqlx::query(
+        "INSERT INTO item_hunt (item_id, state, last_searched_at, cooldown_until, empty_searches, updated_at)
+         VALUES (?, 'cooldown', ?, ?, 3, 1)",
+    )
+    .bind(missing)
+    .bind(now - 86_400)
+    .bind(now + 50 * 86_400)
+    .execute(&h.app.state.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO release_check (item_id, checked_at, file_id, verdict, total, better, grabbable, unverifiable)
+         VALUES (?, ?, 0, 'no_releases', 0, 0, 0, 0)",
+    )
+    .bind(missing)
+    .bind(now - 86_400)
+    .execute(&h.app.state.db)
+    .await
+    .unwrap();
+
+    // Out for an hour: not yet, but in five hours instead of 50 days.
+    out_on_digital(&h, "Missing", now - HOUR).await;
+    h.tick(true).await;
+    assert_eq!(movie_ids(&h.arr.posts()[0]), [8]);
+    assert_eq!(h.hunt_state("Missing").await, ("cooldown".into(), 0, Some(now + 5 * HOUR)));
+    finish_search(&mut h).await;
+
+    // Out for seven hours: searched, and again two hours later, without counting it.
+    out_on_digital(&h, "Missing", now - 7 * HOUR).await;
+    h.tick(true).await;
+    assert_eq!(movie_ids(h.arr.posts().last().unwrap()), [9]);
+    finish_search(&mut h).await;
+    let (state, _, until) = h.hunt_state("Missing").await;
+    let wait = until.unwrap() - predatarr::now();
+    assert!(state == "cooldown" && (2 * HOUR - 60..=2 * HOUR).contains(&wait), "{state} {wait}");
+    assert_eq!(empty_searches(&h, "Missing").await, 0);
+    let cookie = h.app.login().await;
+    let detail = common::get(&format!("/api/v1/items/{missing}")).cookie(&cookie);
+    let d = h.app.send(detail).await.body;
+    assert_eq!(
+        d["hunt"]["release"],
+        json!({ "released_at": now - 7 * HOUR, "search_at": now - HOUR, "retry_until": now + 23 * HOUR,
+                "retry_secs": 2 * HOUR })
+    );
+    let sent = h.arr.posts().len();
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), sent, "not before the two hours are over");
+
+    // A day after the first search the usual waits begin.
+    out_on_digital(&h, "Missing", now - 29 * HOUR).await;
+    sqlx::query("UPDATE item_hunt SET cooldown_until = NULL WHERE item_id = ?")
+        .bind(missing)
+        .execute(&h.app.state.db)
+        .await
+        .unwrap();
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), sent + 1);
+    finish_search(&mut h).await;
+    assert!(h.hunt_state("Missing").await.2.unwrap() > now + 6 * 86_400);
+    assert_eq!(empty_searches(&h, "Missing").await, 1);
+}
+
+#[tokio::test]
+async fn without_release_timing_dates_change_nothing() {
+    let mut h = Hunt::new(json!({ "release_timing": false })).await;
+    out_on_digital(&h, "Missing", predatarr::now() - 3600).await;
+    h.tick(true).await;
+    assert_eq!(movie_ids(&h.arr.posts()[0]), [8, 9]);
+    finish_search(&mut h).await;
+    assert!(h.hunt_state("Missing").await.2.unwrap() > predatarr::now() + 6 * 86_400);
+}
+
+#[tokio::test]
+async fn a_movie_that_came_out_is_missing_before_the_next_full_sync() {
+    let mut h = Hunt::new(json!({ "release_wait": 0 })).await;
+    let now = predatarr::now();
+    h.tick(true).await;
+    finish_search(&mut h).await;
+    let mut movie = arr::fixture("radarr", "movie")
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["title"] == "Unreleased")
+        .cloned()
+        .unwrap();
+    movie["isAvailable"] = json!(true);
+    movie["digitalRelease"] = json!(rfc3339(now - 60));
+    Mock::given(method("GET"))
+        .and(path("/api/v3/movie/10"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(movie))
+        .expect(1)
+        .mount(&h.server)
+        .await;
+    out_on_digital(&h, "Unreleased", now - 60).await;
+    sqlx::query("UPDATE checkpoint SET last_cycle_at = ?").bind(now - 900).execute(&h.app.state.db).await.unwrap();
+    h.tick(true).await;
+    assert_eq!(movie_ids(h.arr.posts().last().unwrap()), [10]);
+    // Its date is behind the last cycle now: it is not read again.
+    h.tick(true).await;
+}
+
 #[tokio::test]
 async fn without_growth_every_search_waits_the_same() {
     let mut h = Hunt::new(json!({ "item_cooldown": 4 * 86_400, "cooldown_growth": false })).await;

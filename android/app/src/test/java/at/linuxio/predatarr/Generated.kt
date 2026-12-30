@@ -288,6 +288,7 @@ import at.linuxio.predatarr.data.gen.ReleaseImage as ReleaseImage_
 import at.linuxio.predatarr.data.gen.ReleaseImages as ReleaseImages_
 import at.linuxio.predatarr.data.gen.ReleaseOut as ReleaseOut_
 import at.linuxio.predatarr.data.gen.ReleaseProfileAnswer as ReleaseProfileAnswer_
+import at.linuxio.predatarr.data.gen.ReleaseTimingOut as ReleaseTimingOut_
 import at.linuxio.predatarr.data.gen.ReleasesQuery as ReleasesQuery_
 import at.linuxio.predatarr.data.gen.Removal as Removal_
 import at.linuxio.predatarr.data.gen.RenameOut as RenameOut_
@@ -714,6 +715,7 @@ val generated: Map<String, SerialDescriptor> = mapOf(
     "ReleaseImages" to ReleaseImages_.serializer().descriptor,
     "ReleaseOut" to ReleaseOut_.serializer().descriptor,
     "ReleaseProfileAnswer" to ReleaseProfileAnswer_.serializer().descriptor,
+    "ReleaseTimingOut" to ReleaseTimingOut_.serializer().descriptor,
     "ReleasesQuery" to ReleasesQuery_.serializer().descriptor,
     "Removal" to Removal_.serializer().descriptor,
     "RenameOut" to RenameOut_.serializer().descriptor,
