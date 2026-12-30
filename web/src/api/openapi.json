@@ -24041,6 +24041,17 @@
             ],
             "description": "Why the last attempt ended without a fix, as a code (e.g. `bazarr_no_subtitle`)."
           },
+          "release": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReleaseTimingOut",
+                "description": "For a missing item that came out lately: when it is searched (SPEC §5.4.1). `null` once its\nusual waits apply, and while `release_timing` is off."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "state": {
             "type": "string"
           }
@@ -26236,6 +26247,32 @@
             "format": "int32",
             "description": "Seconds a release check stays valid (3 600 – 2 592 000).",
             "default": 259200,
+            "minimum": 0
+          },
+          "release_retry": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds between searches of an item that is still missing after that (1 h – 24 h).",
+            "default": 7200,
+            "minimum": 0
+          },
+          "release_retry_for": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds after the first search in which they go on (0 – 14 d; 0: only the one search).",
+            "default": 86400,
+            "minimum": 0
+          },
+          "release_timing": {
+            "type": "boolean",
+            "description": "Time searches by release dates (SPEC §5.4.1): an episode's air date, a movie's digital and\nphysical release. A wait from before the date ends with it.",
+            "default": true
+          },
+          "release_wait": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds after its release a missing item is first searched (0 – 7 d).",
+            "default": 21600,
             "minimum": 0
           },
           "season_pack_threshold": {
@@ -32715,6 +32752,37 @@
           "item_id": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "ReleaseTimingOut": {
+        "type": "object",
+        "description": "How the searches of an item that just came out are timed.",
+        "required": [
+          "released_at",
+          "search_at",
+          "retry_until",
+          "retry_secs"
+        ],
+        "properties": {
+          "released_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The air date, or the digital or physical release that passed last."
+          },
+          "retry_secs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "retry_until": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until then it is searched again every `retry_secs` while nothing is found."
+          },
+          "search_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The first search goes out from here on."
           }
         }
       },

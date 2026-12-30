@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::chance::{Chance, Chances, Subject};
 use super::probe::CheckVerdict;
+use super::release;
 use super::sync::{
     self, Meta, SyncError, fetch_series, finish, movie_extras, movie_record, parse_each, series_records,
 };
@@ -424,12 +425,26 @@ pub async fn track(
     //    Grabbed without an import in time → stalled.
     let import_timeout = i64::from(settings.import_timeout);
     let mut live_queue: Option<HashSet<String>> = None;
+    // Read only when a search has ended: this runs every few seconds.
+    let mut timings: Option<HashMap<i64, release::Timing>> = None;
     for t in hdb::tracked(&deps.db, inst.id).await? {
         let hunt = match t.hunt_id {
             Some(h) => hdb::get_hunt(&deps.db, h).await?.map(|h| h.state),
             None => None,
         };
         let hunt = hunt.as_deref();
+        // Missing and just out: searched again soon, and not counted (SPEC §5.4.1).
+        if t.state == "searched" && t.missing && hunt != Some(hunt_state::DISPATCHED) {
+            let known = match &mut timings {
+                Some(known) => known,
+                none => none.insert(release::timings(deps, inst.id, settings, now).await?),
+            };
+            if let Some(at) = known.get(&t.item_id).and_then(|r| r.next(now, settings)) {
+                let until = at.min(now + cooldown);
+                hdb::end_attempt(&deps.db, t.item_id, false, false, until, max_attempts, now).await?;
+                continue;
+            }
+        }
         if t.state == "searched" && matches!(hunt, Some(hunt_state::FAILED | hunt_state::ABORTED)) {
             hdb::end_attempt(&deps.db, t.item_id, false, false, now + cooldown, max_attempts, now).await?;
         } else if t.state == "searched" && hunt != Some(hunt_state::DISPATCHED) {
@@ -793,6 +808,17 @@ fn share_out(picks: Vec<Pick>, long: &HashSet<i64>, batch: u32, share: u32, room
     likely.into_iter().chain(far).chain(rest).collect()
 }
 
+/// Missing picks with those just out ahead, as a search is worth most to them now, but in no more
+/// than half of the batch while others wait: they come back every few hours.
+fn just_out_first(picks: Vec<Pick>, just_out: &HashSet<i64>, batch: u32) -> Vec<Pick> {
+    let (mut new, others): (Vec<Pick>, Vec<Pick>) = picks.into_iter().partition(|p| match p {
+        Pick::One(c) => just_out.contains(&c.item_id),
+        Pick::Season { items, .. } => items.iter().any(|i| just_out.contains(i)),
+    });
+    let rest = new.split_off(((batch / 2).max(1) as usize).min(new.len()));
+    new.into_iter().chain(others).chain(rest).collect()
+}
+
 /// Group episodes into season packs where enough of a season needs the same fix (SPEC §5.2). A
 /// season with more than `most` of them stays single episodes: as one search it would never fit the
 /// limit `most` stands for, and wait forever.
@@ -1008,7 +1034,8 @@ pub async fn plan(
         return Ok(out);
     }
 
-    // Automatic candidates.
+    // Automatic candidates, after what came out lately got its time (SPEC §5.4.1).
+    let fresh = release::apply(deps, inst, settings, &policies, now).await?;
     let mut cands: Vec<Candidate> = hdb::candidates(&deps.db, inst.id, now)
         .await?
         .into_iter()
@@ -1016,7 +1043,7 @@ pub async fn plan(
         .collect();
     // A fresh release check (SPEC §6.4) steers the cycle: skip items where the *arr would find
     // nothing it could use, and put items with a release it would grab first.
-    let checks: HashMap<i64, CheckVerdict> = if settings.use_release_checks {
+    let mut checks: HashMap<i64, CheckVerdict> = if settings.use_release_checks {
         probes::fresh(&deps.db, inst.id, now - i64::from(settings.release_check_valid_for))
             .await?
             .into_iter()
@@ -1025,6 +1052,8 @@ pub async fn plan(
     } else {
         HashMap::new()
     };
+    // A "nothing there" from before the release, or while releases are still turning up, holds nothing back.
+    checks.retain(|id, v| !(v.futile() && fresh.unchecked.contains(id)));
     // The check asked the *arr about one episode, and a single-episode search does not find season
     // packs. A Sonarr episode with a futile verdict therefore stays in the running for a season
     // search (it counts toward the pack and rides along), and is only left out as a single.
@@ -1083,6 +1112,9 @@ pub async fn plan(
         grouped.retain(|p| !matches!(p, Pick::One(c) if futile(c)));
         if upgrades && !long.is_empty() {
             grouped = share_out(grouped, &long, batch, settings.long_shot_share, long_room);
+        }
+        if !upgrades {
+            grouped = just_out_first(grouped, &fresh.first, batch);
         }
         let (mut used, mut items) = (0, 0);
         let mut files: HashSet<(i64, i64)> = HashSet::new();

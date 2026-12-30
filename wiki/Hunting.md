@@ -16,9 +16,12 @@ Set per instance under **Instances → the instance → Settings → Hunting**. 
 | Missing items and upgrades per cycle | 5 and 5 |
 | Pause hunting at this many queued items | 10 |
 | Wait after a search | 7 days, doubling with each search that finds nothing, up to 60 days |
+| When something comes out | First search after 6 hours, then every 2 hours for a day while it is missing |
 | Attempts before giving up | 3, then a rest of 30 days |
 
 An attempt is a download that failed, never arrived or did not fix the item. A search that finds nothing only makes the next wait longer.
+
+The date that counts is an episode's air date, or a movie's digital or physical release. When it passes, it also ends the wait of an earlier search. A file you already have gets one new search, not one every 2 hours.
 
 > [!TIP]
 > Start with the defaults and look at **Upgrades → History** after a few weeks. The *Backlog forecast* says how long the rest will take, what holds it back, and what changing one setting would do.

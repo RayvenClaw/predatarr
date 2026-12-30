@@ -203,6 +203,12 @@ describe("item drawer hunting", () => {
             last_searched_at: 1_700_000_000,
             empty_searches: 3,
             next_wait_secs: 32 * 86_400,
+            release: {
+              released_at: 1_700_000_000,
+              search_at: 1_700_021_600,
+              retry_until: 1_700_108_000,
+              retry_secs: 7_200,
+            },
           },
           release_check: { running: false, error: null, last: null },
           file: null,
@@ -233,6 +239,7 @@ describe("item drawer hunting", () => {
     const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
     const timeline = await within(dialog).findByRole("list", { name: "Hunt timeline" });
     expect(within(timeline).getByText("Completed")).toBeTruthy();
+    expect(within(dialog).getByText(/^Since .*, then every 2 h until /)).toBeTruthy();
     expect(within(timeline).getByText("Movie search")).toBeTruthy();
     expect(within(timeline).getByText("3 items checked · 1 still needs fixing")).toBeTruthy();
     expect(api.find("GET", "/hunts")[0]?.url.searchParams.get("item")).toBe("1");

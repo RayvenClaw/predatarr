@@ -7576,6 +7576,7 @@ export interface components {
             next_wait_secs: number;
             /** @description Why the last attempt ended without a fix, as a code (e.g. `bazarr_no_subtitle`). */
             note?: string | null;
+            release?: components["schemas"]["ReleaseTimingOut"] | null;
             state: string;
         };
         HuntItem: {
@@ -8780,6 +8781,30 @@ export interface components {
              * @default 259200
              */
             release_check_valid_for: number;
+            /**
+             * Format: int32
+             * @description Seconds between searches of an item that is still missing after that (1 h – 24 h).
+             * @default 7200
+             */
+            release_retry: number;
+            /**
+             * Format: int32
+             * @description Seconds after the first search in which they go on (0 – 14 d; 0: only the one search).
+             * @default 86400
+             */
+            release_retry_for: number;
+            /**
+             * @description Time searches by release dates (SPEC §5.4.1): an episode's air date, a movie's digital and
+             *     physical release. A wait from before the date ends with it.
+             * @default true
+             */
+            release_timing: boolean;
+            /**
+             * Format: int32
+             * @description Seconds after its release a missing item is first searched (0 – 7 d).
+             * @default 21600
+             */
+            release_wait: number;
             /**
              * Format: double
              * @default 0.5
@@ -11225,6 +11250,26 @@ export interface components {
             hunt_id: number;
             /** Format: int64 */
             item_id: number;
+        };
+        /** @description How the searches of an item that just came out are timed. */
+        ReleaseTimingOut: {
+            /**
+             * Format: int64
+             * @description The air date, or the digital or physical release that passed last.
+             */
+            released_at: number;
+            /** Format: int64 */
+            retry_secs: number;
+            /**
+             * Format: int64
+             * @description Until then it is searched again every `retry_secs` while nothing is found.
+             */
+            retry_until: number;
+            /**
+             * Format: int64
+             * @description The first search goes out from here on.
+             */
+            search_at: number;
         };
         /**
          * @description The view of `POST /search/{id}/releases` (docs/specs/indexer-proxy.md §8.7). Lists are comma

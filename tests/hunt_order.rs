@@ -181,3 +181,66 @@ async fn an_items_details_tell_its_chance() {
     assert!(likely["per_search"].as_f64().unwrap() > far["per_search"].as_f64().unwrap());
     assert_eq!(chance(1).await, json!(null), "nothing to fix");
 }
+
+/// A missing episode of a series of its own, with its air date.
+async fn missing(app: &common::TestApp, instance: i64, item: i64, air_date: i64, available: bool) {
+    sqlx::query(
+        "INSERT INTO item (id, instance_id, kind, arr_id, series_arr_id, season, episode, title, sort_title,
+                           monitored, available, air_date, synced_at)
+         VALUES (?1, ?2, 'episode', ?1, ?1, 1, 1, 'Show', 'show', 1, ?4, ?3, 1)",
+    )
+    .bind(item)
+    .bind(instance)
+    .bind(air_date)
+    .bind(available)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO finding (item_id, status, kinds, inferred, evaluated_at) VALUES (?, ?, ?, 0, 1)")
+        .bind(item)
+        .bind(if available { "missing" } else { "excluded" })
+        .bind(i64::from(available))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn episodes_just_out_go_first_in_half_of_the_batch() {
+    let (app, id) = library(&[]).await;
+    let now = predatarr::now();
+    for item in 1..=4 {
+        missing(&app, id, item, now - 400 * 86_400, true).await;
+    }
+    for item in 11..=14 {
+        missing(&app, id, item, now - 7 * 3600, true).await;
+    }
+    // Aired an hour ago: held back.
+    missing(&app, id, 20, now - 3600, true).await;
+    let batch = |n: i64| json!({ "batch_missing": n, "batch_upgrade": 0 });
+    assert_eq!(picks(&app, id, batch(4)).await, [11, 12, 1, 2]);
+    assert_eq!(picks(&app, id, batch(1)).await, [11]);
+    assert_eq!(picks(&app, id, batch(20)).await, [11, 12, 13, 14, 1, 2, 3, 4], "the rest of the batch is not wasted");
+    // Switched off, the hold ends as well.
+    let mut off = batch(20);
+    off["release_timing"] = json!(false);
+    assert_eq!(picks(&app, id, off).await, [1, 2, 3, 4, 11, 12, 13, 14, 20]);
+}
+
+#[tokio::test]
+async fn an_episode_that_aired_is_missing_before_the_next_full_sync() {
+    let (app, id) = library(&[]).await;
+    let now = predatarr::now();
+    missing(&app, id, 1, now - 60, false).await;
+    missing(&app, id, 2, now + 3600, false).await;
+    let inst = lib::get_instance(&app.state.db, id).await.unwrap().unwrap();
+    let deps = app.state.hunt.deps();
+    let client = predatarr::hunt::sync::client_for(deps, &inst).unwrap();
+    let settings = InstanceSettings::default();
+    let came_out = || predatarr::hunt::release::came_out(deps, &inst, &client, &settings, now);
+    assert!(came_out().await.unwrap());
+    let status: Vec<(i64, String)> =
+        sqlx::query_as("SELECT item_id, status FROM finding ORDER BY item_id").fetch_all(&app.state.db).await.unwrap();
+    assert_eq!(status, [(1, "missing".into()), (2, "excluded".into())]);
+    assert!(!came_out().await.unwrap(), "once");
+}
