@@ -28,6 +28,8 @@ Each kind can be decided its own way, such as removing failed downloads by itsel
 > [!WARNING]
 > An import replaces the current file, like any upgrade in Radarr or Sonarr. Their recycle bin applies, so switch it on there if you want a way back. Removing a download also removes its data from the download client, unless you switch that off.
 
+When Radarr or Sonarr is busy, restarting or not answering, an approved action is tried again by itself, for about three hours. *Past actions* shows why it waits and when the next try is.
+
 Everything is checked again right before it happens. A dismissed proposal stays away until you undo that under *Past actions*.
 
 ## Refuse a bad release before it downloads

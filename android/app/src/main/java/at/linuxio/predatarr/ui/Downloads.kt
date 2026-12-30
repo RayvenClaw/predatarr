@@ -333,7 +333,7 @@ private fun Past(instance: Long?, modifier: Modifier) {
         Column(Modifier.padding(horizontal = Sizes.pad), Arrangement.spacedBy(12.dp)) {
             Card { ActionFacts(action) }
             if (action.trigger == "manual" || action.state in listOf("executing", "done", "failed")) Muted(if (action.trigger == "manual") "Approved by you or another user." else "Done by itself, as the instance's settings say.")
-            if (action.error != null) Notice(QUEUE_RESULT.of(action.error), Icons.Info)
+            if (action.error != null) Notice(QUEUE_RESULT.of(action.error) + (action.retryAt?.let { ". Next try ${ago(it, now, coming = true)}" } ?: ""), Icons.Info)
             if (action.state == "dismissed") Button("Undo the dismissal", Modifier.fillMaxWidth(), Icons.History) {
                 opened = null
                 shell.decide("Predatarr may propose it again.") { shell.api.order("queue/actions/${action.id}/undismiss") }

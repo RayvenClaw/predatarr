@@ -369,7 +369,12 @@ function Body({ detail }: { detail: CandidateDetail }) {
               <Chip tone={STATE_TONE[d.state]}>{STATE_LABEL[d.state]}</Chip> {reasonText(d.reason)}
             </p>
             {d.plan && <p>Plan: {planText(d.plan)}</p>}
-            {d.state === "approved" && (
+            {d.retry_at && (
+              <p className={ui.hint}>
+                {arr} could not take it yet. Next try <RelTime at={d.retry_at} upcoming />.
+              </p>
+            )}
+            {d.state === "approved" && !d.retry_at && (
               <p className={ui.hint}>
                 Waiting to be added to {arr}, within the daily cap of changes.
               </p>

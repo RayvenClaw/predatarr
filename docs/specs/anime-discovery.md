@@ -332,9 +332,12 @@ that agree on the series but disagree on the season leave the season unknown.
 ```
 
   5. Store the returned series `id` and set `added`.
-  - The POST is **never auto-retried**. After a timeout or crash, an `adding` row is reconciled on
-    the next run by `series/lookup` (`id > 0` → `added`). If it is still absent, the row becomes
-    `failed: add_unknown` and needs a human retry.
+  - The POST is **never re-sent blind**. After a timeout, a 5xx or a crash, an `adding` row is reconciled by
+    `series/lookup` (`id > 0` → `added`). Only if the series is still absent is the row `approved` again and sent once more.
+  - A Sonarr or Radarr that is busy or away (no answer, 5xx, 408, 425, 429) gets the title again after 30 s, 1, 2, 5, 10, 20 and
+    30 min, then hourly (`attempts`, `retry_at`, migration 0146). The first such answer makes the instance's other titles wait
+    30 s. The tenth try in vain ends as `failed` (`add_unknown`, or the error's code) and needs a human retry. An instance that is
+    paused, off or unreachable is looked at every 5 min, without a try spent. A title counts once against the daily cap.
   - A 400 whose validation error says the series already exists → `added`, linked to the existing
     id.
 - **`monitor_season`:** `GET /series/{id}`, set `seasons[n].monitored = true`, then
@@ -394,8 +397,8 @@ shows I watch". Its taste filters are then skipped, as for shows.
 ```
 
 4. Store the returned movie id (in `discovery_decision.sonarr_series_id`, which holds the *arr's id;
-   the API reports it as `radarr_movie_id`) and set `added`. The POST is never retried: an `adding`
-   row is settled by lookup on the next run, and a 400 "This movie has already been added" (Radarr
+   the API reports it as `radarr_movie_id`) and set `added`. An `adding`
+   row is settled by lookup and a busy Radarr tried again as for series, and a 400 "This movie has already been added" (Radarr
    6.4.4's `MovieExistsValidator`) counts as added. Audit: `discovery_movie_added`.
 
 The daily cap (`max_adds_per_day`) counts Sonarr and Radarr writes together. Radarr's write paths

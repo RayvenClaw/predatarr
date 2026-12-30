@@ -27,7 +27,7 @@ use super::settings::DiscoverySettings;
 use super::sonarr::{self, ActError, AddOutcome, Lookup, Options};
 use super::{tvmaze, wikidata, window};
 use crate::BoxError;
-use crate::arr::{ArrClient, ArrKind};
+use crate::arr::{ArrClient, ArrKind, retry};
 use crate::date::Date;
 use crate::db::auth::audit;
 use crate::db::discover::{self as db, DecisionRow, MappingRow};
@@ -39,6 +39,9 @@ const DAY: i64 = 86_400;
 const RELATION_TTL: i64 = 30 * DAY;
 /// The sources [`SourcesHealth`] tracks, by name.
 const SOURCES: [&str; 6] = ["anilist", "arm", "kometa", "fribb", "tvmaze", "wikidata"];
+/// Seconds before a title approved for an instance that is away, paused or switched off is looked at
+/// again.
+const AWAY_RETRY: i64 = 300;
 /// A failed series or movie source is asked again this soon, alone: a run is a day away.
 const LISTED_RETRY: i64 = 3600;
 /// Before a film Radarr knows no poster for is asked about again.
@@ -604,6 +607,9 @@ impl Discovery {
             tracing::warn!(error = %e, "loading stored id lists failed");
         }
         self.seed_health().await;
+        if let Err(e) = db::retry_interrupted(&self.deps.db, crate::now()).await {
+            tracing::warn!(error = %e, "scheduling interrupted adds failed");
+        }
         loop {
             let s = match self.settings().await {
                 Ok(s) => s,
@@ -620,6 +626,17 @@ impl Discovery {
                 self.log_outcome(self.run_once().await);
                 continue;
             }
+            // Approved titles an *arr could not take: tried again also while discovery is switched off,
+            // since a person's approval is acted on then too.
+            let act_at = db::next_retry(&self.deps.db).await.ok().flatten();
+            if act_at.is_some_and(|at| now >= at) {
+                let r = self.act().await;
+                if r.is_err() {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                }
+                self.log_outcome(r);
+                continue;
+            }
             let retry = if s.discovery_enabled { self.listed_retry_at().await.ok().flatten() } else { None };
             if retry.is_some_and(|at| now >= at) {
                 let r = self.retry_listed().await;
@@ -632,6 +649,7 @@ impl Discovery {
             }
             let next = retry.map_or(due, |at| at.min(due));
             let wait = if s.discovery_enabled { (next - now).clamp(1, 3600) } else { 3600 };
+            let wait = act_at.map_or(wait, |at| wait.min((at - now).max(1)));
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(wait as u64)) => {}
                 msg = rx.recv() => {
@@ -728,7 +746,7 @@ impl Discovery {
         let listed = self.fetch_listed(&e, &[Catalog::Series, Catalog::Movies], from, to, now, &mut report).await?;
         let all: Vec<Candidate> = candidates.into_iter().chain(listed).collect();
         self.decide(&s, &all, now, &mut report).await?;
-        self.act_inner(&s, now, &mut report).await?;
+        self.act_inner(&s, now, false, &mut report).await?;
         Ok(report)
     }
 
@@ -771,7 +789,7 @@ impl Discovery {
         let candidates = db::candidates_since(&self.deps.db, from).await?;
         self.map_offline(&candidates, now).await?;
         self.decide(&s, &candidates, now, &mut report).await?;
-        self.act_inner(&s, now, &mut report).await?;
+        self.act_inner(&s, now, true, &mut report).await?;
         report.duration_ms = started.elapsed().as_millis() as u64;
         self.emit("decisions", None);
         Ok(report)
@@ -843,19 +861,19 @@ impl Discovery {
         let candidates = db::candidates_since(&self.deps.db, from).await?;
         self.map_offline(&candidates, now).await?;
         self.decide(&s, &candidates, now, &mut report).await?;
-        self.act_inner(&s, now, &mut report).await?;
+        self.act_inner(&s, now, true, &mut report).await?;
         report.duration_ms = started.elapsed().as_millis() as u64;
         self.emit("decisions", None);
         Ok(report)
     }
 
-    /// Act on approved decisions only.
+    /// Act on approved decisions only; those put off because the *arr was busy wait for their time.
     pub async fn act(&self) -> Result<RunReport, BoxError> {
         let _guard = self.run_lock.lock().await;
         let started = Instant::now();
         let s = self.settings().await?;
         let mut report = RunReport { outcome: "ok".into(), ..Default::default() };
-        self.act_inner(&s, crate::now(), &mut report).await?;
+        self.act_inner(&s, crate::now(), true, &mut report).await?;
         report.duration_ms = started.elapsed().as_millis() as u64;
         self.emit("decisions", None);
         Ok(report)
@@ -1323,16 +1341,38 @@ impl Discovery {
 
     // ---- act ---------------------------------------------------------------
 
-    async fn act_inner(&self, s: &DiscoverySettings, now: i64, report: &mut RunReport) -> Result<(), BoxError> {
+    /// Settle interrupted adds, then write what is approved. With `due_only` the rows put off until
+    /// later are left alone; a full run looks at them all.
+    async fn act_inner(
+        &self,
+        s: &DiscoverySettings,
+        now: i64,
+        due_only: bool,
+        report: &mut RunReport,
+    ) -> Result<(), BoxError> {
         let mut targets: HashMap<i64, Option<Target>> = HashMap::new();
-        // A crash or timeout mid-POST left `adding`: settle it by lookup, never by re-sending.
-        for mut d in db::decisions_in_state(&self.deps.db, State::Adding.as_str()).await? {
+        let started = Instant::now();
+        let clock = || now + started.elapsed().as_secs() as i64;
+        let due = |d: &DecisionRow| !due_only || d.retry_at.is_none_or(|t| t <= now);
+        // Instances that could not take a write in this pass: the rest of theirs waits a little.
+        let mut busy: HashSet<i64> = HashSet::new();
+        // A crash or timeout mid-POST left `adding`: a lookup says whether the *arr has it. Only when
+        // it surely does not is the title approved again, and sent once more below.
+        for mut d in db::decisions_in_state(&self.deps.db, State::Adding.as_str()).await?.into_iter().filter(due) {
+            // A row that is not put off again below must not stay due for ever.
+            if d.retry_at.take().is_some() {
+                db::put_decision_from(&self.deps.db, &d, &[State::Adding.as_str()]).await?;
+            }
             let Some(instance_id) = d.instance_id else { continue };
             let Some(plan) = d.plan_json.as_deref().and_then(|p| serde_json::from_str::<Plan>(p).ok()) else {
                 continue;
             };
             let kind = if matches!(plan, Plan::AddMovie { .. }) { ArrKind::Radarr } else { ArrKind::Sonarr };
-            let Some(target) = self.target_cached(&mut targets, instance_id, kind).await else { continue };
+            let Some(target) = self.target_cached(&mut targets, instance_id, kind).await else {
+                let at = clock() + AWAY_RETRY;
+                self.put_off(&mut d, None, at).await?;
+                continue;
+            };
             let found = match plan {
                 Plan::AddMovie { tmdb_id } => radarr::lookup(&target.client, tmdb_id).await.map(|l| match l {
                     radarr::Lookup::Exists(id) => Some(id),
@@ -1353,32 +1393,41 @@ impl Discovery {
                     d.sonarr_series_id = Some(id);
                     report.added += 1;
                 }
-                Ok(None) => {
+                Ok(None) if d.attempts >= retry::MAX_ATTEMPTS => {
                     d.state = State::Failed.as_str().into();
                     d.reason = Some("add_unknown".into());
                     report.failed += 1;
                 }
+                Ok(None) => d.state = State::Approved.as_str().into(),
                 Err(e) => {
                     report.error(e.code());
+                    let at = clock() + retry::delay(d.attempts);
+                    self.put_off(&mut d, None, at).await?;
                     continue;
                 }
             }
             d.updated_at = now;
-            db::put_decision(&self.deps.db, &d).await?;
+            db::put_decision_from(&self.deps.db, &d, &[State::Adding.as_str()]).await?;
         }
 
         let approved = db::decisions_in_state(&self.deps.db, State::Approved.as_str()).await?;
         let rules: HashMap<i64, RuleDef> =
             parse_rules(db::list_rules(&self.deps.db).await?).into_iter().map(|(r, d)| (r.id, d)).collect();
         let mappings = db::mappings(&self.deps.db).await?;
-        for d in approved {
+        for d in approved.into_iter().filter(due) {
             // Re-read: a human may have rejected or reset it since the list was loaded.
             let Some(mut d) =
                 db::get_decision(&self.deps.db, d.anilist_id).await?.filter(|x| x.state == State::Approved.as_str())
             else {
                 continue;
             };
-            if db::writes_since(&self.deps.db, now - DAY).await? >= i64::from(s.max_adds_per_day) {
+            // Not due for ever: every way on from here settles it, puts it off, or leaves it to the
+            // next run.
+            if d.retry_at.take().is_some() {
+                db::put_decision_from(&self.deps.db, &d, &[State::Approved.as_str()]).await?;
+            }
+            let others = db::other_writes_since(&self.deps.db, now - DAY, d.anilist_id).await?;
+            if others >= i64::from(s.max_adds_per_day) {
                 report.waiting_for_cap += 1;
                 continue;
             }
@@ -1394,9 +1443,16 @@ impl Discovery {
                 self.settle(&mut d, State::Failed, Some("unmapped"), now, report).await?;
                 continue;
             }
+            if busy.contains(&instance_id) {
+                let at = clock() + retry::delay(0);
+                self.put_off(&mut d, None, at).await?;
+                continue;
+            }
             let Some(target) = self.target_cached(&mut targets, instance_id, dest.kind).await else {
-                // Stays approved; the next run tries again.
+                // Stays approved and is tried again.
                 report.error(unavailable_code(def));
+                let at = clock() + AWAY_RETRY;
+                self.put_off(&mut d, Some(unavailable_code(def)), at).await?;
                 continue;
             };
             let Some((resolution, warnings)) = plan::resolve_in(&mapping, target.libs()) else { continue };
@@ -1438,10 +1494,27 @@ impl Discovery {
                         audit_detail(&mapping, def, &d, &plan, instance_id, None),
                     )
                     .await?;
+                    if state == State::Adding {
+                        busy.insert(instance_id);
+                        d.state = state.as_str().into();
+                        d.attempts += 1;
+                        let at = clock() + retry::delay(d.attempts);
+                        self.put_off(&mut d, reason.as_deref(), at).await?;
+                        continue;
+                    }
                     self.settle(&mut d, state, reason.as_deref(), now, report).await?;
                 }
                 // Rejected or reset by a human while the lookups ran: nothing was written.
                 Err(ActError::Precondition(WITHDRAWN)) => {}
+                // The *arr is busy or away: it stays approved (or `adding`, once sent) and is tried again.
+                Err(ActError::Arr(e)) if e.temporary() && d.attempts + 1 < retry::MAX_ATTEMPTS => {
+                    tracing::info!(anilist_id = d.anilist_id, error = %e, "the *arr is busy; adding again later");
+                    report.error(e.code());
+                    busy.insert(instance_id);
+                    d.attempts += 1;
+                    let at = clock() + retry::delay(d.attempts);
+                    self.put_off(&mut d, Some(e.code()), at).await?;
+                }
                 Err(e) => {
                     tracing::warn!(anilist_id = d.anilist_id, error = %e, "discovery write failed");
                     audit(
@@ -1472,6 +1545,18 @@ impl Discovery {
             slot.insert(self.target(id, kind).await);
         }
         targets.get_mut(&id).and_then(Option::as_mut).filter(|t| t.kind == kind)
+    }
+
+    /// Look at an approved or adding row again `at` that time. `reason` says why; `None` keeps the
+    /// stored one.
+    async fn put_off(&self, d: &mut DecisionRow, reason: Option<&str>, at: i64) -> Result<(), BoxError> {
+        d.retry_at = Some(at);
+        if let Some(reason) = reason {
+            d.reason = Some(reason.to_owned());
+        }
+        db::put_decision_from(&self.deps.db, d, &[State::Approved.as_str(), State::Adding.as_str()]).await?;
+        self.emit("decisions", None);
+        Ok(())
     }
 
     async fn settle(
@@ -1515,6 +1600,10 @@ impl Discovery {
                     Lookup::Exists(id) => {
                         d.sonarr_series_id = Some(id);
                         target.refresh().await;
+                        // Sent before, with the answer lost: the *arr has carried it out by now.
+                        if d.attempts > 0 && d.acted_at.is_some() {
+                            return Ok(State::Added);
+                        }
                         return Err(ActError::Precondition("series_exists"));
                     }
                 };
@@ -1560,6 +1649,10 @@ impl Discovery {
                     radarr::Lookup::Exists(id) => {
                         d.sonarr_series_id = Some(id);
                         target.refresh().await;
+                        // Sent before, with the answer lost: the *arr has carried it out by now.
+                        if d.attempts > 0 && d.acted_at.is_some() {
+                            return Ok(State::Added);
+                        }
                         return Err(ActError::Precondition("movie_exists"));
                     }
                 };

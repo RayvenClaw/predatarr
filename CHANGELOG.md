@@ -6,6 +6,14 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A decision that Radarr or Sonarr cannot take at the moment, because it is busy, restarting or not answering, is tried
+  again instead of failing: imports and removals from *Downloads* and titles approved under *Upcoming*, up to ten times
+  within about three hours. The next one waits until the *arr answers again, an import that takes long is followed until it is
+  done, and nothing is sent twice when only the answer got lost ([spec](docs/specs/queue-automation.md)).
+- Approved imports and removals past *Actions per scan* run half a minute later, not at the next hunt cycle.
+
 ## [7.0.0] - 2026-12-29
 
 ### Added

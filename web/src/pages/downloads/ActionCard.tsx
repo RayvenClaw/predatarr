@@ -304,7 +304,14 @@ export function ActionCard({
           )}
         </>
       )}
-      {a.error && <span className={ui.muted}>Result: {resultText(a)}</span>}
+      {a.error &&
+        (a.retry_at ? (
+          <span className={ui.muted}>
+            {resultText(a)}. Next try <RelTime at={a.retry_at} upcoming />
+          </span>
+        ) : (
+          <span className={ui.muted}>Result: {resultText(a)}</span>
+        ))}
       {open && (
         <div className={s.buttons}>
           <Confirm

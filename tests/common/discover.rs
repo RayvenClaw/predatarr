@@ -211,6 +211,8 @@ pub enum PostMode {
     Ok,
     /// Sonarr creates the series but answers 503 (outcome unknown to predatarr).
     CreatedButFails,
+    /// Too busy: it answers 503 and creates nothing.
+    Busy,
     /// The series exists already; Sonarr answers its 400 validation error.
     AlreadyAdded,
 }
@@ -348,6 +350,7 @@ impl Respond for SonarrResponder {
                         s.create(&body);
                         ResponseTemplate::new(503)
                     }
+                    PostMode::Busy => ResponseTemplate::new(503),
                     PostMode::AlreadyAdded => {
                         if !s.series.iter().any(|x| x["tvdbId"] == body["tvdbId"]) {
                             s.create(&body);
@@ -550,6 +553,7 @@ impl Respond for RadarrResponder {
                         s.create(&body);
                         ResponseTemplate::new(503)
                     }
+                    PostMode::Busy => ResponseTemplate::new(503),
                     PostMode::AlreadyAdded => {
                         if !s.movies.iter().any(|m| m["tmdbId"] == body["tmdbId"]) {
                             s.create(&body);

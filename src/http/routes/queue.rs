@@ -58,8 +58,10 @@ pub struct ActionOut {
     pub state: String,
     /// `auto` (predatarr decided) or `manual` (a person approved it).
     pub trigger: String,
-    /// Why it failed or expired (a short code).
+    /// Why it failed or expired, or why it is tried again (a short code).
     pub error: Option<String>,
+    /// An approved action the *arr could not take (`error` says why): when it is tried again.
+    pub retry_at: Option<i64>,
     /// The *arr queue entries of the download.
     pub queue_ids: Vec<i64>,
     /// The library items an import fills or replaces.
@@ -76,6 +78,7 @@ pub struct ActionOut {
 fn action_out(names: &HashMap<i64, String>, a: ActionRow) -> ActionOut {
     ActionOut {
         id: a.id,
+        retry_at: a.retry_at.filter(|_| a.state == state::APPROVED && a.error.is_some()),
         instance_id: a.instance_id,
         instance_name: names.get(&a.instance_id).cloned().unwrap_or_default(),
         queue_ids: serde_json::from_str(&a.queue_ids_json).unwrap_or_default(),

@@ -96,10 +96,17 @@ pub struct ActionRow {
     pub created_at: i64,
     pub updated_at: i64,
     pub finished_at: Option<i64>,
+    /// Tries the *arr could not take at the moment.
+    pub attempts: i64,
+    /// When an approved or running action is looked at again; `None`: at the next scan.
+    pub retry_at: Option<i64>,
+    /// What was sent to the *arr, while its outcome is not known.
+    pub sent_json: Option<String>,
 }
 
 const ACTION_COLS: &str = "id, instance_id, group_key, queue_ids_json, title, action, reason, item_ids_json, \
-                           detail_json, state, trigger, error, created_at, updated_at, finished_at";
+                           detail_json, state, trigger, error, created_at, updated_at, finished_at, attempts, \
+                           retry_at, sent_json";
 
 pub struct NewAction<'a> {
     pub instance_id: i64,
@@ -229,7 +236,11 @@ pub async fn transition(
 ) -> Result<bool, sqlx::Error> {
     let mut q: QueryBuilder<Sqlite> = QueryBuilder::new("UPDATE queue_action SET state = ");
     q.push_bind(to).push(", error = ").push_bind(error).push(", updated_at = ").push_bind(now);
-    q.push(", finished_at = ").push_bind(matches!(to, "done" | "failed" | "dismissed" | "expired").then_some(now));
+    let finished = matches!(to, "done" | "failed" | "dismissed" | "expired");
+    q.push(", finished_at = ").push_bind(finished.then_some(now)).push(", retry_at = NULL");
+    if finished {
+        q.push(", sent_json = NULL");
+    }
     q.push(" WHERE id = ").push_bind(id).push(" AND state IN (");
     let mut sep = q.separated(", ");
     for s in from {
@@ -237,6 +248,59 @@ pub async fn transition(
     }
     sep.push_unseparated(")");
     Ok(q.build().execute(db).await?.rows_affected() == 1)
+}
+
+/// Put a running action off until `retry_at`: back to `approved` after a try in vain (`error` says
+/// why), or left `executing` while the *arr works on what it was sent (no error, no try spent).
+pub async fn put_off(
+    db: &SqlitePool,
+    id: i64,
+    error: Option<&str>,
+    retry_at: i64,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE queue_action SET state = CASE WHEN ?2 IS NULL THEN 'executing' ELSE 'approved' END,
+                attempts = attempts + (?2 IS NOT NULL), error = ?2, retry_at = ?3, updated_at = ?4
+         WHERE id = ?1 AND state = 'executing'",
+    )
+    .bind(id)
+    .bind(error)
+    .bind(retry_at)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// An approved action waits for others: not before `at`. No try is spent.
+pub async fn wait_until(db: &SqlitePool, id: i64, at: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE queue_action SET retry_at = ? WHERE id = ? AND state = 'approved'")
+        .bind(at)
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Record what is being sent to the *arr for this action, or that nothing is under way (`None`).
+pub async fn set_sent(db: &SqlitePool, id: i64, sent: Option<&str>) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE queue_action SET sent_json = ? WHERE id = ?").bind(sent).bind(id).execute(db).await?;
+    Ok(())
+}
+
+/// When the instance's next approved or running action wants to be looked at. One left running by
+/// a crash with nothing sent is freed after `stuck` seconds.
+pub async fn next_run(db: &SqlitePool, instance_id: i64, stuck: i64) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT MIN(COALESCE(retry_at, updated_at + CASE WHEN state = 'executing' AND sent_json IS NULL
+                                                         THEN ?2 ELSE 0 END))
+         FROM queue_action WHERE instance_id = ?1 AND state IN ('approved', 'executing')",
+    )
+    .bind(instance_id)
+    .bind(stuck)
+    .fetch_one(db)
+    .await
 }
 
 pub async fn set_detail(
@@ -279,7 +343,8 @@ pub async fn withdraw(
 ) -> Result<u64, sqlx::Error> {
     let res = sqlx::query(
         "UPDATE queue_action SET state = 'expired', error = ?, updated_at = ?, finished_at = ?
-         WHERE instance_id = ? AND group_key = ? AND reason = ? AND state IN ('proposed', 'approved')",
+         WHERE instance_id = ? AND group_key = ? AND reason = ? AND state IN ('proposed', 'approved')
+           AND sent_json IS NULL",
     )
     .bind(error)
     .bind(now)

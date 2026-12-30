@@ -405,6 +405,56 @@ async fn unknown_post_outcome_is_reconciled_not_resent() {
 }
 
 #[tokio::test]
+async fn titles_a_busy_sonarr_could_not_take_are_added_later() {
+    let e = env().await;
+    e.page(vec![media(1030, "First"), media(1031, "Second")]);
+    for (id, tvdb) in [(1030, 400030), (1031, 400031)] {
+        e.map(id, Some(tvdb), Some(1));
+        e.known(tvdb, &[1]);
+    }
+    e.sonarr.lock().unwrap().post_mode = PostMode::Busy;
+    e.rule("add").await;
+    e.run().await;
+    let row = |id| {
+        let db = e.app.state.db.clone();
+        async move { ddb::get_decision(&db, id).await.unwrap().unwrap() }
+    };
+    let (a, b) = (row(1030).await, row(1031).await);
+    let (sent, waits) = if a.state == "adding" { (a, b) } else { (b, a) };
+    assert_eq!((sent.state.as_str(), sent.attempts), ("adding", 1));
+    assert_eq!((waits.state.as_str(), waits.attempts), ("approved", 0), "not even sent while Sonarr is busy");
+    let now = predatarr::now();
+    assert!(ddb::next_retry(&e.app.state.db).await.unwrap().is_some_and(|t| (now..=now + 40).contains(&t)));
+
+    // Not before its time, then both.
+    e.sonarr.lock().unwrap().post_mode = PostMode::Ok;
+    assert_eq!(e.app.state.discover.act().await.unwrap().added, 0);
+    sqlx::query("UPDATE discovery_decision SET retry_at = 1 WHERE retry_at IS NOT NULL")
+        .execute(&e.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(e.app.state.discover.act().await.unwrap().added, 2);
+    assert_eq!(e.sonarr.lock().unwrap().series.len(), 2, "each once");
+    assert_eq!(ddb::next_retry(&e.app.state.db).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_title_sonarr_never_takes_ends_as_failed() {
+    let e = env().await;
+    e.page(vec![media(1032, "Never")]);
+    e.map(1032, Some(400032), Some(1));
+    e.known(400032, &[1]);
+    e.sonarr.lock().unwrap().post_mode = PostMode::Busy;
+    e.rule("add").await;
+    for _ in 0..11 {
+        e.run().await;
+    }
+    assert_eq!(e.decision(1032).await, ("failed".into(), Some("add_unknown".into())));
+    assert_eq!(e.posts().len(), 10);
+    assert_eq!(ddb::next_retry(&e.app.state.db).await.unwrap(), None);
+}
+
+#[tokio::test]
 async fn already_added_400_counts_as_added() {
     let e = env().await;
     e.page(vec![media(1021, "Race")]);

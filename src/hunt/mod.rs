@@ -829,20 +829,35 @@ impl Supervisor {
     }
 
     /// One download-queue scan: classify, propose or run imports and removals.
-    /// Holds the instance lock, like a hunt tick.
+    /// Without `decide` only what is approved and due runs. Holds the instance lock, like a hunt tick.
     pub async fn queue_tick(
         &self,
         inst: &db::InstanceRow,
         settings: &InstanceSettings,
+        decide: bool,
     ) -> Result<crate::queue::engine::Report, SyncError> {
+        use crate::queue::engine;
         let lock = self.lock_for(inst.id);
         let _guard = lock.lock().await;
         let client = sync::client_for(&self.deps, inst)?;
-        let report = crate::queue::engine::run(&self.deps, inst, &client, settings, &self.events, crate::now()).await?;
+        let now = crate::now();
+        let report = if decide {
+            engine::run(&self.deps, inst, &client, settings, &self.events, now).await?
+        } else {
+            engine::resume(&self.deps, inst, &client, settings, &self.events, now).await?
+        };
         if report.items_changed {
             self.emit(Event::ItemsUpdated { instance_id: inst.id });
         }
         Ok(report)
+    }
+
+    /// When an approved or running queue action of the instance is due, if there is one.
+    async fn next_queue_run(&self, id: i64, settings: &InstanceSettings) -> Option<i64> {
+        if settings.queue_mode == QueueMode::Off {
+            return None;
+        }
+        crate::db::queue::next_run(&self.deps.db, id, crate::queue::engine::STUCK_EXECUTING + 1).await.ok().flatten()
     }
 
     /// The *arr refused the key: pause the instance (not one paused by hand) with its next retry,
@@ -896,6 +911,8 @@ impl Supervisor {
         let mut forced_sync = false;
         let mut forced_cycle = false;
         let mut forced_queue = false;
+        // After a scan that could not read the queue: no sooner than this for what is approved.
+        let mut queue_hold = 0i64;
         let mut retry_at = 0;
         let mut plan: VecDeque<cycle::Planned> = VecDeque::new();
         // When an ignore of an item runs out, its status changes with nothing written, so nothing
@@ -1003,10 +1020,14 @@ impl Supervisor {
                         retry_at = crate::now() + cycle_secs.min(300);
                     }
                 }
+                let decide = cycle_due || forced_queue;
+                let now = crate::now();
+                let run_due = now >= queue_hold && self.next_queue_run(id, &settings).await.is_some_and(|t| t <= now);
                 if settings.queue_mode != QueueMode::Off
-                    && (cycle_due || forced_queue)
-                    && let Err(e) = self.queue_tick(&inst, &settings).await
+                    && (decide || run_due)
+                    && let Err(e) = self.queue_tick(&inst, &settings, decide).await
                 {
+                    queue_hold = crate::now() + QUEUE_HOLD;
                     tracing::warn!(instance = id, error = %e, code = e.code(), "queue scan failed");
                     if matches!(e, SyncError::Arr(ArrError::Auth(_))) {
                         let _ = self.pause_for_auth(id).await;
@@ -1052,6 +1073,11 @@ impl Supervisor {
                 POLL_SECS
             } else {
                 (next_cycle.min(sync_due) - now).clamp(1, cycle_secs)
+            };
+            // Approved imports and removals that wait for the *arr come back on their own time.
+            let wait = match self.next_queue_run(id, &settings).await {
+                Some(at) if active => wait.min((at.max(queue_hold) - now).max(1)),
+                _ => wait,
             };
             // Until the next tick only ignores are looked at: one set, lifted or running out
             // changes nothing at the *arr, so it never brings the tracking, the queue scan or the
@@ -1101,6 +1127,8 @@ impl Supervisor {
 
 /// Hunt cycles failing in a row because the *arr does not answer before that is told.
 const DOWN_AFTER_FAILURES: i64 = 3;
+/// After the queue could not be read, seconds before approved actions are tried again.
+const QUEUE_HOLD: i64 = 300;
 /// How often a busy worker (command outstanding or planned) checks back.
 const POLL_SECS: i64 = 5;
 /// `instance.status` at least this often while ticks change nothing: `/instances` also shows when

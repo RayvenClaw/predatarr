@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
@@ -13,7 +13,7 @@ use super::claims;
 use super::classify::{self, ArrBlock, Class, Group, Seen};
 use super::verify::{self, Decision, Subject, Verdict};
 use crate::arr::models::{Command, ManualImportFile, QualityProfile, QueuePage, QueueRecord};
-use crate::arr::{ArrClient, ArrError, ArrKind, RemoveOptions};
+use crate::arr::{ArrClient, ArrError, ArrKind, RemoveOptions, retry};
 use crate::db::library::{self as lib, InstanceRow};
 use crate::db::queue::{self as qdb, ActionRow, NewAction, Numbering, SeenRow, state};
 use crate::filter::{facts, language};
@@ -27,13 +27,19 @@ use crate::titles::index::{MediaKind, release_names, release_names_dated};
 /// Queue entries read per scan, as many as the ten pages of 200 read before.
 const MAX_ENTRIES: usize = 2000;
 /// An `executing` action older than this belongs to a crashed run.
-const STUCK_EXECUTING: i64 = 600;
+pub const STUCK_EXECUTING: i64 = 600;
 /// Finished downloads judged per scan, those that have waited longest for it first.
 const EVAL_PER_RUN: usize = 20;
 /// Files of one download considered (a season pack holds a few dozen).
 const MAX_FILES: usize = 200;
 const COMMAND_POLL: Duration = Duration::from_secs(2);
-const COMMAND_WAIT: Duration = Duration::from_secs(120);
+/// How long a scan waits for an import it sent; one that takes longer is followed by later scans.
+const COMMAND_WAIT: Duration = Duration::from_secs(60);
+/// An import the *arr has not finished after this long is given up.
+const IMPORT_GIVE_UP: i64 = 6 * 3600;
+/// How long approved actions survive their downloads missing from the queue after a try in vain: an
+/// *arr that restarted lists no downloads until it has asked its clients again.
+const GONE_GRACE: i64 = 600;
 const DAY: i64 = 86_400;
 
 #[derive(Debug, Default)]
@@ -821,6 +827,31 @@ pub async fn run(
     events: &broadcast::Sender<Event>,
     now: i64,
 ) -> Result<Report, SyncError> {
+    pass(deps, inst, client, settings, events, now, true).await
+}
+
+/// Only run what is approved and due, and follow what was sent: no download is judged and nothing is
+/// proposed, so an *arr that is busy is asked for little.
+pub async fn resume(
+    deps: &Deps,
+    inst: &InstanceRow,
+    client: &ArrClient,
+    settings: &InstanceSettings,
+    events: &broadcast::Sender<Event>,
+    now: i64,
+) -> Result<Report, SyncError> {
+    pass(deps, inst, client, settings, events, now, false).await
+}
+
+async fn pass(
+    deps: &Deps,
+    inst: &InstanceRow,
+    client: &ArrClient,
+    settings: &InstanceSettings,
+    events: &broadcast::Sender<Event>,
+    now: i64,
+    decide: bool,
+) -> Result<Report, SyncError> {
     if settings.queue_mode == QueueMode::Off {
         return Ok(Report::default());
     }
@@ -830,17 +861,18 @@ pub async fn run(
     // off it showed a count from days ago.
     crate::db::hunts::record_queue(&deps.db, inst.id, records.len() as i64, now).await?;
     crate::db::hunts::record_queue_bytes(&deps.db, inst.id, bytes_waiting(&records, &HashSet::new())).await?;
-    let result = scan(&Env { deps, inst, client, settings, ctx: &ctx }, records, now).await;
+    let result = scan(&Env { deps, inst, client, settings, ctx: &ctx }, records, now, decide).await;
     // Every scan rewrites what the Downloads page shows and may expire actions, also one an
     // error cut short, so tell it each time.
     let _ = events.send(Event::QueueUpdated { instance_id: inst.id });
     result
 }
 
-/// Classify the queue the *arr reported, propose actions and run the approved ones.
-async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Report, SyncError> {
+/// Classify the queue the *arr reported, propose actions (with `decide`) and run the approved ones.
+async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64, decide: bool) -> Result<Report, SyncError> {
     let Env { deps, inst, client, settings, ctx } = *env;
     let mut report = Report::default();
+    let started = tokio::time::Instant::now();
 
     // What we saw last time, updated with what the *arr says now.
     let prev: HashMap<i64, SeenRow> =
@@ -860,7 +892,14 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
 
     reconcile(deps, inst, settings, &groups, now).await?;
 
-    // Decide.
+    // Decide. A download with an approved action waits for that one: another proposal, or an
+    // automatic removal, must not overtake an import that is being tried again.
+    let under_way: HashSet<String> = qdb::open_actions(&deps.db, inst.id)
+        .await?
+        .into_iter()
+        .filter(|a| a.state != state::PROPOSED)
+        .map(|a| a.group_key)
+        .collect();
     let mut daily_left =
         (i64::from(settings.queue_daily_actions) - qdb::auto_actions_since(&deps.db, inst.id, now - DAY).await?).max(0);
     let mut notes: HashMap<String, String> = HashMap::new();
@@ -881,6 +920,12 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
                 .is_none_or(|p| p.last_seen_at - p.last_progress_at < after)
         {
             crate::notify::raise(crate::notify::Event::new(crate::notify::Kind::QueueNoProgress).instance(inst.id));
+        }
+        if !decide || under_way.contains(&g.key) {
+            if let Some(n) = before(g).and_then(|p| p.note.clone()) {
+                notes.insert(g.key.clone(), n);
+            }
+            continue;
         }
         match g.class {
             Class::Healthy
@@ -1019,9 +1064,11 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
     // Switching a kind to automatic (or room in the daily limit) covers its proposals made earlier
     // too: `Offer::make` only decides for rows it creates. What a person approved needs no room.
     let mut open = qdb::open_actions(&deps.db, inst.id).await?;
-    if settings.queue_auto_any() {
+    if decide && settings.queue_auto_any() {
         let automatic = |a: &ActionRow| settings.queue_mode_for(&a.reason) == QueueMode::Auto;
-        for a in open.iter_mut().filter(|a| a.state == state::PROPOSED && automatic(a)) {
+        for a in
+            open.iter_mut().filter(|a| a.state == state::PROPOSED && automatic(a) && !under_way.contains(&a.group_key))
+        {
             if daily_left <= 0 {
                 break;
             }
@@ -1032,38 +1079,7 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
         }
     }
 
-    // Run what is approved.
-    let approved: Vec<ActionRow> = open
-        .into_iter()
-        .filter(|a| a.state == state::APPROVED)
-        .take(settings.queue_actions_per_scan as usize)
-        .collect();
-    for a in approved {
-        let Some(g) = groups.iter().find(|g| g.key == a.group_key) else { continue };
-        if !qdb::transition(&deps.db, a.id, &[state::APPROVED], state::EXECUTING, None, crate::now()).await? {
-            continue;
-        }
-        let result = execute(env, g, &a, &mut report).await;
-        let at = crate::now();
-        match result {
-            Ok(Outcome::Done) => {
-                qdb::transition(&deps.db, a.id, &[state::EXECUTING], state::DONE, None, at).await?;
-                report.done += 1;
-            }
-            Ok(Outcome::Expired(why)) => {
-                qdb::transition(&deps.db, a.id, &[state::EXECUTING], state::EXPIRED, Some(why), at).await?;
-            }
-            Err(SyncError::Arr(e @ ArrError::Auth(_))) => {
-                qdb::transition(&deps.db, a.id, &[state::EXECUTING], state::APPROVED, None, at).await?;
-                return Err(e.into());
-            }
-            Err(e) => {
-                tracing::warn!(instance = inst.id, action = a.id, error = %e, "queue action failed");
-                qdb::transition(&deps.db, a.id, &[state::EXECUTING], state::FAILED, Some(e.code()), at).await?;
-                report.failed += 1;
-            }
-        }
-    }
+    run_due(env, &groups, open, &mut report, now, started).await?;
 
     tracing::info!(
         instance = inst.id,
@@ -1076,6 +1092,121 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
     Ok(report)
 }
 
+/// Follow what was sent before and run the approved actions that are due. The first sign that the
+/// *arr is busy ends the round: the rest waits a little instead of being refused as well.
+async fn run_due(
+    env: &Env<'_>,
+    groups: &[Group],
+    mut open: Vec<ActionRow>,
+    report: &mut Report,
+    now: i64,
+    started: tokio::time::Instant,
+) -> Result<(), SyncError> {
+    let Env { deps, inst, settings, .. } = *env;
+    let db = &deps.db;
+    // `now`, moved on by what this scan has taken: an import can take minutes.
+    let clock = || now + started.elapsed().as_secs() as i64;
+    let due = |a: &ActionRow| a.retry_at.is_none_or(|t| t <= now);
+    open.retain(|a| a.state == state::APPROVED || (a.state == state::EXECUTING && a.sent_json.is_some()));
+    // What was sent comes first: it may be done, and an import under way holds the others back.
+    open.sort_by_key(|a| (a.sent_json.is_none(), a.id));
+    // When the import the *arr is working on is looked at next. It runs one at a time.
+    let mut importing: Option<i64> =
+        open.iter().filter(|a| a.state == state::EXECUTING && !due(a)).filter_map(|a| a.retry_at).min();
+    // Downloads with an action that was tried before: a second one for the same download waits.
+    let mut unsettled: HashMap<&str, (i64, i64)> = open
+        .iter()
+        .filter(|a| a.attempts > 0 || a.sent_json.is_some())
+        .map(|a| (a.group_key.as_str(), (a.id, a.retry_at.unwrap_or(now))))
+        .collect();
+    let mut busy = false;
+    let mut ran = 0;
+    for a in open.iter().filter(|a| due(a)) {
+        let g = groups.iter().find(|g| g.key == a.group_key);
+        let turn = retry::delay(0);
+        if a.sent_json.is_none() {
+            if g.is_none() {
+                continue;
+            }
+            let other = unsettled.get(a.group_key.as_str()).filter(|(id, _)| *id != a.id).map(|(_, at)| *at);
+            let held = other.or(importing.filter(|_| a.action == "import"));
+            if busy || ran >= settings.queue_actions_per_scan || held.is_some() {
+                let at = held.unwrap_or(0).max(clock() + turn);
+                qdb::wait_until(db, a.id, at).await?;
+                continue;
+            }
+            ran += 1;
+        }
+        let from = &[state::APPROVED, state::EXECUTING];
+        if !qdb::transition(db, a.id, from, state::EXECUTING, None, crate::now()).await? {
+            continue;
+        }
+        let result = match a.sent_json.as_deref().and_then(|s| serde_json::from_str::<Sent>(s).ok()) {
+            Some(sent) => follow(env, g, a, sent, report, clock()).await,
+            None => match g {
+                Some(g) => execute(env, g, a, report, clock()).await,
+                None => Ok(Outcome::Expired("gone_from_queue")),
+            },
+        };
+        let at = crate::now();
+        let code = match result {
+            Ok(Outcome::Done) => {
+                qdb::transition(db, a.id, &[state::EXECUTING], state::DONE, None, at).await?;
+                unsettled.remove(a.group_key.as_str());
+                report.done += 1;
+                continue;
+            }
+            Ok(Outcome::Expired(why)) => {
+                qdb::transition(db, a.id, &[state::EXECUTING], state::EXPIRED, Some(why), at).await?;
+                unsettled.remove(a.group_key.as_str());
+                continue;
+            }
+            Ok(Outcome::Failed(why)) => {
+                qdb::transition(db, a.id, &[state::EXECUTING], state::FAILED, Some(why), at).await?;
+                unsettled.remove(a.group_key.as_str());
+                report.failed += 1;
+                continue;
+            }
+            Ok(Outcome::Running { since }) => {
+                let next = clock() + ((clock() - since) / 4).clamp(retry::delay(0), 600);
+                qdb::put_off(db, a.id, None, next, at).await?;
+                importing = Some(importing.map_or(next, |t| t.min(next)));
+                unsettled.insert(&a.group_key, (a.id, next));
+                continue;
+            }
+            Ok(Outcome::Again(code)) => code,
+            Err(SyncError::Arr(e @ ArrError::Auth(_))) => {
+                qdb::transition(db, a.id, &[state::EXECUTING], state::APPROVED, None, at).await?;
+                return Err(e.into());
+            }
+            Err(e) => {
+                tracing::warn!(instance = inst.id, action = a.id, error = %e, "queue action failed");
+                let temporary = matches!(&e, SyncError::Arr(e) if e.temporary());
+                busy |= temporary;
+                if !temporary {
+                    qdb::transition(db, a.id, &[state::EXECUTING], state::FAILED, Some(e.code()), at).await?;
+                    report.failed += 1;
+                    unsettled.remove(a.group_key.as_str());
+                    continue;
+                }
+                e.code()
+            }
+        };
+        let attempts = a.attempts + 1;
+        if attempts >= retry::MAX_ATTEMPTS {
+            qdb::transition(db, a.id, &[state::EXECUTING], state::FAILED, Some(code), at).await?;
+            report.failed += 1;
+            unsettled.remove(a.group_key.as_str());
+        } else {
+            let next = clock() + retry::delay(attempts);
+            qdb::put_off(db, a.id, Some(code), next, at).await?;
+            unsettled.insert(&a.group_key, (a.id, next));
+            tracing::info!(instance = inst.id, action = a.id, attempts, code, "the *arr is busy; trying again later");
+        }
+    }
+    Ok(())
+}
+
 /// Close actions that no longer describe the queue; free ones a crash left running.
 async fn reconcile(
     deps: &Deps,
@@ -1084,9 +1215,19 @@ async fn reconcile(
     groups: &[Group],
     now: i64,
 ) -> Result<(), SyncError> {
-    for a in qdb::open_actions(&deps.db, inst.id).await? {
+    let actions = qdb::open_actions(&deps.db, inst.id).await?;
+    let trouble = actions.iter().filter(|a| a.attempts > 0).map(|a| a.updated_at).max();
+    let grace = trouble.is_some_and(|t| now - t < GONE_GRACE);
+    for a in actions {
+        // Sent to the *arr: what became of it is looked up, whatever the queue says by now.
+        if a.sent_json.is_some() {
+            continue;
+        }
         let open = &[state::PROPOSED, state::APPROVED, state::EXECUTING];
         match groups.iter().find(|g| g.key == a.group_key) {
+            None if a.state == state::APPROVED && grace => {
+                qdb::wait_until(&deps.db, a.id, a.retry_at.unwrap_or(0).max(now + retry::delay(0))).await?;
+            }
             None => {
                 qdb::transition(&deps.db, a.id, open, state::EXPIRED, Some("gone_from_queue"), now).await?;
             }
@@ -1246,6 +1387,43 @@ enum Outcome {
     Done,
     /// It no longer holds; nothing was done.
     Expired(&'static str),
+    /// The *arr has the import and is not done with it.
+    Running {
+        since: i64,
+    },
+    /// Given up, with the code why.
+    Failed(&'static str),
+    /// The *arr took it but did not carry it out: send it again later. With the code why.
+    Again(&'static str),
+}
+
+/// What was sent to the *arr for an action, kept until its outcome is known: an answer that did not
+/// come in time says nothing about whether the *arr took it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Sent {
+    Import(Box<SentImport>),
+    Remove,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SentImport {
+    /// The *arr's command id; `None` while no answer named it.
+    command: Option<i64>,
+    download: String,
+    at: i64,
+    /// `movie` or `episode`.
+    kind: String,
+    movies: HashSet<i64>,
+    series: HashSet<i64>,
+    /// The file id each movie or episode had before, by its *arr id.
+    before: Vec<(i64, Option<i64>)>,
+    items: Vec<i64>,
+}
+
+async fn note_sent(deps: &Deps, action: &ActionRow, sent: &Sent) -> Result<(), SyncError> {
+    let json = serde_json::to_string(sent).unwrap_or_default();
+    Ok(qdb::set_sent(&deps.db, action.id, Some(&json)).await?)
 }
 
 /// What an action needs to run: the instance, a client for it, and the library context.
@@ -1258,23 +1436,29 @@ struct Env<'a> {
     ctx: &'a Ctx,
 }
 
-async fn execute(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Report) -> Result<Outcome, SyncError> {
+async fn execute(
+    env: &Env<'_>,
+    g: &Group,
+    action: &ActionRow,
+    report: &mut Report,
+    now: i64,
+) -> Result<Outcome, SyncError> {
     let Env { deps, inst, client, settings, ctx } = *env;
-    if !still_applies(&action.reason, g, settings, crate::now()) {
+    if !still_applies(&action.reason, g, settings, now) {
         return Ok(Outcome::Expired("no_longer_applies"));
     }
     match action.reason.as_str() {
         reason::BETTER | reason::ARR_UPGRADE | reason::EPISODE_MISMATCH | reason::EPISODE_OFFSET => {
-            import(env, g, action, report, false).await
+            import(env, g, action, report, false, now).await
         }
-        reason::MANUAL_IMPORT => import(env, g, action, report, true).await,
+        reason::MANUAL_IMPORT => import(env, g, action, report, true, now).await,
         reason::UNIMPORTABLE => {
             // Look once more: a download that has become importable stays.
             let eval = evaluate_import(deps, inst, client, ctx, g, crate::now()).await?;
             if eval.has_plan() || eval.unverifiable {
                 return Ok(Outcome::Expired("no_longer_unimportable"));
             }
-            remove(client, settings, g, false).await
+            remove(env, g, action, false).await
         }
         reason::NOT_UPGRADE => {
             let eval = evaluate_import(deps, inst, client, ctx, g, crate::now()).await?;
@@ -1283,12 +1467,12 @@ async fn execute(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Repo
                 if eval.has_plan() && settings.queue_import {
                     return Ok(Outcome::Expired("no_longer_applies"));
                 }
-                return remove(client, settings, g, true).await;
+                return remove(env, g, action, true).await;
             }
             if !eval.confirms_no_upgrade() {
                 return Ok(Outcome::Expired("no_longer_applies"));
             }
-            remove(client, settings, g, false).await
+            remove(env, g, action, false).await
         }
         reason::PENDING_NOT_UPGRADE => {
             // Look once more: a download that has turned out better (or whose item changed) stays.
@@ -1296,20 +1480,16 @@ async fn execute(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Repo
                 return Ok(Outcome::Expired("no_longer_applies"));
             }
             // The point is that the release is not fetched again: it is always blocklisted.
-            remove(client, settings, g, true).await
+            remove(env, g, action, true).await
         }
-        _ => remove(client, settings, g, false).await,
+        _ => remove(env, g, action, false).await,
     }
 }
 
 /// Remove the download from the *arr; `blocklist` forces the release onto the blocklist whatever
 /// the setting says.
-async fn remove(
-    client: &ArrClient,
-    settings: &InstanceSettings,
-    g: &Group,
-    blocklist: bool,
-) -> Result<Outcome, SyncError> {
+async fn remove(env: &Env<'_>, g: &Group, action: &ActionRow, blocklist: bool) -> Result<Outcome, SyncError> {
+    let Env { deps, client, settings, .. } = *env;
     let opts = RemoveOptions {
         remove_from_client: settings.queue_remove_from_client,
         blocklist: blocklist || settings.queue_blocklist,
@@ -1323,7 +1503,13 @@ async fn remove(
             Err(e) if n > 0 && !matches!(e, ArrError::Auth(_)) => {
                 tracing::debug!(queue_id = rec.id, error = %e, "removing a further entry of the download failed");
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => {
+                // It may have been removed all the same: gone from the queue then means done.
+                if matches!(e, ArrError::Timeout | ArrError::Status(502..=504)) {
+                    note_sent(deps, action, &Sent::Remove).await?;
+                }
+                return Err(e.into());
+            }
         }
     }
     Ok(Outcome::Done)
@@ -1364,50 +1550,157 @@ fn import_body(kind: ArrKind, plan: &[&FileEval], download: &str) -> Value {
     json!({ "name": "ManualImport", "files": files, "importMode": "auto" })
 }
 
-async fn wait_for(client: &ArrClient, id: i64) -> Result<Command, SyncError> {
+/// Wait for a command: its final status, or `None` when the *arr has forgotten it.
+async fn wait_for(client: &ArrClient, id: i64) -> Result<Option<String>, ArrError> {
     let deadline = tokio::time::Instant::now() + COMMAND_WAIT;
     loop {
         match client.get::<Command>(&format!("/api/v3/command/{id}"), &[]).await {
-            Ok(c) if c.finished() => return Ok(c),
+            Ok(c) if c.finished() => return Ok(Some(c.status)),
             Ok(_) => {}
-            // The *arr forgets finished commands.
-            Err(ArrError::Status(404)) => {
-                return Ok(Command {
-                    id,
-                    name: String::new(),
-                    status: "completed".into(),
-                    queued: None,
-                    body: Value::Null,
-                });
-            }
-            Err(e) => return Err(e.into()),
+            Err(ArrError::Status(404)) => return Ok(None),
+            Err(e) => return Err(e),
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err(SyncError::Arr(ArrError::Timeout));
+            return Err(ArrError::Timeout);
         }
         tokio::time::sleep(COMMAND_POLL).await;
     }
 }
 
-/// Re-read the movies and series behind `eval` so the verdict rests on the files as they are now.
-async fn refresh(
-    deps: &Deps,
-    inst: &InstanceRow,
-    client: &ArrClient,
-    settings: &InstanceSettings,
-    eval: &ImportEval,
-) -> Result<(), SyncError> {
+/// The movies and series (their *arr ids) the import of `eval` touches.
+fn touched(kind: ArrKind, eval: &ImportEval) -> (HashSet<i64>, HashSet<i64>) {
     let mut movies = HashSet::new();
     let mut series = HashSet::new();
     for f in eval.plan() {
-        match client.kind {
+        match kind {
             ArrKind::Radarr => movies.extend(f.items.iter().map(|i| i.arr_id)),
             ArrKind::Sonarr => series.extend(f.series_arr_id),
         }
     }
-    cycle::refetch(deps, inst, client, settings, &movies, &series, crate::now()).await?;
-    cycle::reevaluate(deps, inst, &movies, &series).await?;
+    (movies, series)
+}
+
+/// Re-read these movies and series so a verdict rests on the files as they are now.
+async fn refresh(env: &Env<'_>, movies: &HashSet<i64>, series: &HashSet<i64>) -> Result<(), SyncError> {
+    let Env { deps, inst, client, settings, .. } = *env;
+    cycle::refetch(deps, inst, client, settings, movies, series, crate::now()).await?;
+    cycle::reevaluate(deps, inst, movies, series).await?;
     Ok(())
+}
+
+/// The id of the file a movie or episode has in the stored library.
+async fn file_id(env: &Env<'_>, kind: &str, arr_id: i64) -> Result<Option<i64>, SyncError> {
+    let facts = qdb::item_facts(&env.deps.db, env.inst.id, kind, arr_id).await?;
+    Ok(facts.and_then(|i| i.file_json).and_then(|j| serde_json::from_str::<FileEvidence>(&j).ok()).map(|e| e.file_id))
+}
+
+/// The import command the *arr holds for `sent`, when no answer named it.
+async fn find_command(client: &ArrClient, sent: &SentImport) -> Result<Option<i64>, ArrError> {
+    let commands: Vec<Command> = client.get("/api/v3/command", &[]).await?;
+    let ours = |c: &Command| {
+        let files = c.body["files"].as_array();
+        c.name == "ManualImport"
+            && files.is_some_and(|f| f.iter().any(|f| f["downloadId"].as_str() == Some(sent.download.as_str())))
+            && cycle::parse_time(c.queued.as_deref()).is_none_or(|q| q >= sent.at - 120)
+    };
+    Ok(commands.iter().filter(|c| ours(c)).map(|c| c.id).max())
+}
+
+/// Look up what became of something sent to the *arr earlier.
+async fn follow(
+    env: &Env<'_>,
+    g: Option<&Group>,
+    action: &ActionRow,
+    sent: Sent,
+    report: &mut Report,
+    now: i64,
+) -> Result<Outcome, SyncError> {
+    let mut sent = match sent {
+        Sent::Import(sent) => sent,
+        // Gone from the queue, so the removal went through; still there, it is sent once more.
+        Sent::Remove => {
+            let Some(g) = g else { return Ok(Outcome::Done) };
+            qdb::set_sent(&env.deps.db, action.id, None).await?;
+            return execute(env, g, action, report, now).await;
+        }
+    };
+    if sent.command.is_none() {
+        sent.command = find_command(env.client, &sent).await?;
+        // Never taken, and the files are as they were: only now is it sent again.
+        if sent.command.is_none() && !imported(env, &sent, report).await? {
+            qdb::set_sent(&env.deps.db, action.id, None).await?;
+            return match g {
+                Some(g) => execute(env, g, action, report, now).await,
+                // An *arr that has just restarted lists no downloads yet.
+                None => Ok(Outcome::Again("instance_error")),
+            };
+        }
+    }
+    let status = match sent.command {
+        Some(id) => match env.client.get::<Command>(&format!("/api/v3/command/{id}"), &[]).await {
+            Ok(c) if c.finished() => Some(c.status),
+            Ok(_) if now - sent.at > IMPORT_GIVE_UP => return Ok(Outcome::Failed("import_too_slow")),
+            Ok(_) => {
+                let since = sent.at;
+                note_sent(env.deps, action, &Sent::Import(sent)).await?;
+                return Ok(Outcome::Running { since });
+            }
+            Err(ArrError::Status(404)) => None,
+            Err(e) => return Err(e.into()),
+        },
+        None => None,
+    };
+    let detail = serde_json::from_str(&action.detail_json).unwrap_or(Value::Null);
+    conclude(env, action, &sent, status.as_deref(), detail, report).await
+}
+
+/// Read the touched files again: did every movie or episode of the import get another one?
+async fn imported(env: &Env<'_>, sent: &SentImport, report: &mut Report) -> Result<bool, SyncError> {
+    refresh(env, &sent.movies, &sent.series).await?;
+    report.items_changed = true;
+    for (arr_id, before) in &sent.before {
+        let file = file_id(env, &sent.kind, *arr_id).await?;
+        if file.is_none() || file == *before {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The *arr is done with an import, or knows nothing of it (`status` `None`: it forgets finished
+/// commands, and all of them when it restarts). The files say whether it happened.
+async fn conclude(
+    env: &Env<'_>,
+    action: &ActionRow,
+    sent: &SentImport,
+    status: Option<&str>,
+    mut detail: Value,
+    report: &mut Report,
+) -> Result<Outcome, SyncError> {
+    let Env { deps, client, .. } = *env;
+    if !imported(env, sent, report).await? {
+        qdb::set_sent(&deps.db, action.id, None).await?;
+        let why = match status {
+            Some("completed") => "the file was not imported".to_owned(),
+            Some(other) => format!("import command {other}"),
+            None => "the import command is gone".to_owned(),
+        };
+        let e = ArrError::Invalid(client.kind.app_name(), why);
+        if status == Some("completed") {
+            return Err(e.into());
+        }
+        tracing::warn!(instance = env.inst.id, action = action.id, error = %e, "an import was not carried out");
+        return Ok(Outcome::Again(e.code()));
+    }
+    crate::db::outcomes::label_fix(&deps.db, &sent.items, "queue", crate::now()).await?;
+    // What the import did for the targets, judged on the files as the *arr now reports them. An
+    // import that left an item violating counts towards its upgrade loop through the hunt's own
+    // history read when the hunt grabbed the download (SPEC §5.4); one whose file cannot be judged
+    // yet is no fix and no failure.
+    let statuses = crate::db::hunts::statuses(&deps.db, &sent.items).await?;
+    detail["import_result"] = import_result(statuses.iter().map(|(_, s)| s.as_str()));
+    qdb::set_detail(&deps.db, action.id, &detail, &sent.items).await?;
+    Ok(Outcome::Done)
 }
 
 /// Run an import. `anyway`: a person asked for it, so the files are chosen by `select_anyway`.
@@ -1417,8 +1710,9 @@ async fn import(
     action: &ActionRow,
     report: &mut Report,
     anyway: bool,
+    now: i64,
 ) -> Result<Outcome, SyncError> {
-    let Env { deps, inst, client, settings, ctx } = *env;
+    let Env { deps, inst, client, ctx, .. } = *env;
     let Some(download) = g.download_id().map(str::to_owned) else { return Ok(Outcome::Expired("no_download_id")) };
     // Judge on the stored library, refresh what the plan touches, then judge again:
     // the import only runs if the download is still better against the files as they are now.
@@ -1439,62 +1733,54 @@ async fn import(
     if !first.has_plan() {
         return Ok(Outcome::Expired(gone));
     }
-    refresh(deps, inst, client, settings, &first).await?;
+    let (movies, series) = touched(client.kind, &first);
+    refresh(env, &movies, &series).await?;
     let eval = judge().await?;
     if !eval.has_plan() {
         return Ok(Outcome::Expired(gone));
     }
     let plan: Vec<&FileEval> = eval.plan().collect();
-    let mut before: HashMap<i64, Option<i64>> = HashMap::new();
+    let mut before = Vec::new();
     for f in &plan {
         for it in &f.items {
-            let facts = qdb::item_facts(&deps.db, inst.id, f.kind, it.arr_id).await?;
-            let file_id = facts
-                .and_then(|i| i.file_json)
-                .and_then(|j| serde_json::from_str::<FileEvidence>(&j).ok())
-                .map(|e| e.file_id);
-            before.insert(it.arr_id, file_id);
+            before.push((it.arr_id, file_id(env, f.kind, it.arr_id).await?));
         }
     }
+    let (movies, series) = touched(client.kind, &eval);
     let mut detail: Value = serde_json::from_str(&action.detail_json).unwrap_or(Value::Null);
     detail["files"] = Value::Array(eval.detail());
     qdb::set_detail(&deps.db, action.id, &detail, &eval.item_ids()).await?;
 
     let body = import_body(client.kind, &plan, &download);
-    let cmd: Command = client.post("/api/v3/command", &body).await?;
-    let finished = wait_for(client, cmd.id).await?;
-    if finished.status != "completed" {
-        return Err(SyncError::Arr(ArrError::Invalid(
-            client.kind.app_name(),
-            format!("import command {}", finished.status),
-        )));
-    }
-    refresh(deps, inst, client, settings, &eval).await?;
-    report.items_changed = true;
-    crate::db::outcomes::label_fix(&deps.db, &eval.item_ids(), "queue", crate::now()).await?;
-    for f in &plan {
-        for it in &f.items {
-            let now_file = qdb::item_facts(&deps.db, inst.id, f.kind, it.arr_id)
-                .await?
-                .and_then(|i| i.file_json)
-                .and_then(|j| serde_json::from_str::<FileEvidence>(&j).ok())
-                .map(|e| e.file_id);
-            if now_file.is_none() || now_file == before.get(&it.arr_id).copied().flatten() {
-                return Err(SyncError::Arr(ArrError::Invalid(
-                    client.kind.app_name(),
-                    "the file was not imported".into(),
-                )));
+    // Recorded before the POST: after a crash or a lost answer the *arr is asked, not sent it again.
+    let mut sent = Box::new(SentImport {
+        command: None,
+        download,
+        at: now,
+        kind: plan[0].kind.to_owned(),
+        movies,
+        series,
+        before,
+        items: eval.item_ids(),
+    });
+    note_sent(deps, action, &Sent::Import(sent.clone())).await?;
+    let cmd: Command = match client.post("/api/v3/command", &body).await {
+        Ok(cmd) => cmd,
+        Err(e) => {
+            if !e.unanswered() {
+                qdb::set_sent(&deps.db, action.id, None).await?;
             }
+            return Err(e.into());
         }
+    };
+    sent.command = Some(cmd.id);
+    note_sent(deps, action, &Sent::Import(sent.clone())).await?;
+    match wait_for(client, cmd.id).await {
+        Ok(status) => conclude(env, action, &sent, status.as_deref(), detail, report).await,
+        // Busy with it, or too busy to say: the *arr has the command, so later scans follow it.
+        Err(e) if e.temporary() => Ok(Outcome::Running { since: now }),
+        Err(e) => Err(e.into()),
     }
-    // What the import did for the targets, judged on the files as the *arr now reports them. An
-    // import that left an item violating counts towards its upgrade loop through the hunt's own
-    // history read when the hunt grabbed the download (SPEC §5.4); one whose file cannot be judged
-    // yet is no fix and no failure.
-    let statuses = crate::db::hunts::statuses(&deps.db, &eval.item_ids()).await?;
-    detail["import_result"] = import_result(statuses.iter().map(|(_, s)| s.as_str()));
-    qdb::set_detail(&deps.db, action.id, &detail, &eval.item_ids()).await?;
-    Ok(Outcome::Done)
 }
 
 /// Counts of the imported items by what their findings say now: `fixed` (ok), `not_fixed`
